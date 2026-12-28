@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Board } from "../src/hub/board.ts";
@@ -9,6 +9,8 @@ import { projectProfile } from "../src/hub/profiles.ts";
 import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
+import { RECEIPT_REQUEST_LIMIT, RECEIPT_TOO_LARGE } from "../src/hub/private-receipts.ts";
+import { ControlClient } from "../src/hub/control-client.ts";
 import { runReceipt, submitReceipt } from "../src/cli/receipt-command.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
@@ -396,4 +398,85 @@ test("a read-back failure after the commit still answers once, with the lookup a
   f.board.receipts.get = real;
   expect(f.board.list()).toHaveLength(1);
   expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "receipt" });
+});
+
+// #2597 follow-up: the byte limit must admit the 8000 character detail in any script.
+test("a detail of 8000 Korean characters, or 8000 characters that JSON escapes, is accepted and 8001 gets the daemon's own refusal", async () => {
+  const f = await rig();
+  const korean = "가".repeat(8000);
+  expect(Buffer.byteLength(JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: korean }))).toBeGreaterThan(16 * 1024);
+  expect(await f.propose(COMMIT, "t", korean)).toMatchObject({ ok: true, status: "receipt" });
+  const escaped = "\u0001".repeat(8000), title = "\u0001".repeat(300);                  // six bytes a character once escaped
+  const request = JSON.stringify({ commitment: COMMIT2, class: "implement", title, detail: escaped });
+  expect(Buffer.byteLength(request)).toBeLessThanOrEqual(RECEIPT_REQUEST_LIMIT);
+  expect(f.board.list().find(task => task.detail === korean)).toBeDefined();
+  const over = await f.propose("12".repeat(32), "t", "가".repeat(8001));
+  expect(over).toMatchObject({ ok: false, definite: true }); expect(String(over.error)).toContain("8000"); expect(String(over.error)).not.toContain("가");
+});
+
+test("an oversized request gets its own message, names the limit, echoes nothing and sends nothing", async () => {
+  const sent: string[] = [], connect = async () => { sent.push("connect"); return { features: ["private_receipts"], request: async () => ({ ok: false }), close() {} } as never; };
+  const dir = mkdtempSync(join(tmpdir(), "ahub-cli-big-")); writeFileSync(join(dir, "receipt-scope.key"), KEY, { mode: 0o600 }); clean.push(() => rmSync(dir, { recursive: true, force: true }));
+  const big = JSON.stringify({ commitment: COMMIT, class: "implement", title: "SECRETTITLE", detail: "가".repeat(30000) });
+  expect(Buffer.byteLength(big)).toBeGreaterThan(RECEIPT_REQUEST_LIMIT);
+  for (const input of [big, null]) {
+    const message = await runReceipt("receipt-propose", "console", dir, connect, refusal, () => true, { read: async () => input, redirected: true }).then(() => "", e => (e as Error).message);
+    expect(message).toBe(RECEIPT_TOO_LARGE);
+    expect(message).toContain(String(RECEIPT_REQUEST_LIMIT)); expect(message).not.toContain("SECRETTITLE"); expect(message).not.toContain("가");
+  }
+  expect(sent).toEqual([]);
+});
+
+test("the byte limit is exact: a request of 65,536 bytes reaches the confirmation and one byte more is refused first, across scripts and astral characters", async () => {
+  const sent: string[] = [], connect = async () => { sent.push("connect"); return { features: ["private_receipts"], request: async () => ({ ok: false }), close() {} } as never; };
+  const dir = mkdtempSync(join(tmpdir(), "ahub-cli-edge-")); writeFileSync(join(dir, "receipt-scope.key"), KEY, { mode: 0o600 }); clean.push(() => rmSync(dir, { recursive: true, force: true }));
+  const asked = (input: string) => runReceipt("receipt-propose", "console", dir, connect, refusal, () => false, { read: async () => input, redirected: true }).then(() => "", e => (e as Error).message);
+  for (const detail of ["가".repeat(8000), "a".repeat(8000), "😀".repeat(4000), "é日😀".repeat(2600)]) {
+    const base = JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail });
+    const exact = base + " ".repeat(RECEIPT_REQUEST_LIMIT - Buffer.byteLength(base));
+    expect(Buffer.byteLength(exact)).toBe(RECEIPT_REQUEST_LIMIT);
+    expect(await asked(exact)).toContain("Not confirmed");                       // past the byte check and the exact-keys check
+    expect(await asked(exact + " ")).toBe(RECEIPT_TOO_LARGE);
+  }
+  expect(sent).toEqual([]);
+});
+
+test("the control transport carries an 8000 character request and a near-cap escaped request byte for byte", async () => {
+  const seen: string[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    fetch(request, owner) { return owner.upgrade(request) ? undefined : new Response("no"); },
+    websocket: { message(ws, data) {
+      const message = JSON.parse(String(data));
+      if (message.t === "hello") return void ws.send(JSON.stringify({ rid: message.rid, t: "welcome", projectId: "p", instanceId: "i", cwd: root, protocol: message.v, features: ["private_receipts"] }));
+      seen.push(message.request); ws.send(JSON.stringify({ rid: message.rid, ok: true, t: message.t, echo: message.request }));
+    } } });
+  const root = mkdtempSync(join(tmpdir(), "ahub-receipt-wire-"));
+  writeFileSync(join(root, "control-token"), "t\n"); writeFileSync(join(root, "status.json"), JSON.stringify({ controlPort: server.port, cwd: root, projectId: "p", instanceId: "i" }));
+  clean.push(() => { server.stop(true); rmSync(root, { recursive: true, force: true }); });
+  const client = await ControlClient.connect(root, { role: "console", projectRoot: root }, 1000); clean.push(() => client.close());
+  const requests = [JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: "가".repeat(8000) }),
+    JSON.stringify({ commitment: COMMIT, class: "implement", title: "\u0001".repeat(300), detail: "\u0001".repeat(8000) })];
+  expect(Buffer.byteLength(requests[1]!)).toBeGreaterThan(48000); expect(Buffer.byteLength(requests[1]!)).toBeLessThanOrEqual(RECEIPT_REQUEST_LIMIT);
+  for (const request of requests) {
+    const reply = await client.request({ t: "receipt_propose", request, challenge: "x", mac: "0".repeat(64) });
+    expect(reply.echo).toBe(request);
+  }
+  expect(seen).toEqual(requests);
+});
+
+test("real redirected stdin: an over-limit multibyte request in several chunks gets the oversize message before any confirmation, connection or write", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ahub-cli-stdin-")); clean.push(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(AGENTHUB|ORCA|CLAUDE|CODEX|JCODE)/.test(name))) as Record<string, string>;
+  const bytes = Buffer.from(JSON.stringify({ commitment: COMMIT, class: "implement", title: "SECRETTITLE", detail: "가".repeat(30000) }), "utf8");
+  expect(bytes.length).toBeGreaterThan(RECEIPT_REQUEST_LIMIT);
+  for (const operation of ["receipt-propose", "receipt-show"]) {
+    const child = Bun.spawn(["bun", join(import.meta.dir, "../src/cli/main.ts"), "task", operation], { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    // Chunks of 7001 bytes: no chunk boundary falls on a character boundary, and the limit is crossed part way through.
+    try { for (let at = 0; at < bytes.length; at += 7001) { child.stdin.write(bytes.subarray(at, at + 7001)); await child.stdin.flush(); } child.stdin.end(); } catch { /* the reader stopped early, which is the point */ }
+    const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect(code, operation).not.toBe(0);
+    expect(err, operation).toContain(RECEIPT_TOO_LARGE); expect(out, operation).toBe("");
+    expect(err, operation).not.toContain("SECRETTITLE"); expect(err, operation).not.toContain("yes");     // no confirmation prompt
+    expect(existsSync(join(cwd, ".agenthub")), operation).toBe(false);                                     // no project, hub or state was touched
+  }
 });

@@ -4,6 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 - Agent CLI drift cards are filed only in the agent-hub source project. Other projects get none, and the untouched ones they already have are withdrawn on the next daily check (#2633).
+- Private creation receipts accept a detail of 8000 characters in any script: the request limit is 64 KiB of UTF-8 instead of 16 KiB, and a request over it gets its own message that names the limit and echoes nothing. The key example in the operations guide now runs in a subshell and leaves your shell as it was (Refs #2597).
 - Release authorization checks document paths in batches and reports whether the checker timed out, crashed or returned unreadable evidence. A second consent check now shows the guard's reason when the hub cannot be reached (Refs #2570).
 
 - Optional private creation receipts for an explicit-class proposal: `ahub task receipt-propose` creates the task and prints a receipt bound to your commitment, and `ahub task receipt-show` looks it up. It is off unless the project has an owner-only `receipt-scope.key`, needs the PII screen on and the built-in development profile, and is confirmed on your terminal (Refs #2597).

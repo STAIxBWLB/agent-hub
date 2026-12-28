@@ -9,7 +9,9 @@ import type { Database } from "./db-schema.ts";
 
 export const RECEIPT_VERSION = 1;
 const SCOPE_KEY_FILE = "receipt-scope.key";
-export const RECEIPT_REQUEST_LIMIT = 16 * 1024;
+export const RECEIPT_REQUEST_LIMIT = 64 * 1024;
+/** The refusal for a request over the byte limit. A fixed text: it names the limit and echoes no value. */
+export const RECEIPT_TOO_LARGE = `The request is larger than ${RECEIPT_REQUEST_LIMIT} bytes of UTF-8 and nothing was sent: send a smaller JSON object. receipt-show needs only the commitment, and for receipt-propose shorten the title or detail (the detail may hold 8000 characters) or put the full text in a spec issue and keep a short detail.`;
 const CHALLENGE_TTL_MS = 60_000;
 export type ReceiptOperation = "receipt-propose" | "receipt-show";
 
