@@ -838,7 +838,7 @@ Survey reports accept at most 64 candidates and 64 KiB per normalized request. A
 
 ## Private creation receipts (#2597, #1824)
 
-Optional and off by default. A project opts in with an owner-only scope key file `receipt-scope.key` in its state directory (exactly 64 lowercase hex characters, mode 0600, one link, no symlink). An absent, malformed or unsafe file reads as unavailable.
+Optional and off by default. A project opts in with an owner-only scope key file `receipt-scope.key` in its state directory (`.agenthub/state/` under the project root by default; exactly 64 lowercase hex characters, mode 0600, one link, no symlink). An absent, malformed or unsafe file reads as unavailable.
 
 - Surface: `ahub task receipt-propose` and `ahub task receipt-show`, one JSON object on redirected stdin (`commitment, class, title, detail` and `commitment`), a typed yes on the controlling terminal, no `--yes`, nothing sensitive on argv. The daemon announces the `private_receipts` feature.
 - Transport: the control messages `receipt_challenge`, `receipt_propose` and `receipt_show`, console role only and never a tool or peer. They are not `t:"task"` and not a field of `hub_task_propose`, so the write-replay registry and the public tool schema never see a commitment. Each operation answers a single-use challenge (bound to the connection, 60 s) with an HMAC keyed by the scope key over the exact request bytes.
