@@ -112,6 +112,8 @@ export function authorizeConfigLeaf(input: ConfigAuthorizationInput): ConfigAuth
   if (["inference.enabled", "inference.triage", "review.adaptive"].includes(key) && before === true && after === false) tightening = true;
   if (key === "review.min_reviews" && numeric(before) && numeric(after) && after >= before) tightening = true;
   if (tightening && !input.settledHolderChange) return result(true, false, "semantic tightening");
+  // Only init writes these guides. Their validated choices have no daemon authority.
+  if (input.source === "config" && typeof after === "boolean" && (key === "tools.alean.enabled" || key === "tools.arev.enabled")) return result(true, false, "init guide selection");
   if (input.source === "config" && (key === "pet" || key.startsWith("pet."))) return result(true, false, "console-local presentation");
   if (guard?.risk === "safe" && !machine) return result(true, false, "safe registered setting");
   if (input.acceptedFallback && !machine) {

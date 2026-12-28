@@ -18,7 +18,7 @@ import { runPiEntry } from "../src/adapters/definitions/native-cli-entry-pi.ts";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 
-test("#542 a retained guarded launch key stays visible until confirmed", async () => {
+async function retainedFixture(tracked = true, configWatch = true) {
   const dir = realPath(mkdtempSync(join(tmpdir(), "ahub-config-retained-"))), state = join(dir, ".agenthub/state");
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, ".agenthub"));
@@ -29,10 +29,15 @@ test("#542 a retained guarded launch key stays visible until confirmed", async (
     const result = hubGitSync(["-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", ...args], { encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
   };
-  git("init", "-q"); git("add", "-f", ".agenthub/config.json", ".agenthub/routing.toml"); git("commit", "-qm", "fixture baseline");
-  const daemon = await startDaemon({ cwd: dir, stateDir: state, controlPort: 0, codexAppPort: 0, codexProxyPort: 0 });
+  git("init", "-q"); git("add", "-f", ...(tracked ? [".agenthub/config.json"] : []), ".agenthub/routing.toml"); git("commit", "-qm", "fixture baseline");
+  const daemon = await startDaemon({ cwd: dir, stateDir: state, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch });
   cleanup.push(() => daemon.stop());
   const client = await ControlClient.connect(state, { role: "console" }); cleanup.push(() => client.close());
+  return { file, client };
+}
+
+test("#542 a retained guarded launch key stays visible until confirmed", async () => {
+  const { file, client } = await retainedFixture();
 
   writeFileSync(file("config.local.json"), JSON.stringify({ jcode_cmd: ["jcode", "--model", "new"] }));
   const preview = await client.request({ t: "settings_reload" });
@@ -52,6 +57,39 @@ test("#542 a retained guarded launch key stays visible until confirmed", async (
   expect(applied.ok).toBe(true);
   expect((await client.request({ t: "status" })).status.retainedConfig ?? []).toEqual([]);
 }, 15_000);
+
+for (const tracked of [true, false]) {
+  test(`#2540 ${tracked ? "tracked" : "untracked"} guide switches reload without retention, confirmation or restart`, async () => {
+    const { client, file } = await retainedFixture(tracked, false);
+    const config = file("config.json"), original = JSON.parse(readFileSync(config, "utf8"));
+    for (const tool of ["alean", "arev"]) for (const enabled of [true, false]) {
+      writeFileSync(config, JSON.stringify({ ...original, tools: { [tool]: { enabled } } }));
+      const reload = await client.request({ t: "settings_reload" });
+      expect(reload.ok, reload.error).toBe(true);
+      expect(reload.rejected).toEqual([]);
+      expect(reload.confirmation).toBeUndefined();
+      expect(reload.pendingRestart).toEqual([]);
+      expect(reload.applied).toContain(`tools.${tool}.enabled`);
+      expect((await client.request({ t: "status" })).status.retainedConfig ?? []).toEqual([]);
+    }
+  }, 20_000);
+}
+
+test("#2540 a guide does not authorize a guarded sibling or accept invalid tool declarations", async () => {
+  const { client, file } = await retainedFixture(true, false);
+  const local = file("config.local.json");
+  for (const tools of [{ other: { enabled: true } }, { alean: { extra: true } }, { arev: { enabled: "no" } }]) {
+    writeFileSync(local, JSON.stringify({ tools }));
+    const invalid = await client.request({ t: "settings_reload" });
+    expect(invalid.ok).toBe(false);
+    expect(invalid.error).toContain("tools.");
+  }
+  writeFileSync(local, JSON.stringify({ tools: { arev: { enabled: true } }, jcode_cmd: ["jcode", "--new"] }));
+  const reload = await client.request({ t: "settings_reload" });
+  expect(reload.confirmation?.keys).toEqual(["jcode_cmd"]);
+  expect(reload.applied).toContain("tools.arev.enabled");
+  expect((await client.request({ t: "status" })).status.retainedConfig).toEqual([expect.objectContaining({ key: "jcode_cmd" })]);
+}, 20_000);
 
 test("#542 retained launch settings warn by adapter metadata and status renders the reload instruction", () => {
   const status = { retainedConfig: [{ key: "jcode_cmd", reason: "guarded change needs confirmation" }] };

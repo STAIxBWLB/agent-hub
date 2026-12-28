@@ -121,3 +121,62 @@ test("#2540 doctor is quiet by default, reports stale guidance and init repairs 
   apply();
   expect(read(file)).toBe(current);
 }, 60_000);
+
+const localConfig = () => join(cwd, ".agenthub/config.local.json");
+const guideFiles = () => [file, config, localConfig(), join(cwd, ".gitignore")].map(read);
+
+for (const tool of ["alean", "arev"]) for (const enabled of [true, false]) {
+  const flag = enabled ? "--no-" + tool : "--" + tool;
+  test(`#2540 ${flag} refuses an opposite local value before writing or previewing`, () => {
+    apply(enabled ? "--" + tool : "--no-" + tool);
+    writeFileSync(localConfig(), JSON.stringify({ tools: { [tool]: { enabled } } }));
+    const before = guideFiles();
+    const request = parseInitSettings([flag]).request;
+    for (const attempt of [() => planInit(cwd, undefined, false, false, request), () => apply(flag)]) {
+      expect(attempt).toThrow(`tools.${tool}.enabled`);
+      expect(guideFiles()).toEqual(before);
+    }
+  });
+}
+
+test("#2540 init apply and both dry runs explain a local conflict without changing files", async () => {
+  apply("--alean");
+  writeFileSync(localConfig(), JSON.stringify({ tools: { alean: { enabled: true } } }));
+  const before = guideFiles();
+  for (const flags of [["--dry-run"], ["--dry-run", "--json"], ["--yes"]]) {
+    const result = await run(["init", "--no-alean", "--arev", ...flags]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("tools.alean.enabled");
+    expect(result.stderr).toContain(".agenthub/config.local.json");
+    expect(result.stderr).toMatch(/change or remove.*run ahub init again.*nothing was written/i);
+    expect(guideFiles()).toEqual(before);
+  }
+}, 20_000);
+
+test("#2540 equal local values and omitted sibling keys allow a stable refresh", () => {
+  apply("--arev");
+  writeFileSync(localConfig(), JSON.stringify({ tools: { alean: { enabled: true }, arev: {} } }));
+  apply("--alean", "--no-arev");
+  expect(read(file)).toContain("AGENT_HUB_ALEAN:BEGIN");
+  expect(read(file)).not.toContain("AGENT_HUB_AREV:");
+  expect(apply()).toEqual([]);
+  writeFileSync(localConfig(), JSON.stringify({ tools: { arev: { enabled: false } } }));
+  apply("--no-alean", "--no-arev");
+  expect(read(file)).not.toContain("AGENT_HUB_ALEAN:");
+  expect(apply()).toEqual([]);
+});
+
+for (const name of ["config.json", "config.local.json"]) {
+  test(`#2540 invalid guide values in ${name} name the file and repair step before writes`, () => {
+    apply();
+    writeFileSync(localConfig(), "{}");
+    writeFileSync(join(cwd, ".agenthub", name), JSON.stringify({ tools: { arev: { enabled: "yes" } } }));
+    const before = guideFiles();
+    for (const attempt of [() => planInit(cwd), () => apply()]) {
+      expect(attempt).toThrow(`.agenthub/${name}`);
+      expect(attempt).toThrow("tools.arev.enabled: must be a boolean");
+      expect(attempt).toThrow("fix it in your editor, then run ahub init again; nothing was written");
+      expect(guideFiles()).toEqual(before);
+    }
+  });
+}

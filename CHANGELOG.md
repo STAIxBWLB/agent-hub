@@ -3,6 +3,8 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- Release authorization checks document paths in batches and reports whether the checker timed out, crashed or returned unreadable evidence. A second consent check now shows the guard's reason when the hub cannot be reached (Refs #2570).
+
 - `ahub roles` previews each worker's current session, push readiness and next-start frontend and watch pane without changing how peers start (Refs #2589).
 
 - In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
@@ -10,7 +12,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The compatibility publisher opens one PR for the ids of one CLI release that all qualify, with one row change and one receipt per id. An id that failed or did not run keeps its row and is listed with its cause. Existing single-id bot PRs are still read and superseded (Refs #2473).
 
-- `ahub init` can add alean code lookup and arev review instructions to `AGENTS.md` independently. Both default to off. Use `--alean` or `--arev` on existing projects (Refs #2540).
+- `ahub init` can add alean code lookup and arev review instructions to `AGENTS.md` independently. Both default to off. Use `--alean` or `--arev` on existing projects. A conflicting local choice stops init before it writes. Version 0.74.0 was the last release without the `tools` key. It and earlier releases reject files containing that key, so remove it from `config.json` and `config.local.json` before rolling back (Refs #2540).
 
 ## 0.74.0
 

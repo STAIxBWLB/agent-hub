@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { readReleaseReadiness, type DocEvidence, type ReleaseGit } from "../src/hub/sdlc-release.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readDocEvidenceDetailed, readReleaseReadiness, type DocEvidence, type ReleaseGit } from "../src/hub/sdlc-release.ts";
 import type { SdlcGh } from "../src/hub/sdlc.ts";
 const H="a".repeat(40),T="b".repeat(40),C="c".repeat(40),X="d".repeat(40);
 function fake(options:{version?:string;tag?:string;remote?:string;ancestor?:boolean;stale?:boolean;native?:string;race?:boolean}={}) {
@@ -109,6 +112,31 @@ test("release final snapshot invalidates reopened missing or mismatched ledger i
     expect(report.blockers).toContain("live issue states changed or could not be reverified");
   }
 });
+test("#2570 documentation reader names only the observed failure and preserves stale exit 1", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ahub-doc-reason-")), program = join(root, "checker.mjs");
+  try {
+    const read = (source: string, timeout = 5000) => {
+      writeFileSync(program, source);
+      return readDocEvidenceDetailed(root, timeout, program);
+    };
+    const stale: DocEvidence = { schemaVersion: 1, fresh: false, errors: 1, documents: [] };
+    expect(await read(`console.log('${JSON.stringify(stale)}'); process.exitCode = 1`)).toEqual({ evidence: stale });
+    for (const [source, expected, other, timeout] of [
+      ["setInterval(() => {}, 500)", /timed out.*250 ms/, /crashed|printed unreadable/, 250],
+      ["process.exit(2)", /crashed.*exit code 2/, /timed out|printed unreadable/, 5000],
+      ['process.kill(process.pid, "SIGTERM")', /crashed.*SIGTERM/, /timed out|printed unreadable/, 5000],
+      ['console.log("not JSON")', /printed unreadable output/, /timed out|crashed/, 5000],
+      ['console.log("x".repeat(300000))', /256 KiB/, /timed out|crashed/, 5000],
+    ] as const) {
+      const result = await read(source, timeout);
+      if (!("unavailable" in result)) throw new Error("invalid evidence accepted");
+      expect(result.unavailable).toMatch(expected);
+      expect(result.unavailable).not.toMatch(other);
+      expect(result.unavailable).toContain("node scripts/check-docs.mjs --json --committed");
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}, 30_000);
+
 test("#1120 release readiness names a missing documentation checker instead of calling the documents stale",async()=>{
  const f=fake(),{docs:_docs,...readers}=f.readers;
  const missing=await readReleaseReadiness("fixture","owner/repo",[273],{...readers,checker:"/nonexistent/ahub-checker/check-docs.mjs"});

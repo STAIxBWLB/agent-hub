@@ -95,17 +95,31 @@ export async function readDocEvidenceDetailed(root: string, timeoutMs = 10_000, 
   const program = typeof checker === "string" ? checker : verifiedProjectChecker(root, checker);
   if (!program) return Promise.resolve({ unavailable: `project documentation checker ${command!.path} differs from the candidate commit; restore it before running ahub sdlc authorize-release` });
   if (!existsSync(program) && !command) return Promise.resolve({ unavailable: CHECKER_MISSING });
-  const failureMessage = async () => `${checkerName(command)} did not finish with readable evidence (it timed out, crashed or printed unreadable output); run \`${await checkerCommand(root, command)}\` to see why, then retry`;
+  const failureMessage = async (reason: string) => `${checkerName(command)} did not finish with readable evidence (${reason}). Run \`${await checkerCommand(root, command)}\` to see why, then retry`;
   return new Promise((resolve, reject) => {
-    const failed = () => { void failureMessage().then(unavailable => resolve({ unavailable }), reject); };
+    const failed = (reason = "it printed unreadable output") => { void failureMessage(reason).then(unavailable => resolve({ unavailable }), reject); };
     const child = spawn(process.execPath, [program, root, "--json", "--committed"], { cwd: root, env: childEnv(), detached: true, stdio: ["ignore", "pipe", "ignore"] });
-    let output = "", invalid = false;
-    const stop = () => { invalid = true; void stopOwnedProcess(child, { group: true }).catch(() => {}); };
-    const timer = setTimeout(stop, Math.max(1, Math.min(10_000, timeoutMs)));
-    child.stdout?.setEncoding("utf8"); child.stdout?.on("data", chunk => { output += chunk; if (Buffer.byteLength(output) > 256 * 1024) { output = ""; stop(); } });
-    child.once("error", () => { invalid = true; clearTimeout(timer); failed(); });
+    let output = "", stopped: string | undefined;
+    const stop = (reason: string) => {
+      if (stopped) return;
+      stopped = reason; // The termination signal must not mask a timeout or the output limit.
+      output = "";
+      void stopOwnedProcess(child, { group: true }).catch(() => {});
+    };
+    const limit = Math.max(1, Math.min(10_000, timeoutMs));
+    const timer = setTimeout(() => stop(`it timed out after ${limit} ms`), limit);
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", chunk => {
+      if (stopped) return;
+      output += chunk;
+      if (Buffer.byteLength(output) > 256 * 1024) stop("it printed unreadable output exceeding 256 KiB");
+    });
+    child.once("error", () => { clearTimeout(timer); stopped ??= "it could not start"; });
     child.once("close", (code, signal) => {
-      clearTimeout(timer); if (invalid || signal || (code !== 0 && code !== 1)) return failed();
+      clearTimeout(timer);
+      if (stopped) return failed(stopped);
+      if (signal) return failed(`it crashed with signal ${signal}`);
+      if (code !== 0 && code !== 1) return failed(`it crashed with exit code ${code}`);
       try {
         const data = JSON.parse(output);
         if (data.schemaVersion !== 1 || !Array.isArray(data.documents) || data.documents.length > 128 || !Number.isSafeInteger(data.errors) || data.errors < 0 || typeof data.fresh !== "boolean" || (data.head !== undefined && !SHA.test(data.head)) || (data.version !== undefined && !VERSION.test(data.version)) || data.documents.some((d: {state?:string}) => !["fresh","stale","nonancestor","unknown"].includes(d.state ?? ""))) return failed();

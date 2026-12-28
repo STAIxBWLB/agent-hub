@@ -1420,7 +1420,7 @@
     {
       "id": "docs-committed-document-existence",
       "file": "scripts/check-docs.mjs",
-      "search": "return type.status === 0 && type.stdout.trim() === \"blob\";",
+      "search": "return objectTypes.get(path) === \"blob\";",
       "replacement": "return existsSync(join(root, path)) && statSync(join(root, path)).isFile();",
       "testFile": "test/check-docs.test.ts",
       "testName": "committed docs reject ignored document and coverage ghosts absent from HEAD (#257)"
@@ -1428,7 +1428,7 @@
     {
       "id": "docs-committed-coverage-existence",
       "file": "scripts/check-docs.mjs",
-      "search": "committed ? git(\"cat-file\", \"-e\", `${headId}:${path}`).status === 0",
+      "search": "committed ? !!objectTypes.get(path)",
       "replacement": "committed ? existsSync(join(root, path))",
       "testFile": "test/check-docs.test.ts",
       "testName": "committed docs reject ignored document and coverage ghosts absent from HEAD (#257)"
