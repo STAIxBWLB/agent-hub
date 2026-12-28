@@ -59,13 +59,15 @@ for (const [os, label] of [["ubuntu", "Ubuntu"], ["macos", "macOS"]] as const) {
     expect(shard.if).toBe(os === "macos" ? MACOS_SHARD_IF : "needs.decision.outputs.run_gate == 'true'");
   });
 
-  test(`#548 every ${label} shard retains 1500 s total and 300 s quiet bounds`, () => {
+  // #2643: healthy macOS shards came close to the 25-minute limit; the job limit stays above the suite backstop to leave room for setup.
+  const bounds = os === "macos" ? { hang: 1800, minutes: 35 } : { hang: 1500, minutes: 25 };
+  test(`#548 #2643 every ${label} shard has a ${bounds.hang} s total and a 300 s quiet bound in a ${bounds.minutes}-minute job`, () => {
     const shard = jobs[`${os}-shard`]!;
     expect(shard["runs-on"]).toBe(`${os}-latest`);
     expect(needs(shard)).toEqual(["decision"]);
-    expect(gateEnv(shard).AHUB_CHECK_HANG_S).toBe("1500");
+    expect(gateEnv(shard).AHUB_CHECK_HANG_S).toBe(String(bounds.hang));
     expect(gateEnv(shard).AHUB_CHECK_QUIET_S).toBe("300");
-    expect(shard["timeout-minutes"]!).toBeLessThanOrEqual(25);
+    expect(shard["timeout-minutes"]).toBe(bounds.minutes);
     expect(readFileSync(new URL("../.github/workflows/check.yml", import.meta.url), "utf8")).not.toContain("'2400'");
   });
 

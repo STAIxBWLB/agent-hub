@@ -7016,12 +7016,12 @@ A full selection fans out to four suites on Linux and two elsewhere when both sh
 variables are unset. Changed-file subsets remain serial. If you explicitly request a
 serial full run (`AHUB_CHECK_SHARDS=1`) and the recorded total in
 `scripts/test-timings.json` exceeds the default backstop, the gate exits 2 before
-the suite starts. To run it serially anyway, set `AHUB_CHECK_HANG_S` explicitly. For hosted CI the backstop is 1500 s on Linux inside a 35-minute
-job limit (#378, #593, #752, task 516). The macOS leg runs as five shards (#1833) and the Ubuntu leg as six (#548, #1490): `AHUB_CHECK_SHARD=i/n`
+the suite starts. To run it serially anyway, set `AHUB_CHECK_HANG_S` explicitly. For hosted CI the limits are set per shard
+(#378, #593, #752, task 516). The macOS leg runs as five shards (#1833) and the Ubuntu leg as six (#548, #1490): `AHUB_CHECK_SHARD=i/n`
 makes `scripts/check.sh` run slice `i` of the full suite through `bun test --shard=i/n --timings=scripts/test-timings.json`, which puts
 every test file in exactly one shard and balances them by the recorded per-file times; shard 1 also runs the docs check, typecheck, role check, bundle freshness and
-package contents, so each of those runs once per gate, and the others install and test. Each shard runs under the same 1500 s backstop as Linux inside a 25-minute job
-limit, and its last line is `check: OK (shard i/n)`. The required check `check (macos-latest)` is an aggregator job that passes only when every shard passed (or an
+package contents, so each of those runs once per gate, and the others install and test. Each Ubuntu shard runs under a 1500 s backstop inside a 25-minute job
+limit, each macOS shard under an 1800 s backstop inside a 35-minute one (#2643), and its last line is `check: OK (shard i/n)`. The required check `check (macos-latest)` is an aggregator job that passes only when every shard passed (or an
 identical-tree full proof was reused), so branch protection and the reuse proof read the same names as before. A stacked pull request (base not `main`) runs no macOS shard, and its `check (macos-latest)` fails with "macOS shards deferred", naming the base (#1307): GitHub allows 5 macOS jobs at once on this account, and such a PR is rebased and rerun once it targets `main`. A PR retargeted to `main` without a new commit gets its macOS run by a push, or by `gh pr close <n> && gh pr reopen <n>`; `gh run rerun` replays the old base and defers again. `AHUB_CHECK_SHARD` is the full suite only: it cannot be
 combined with `--changed`. A shard execs the system git once before its tests (`AHUB_CHECK_WARM_GIT`, default `/usr/bin/git`; a failure of it is ignored), because the first execs of `/usr/bin/git` on a fresh hosted macOS runner outlast the 1000 ms some tests give it. `scripts/test-timings.json` is advice for balance, never a list of tests: a file missing from it still runs (Bun gives it the median time).
 Regenerate it from a green macOS leg when the shards drift apart: `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<macOS shard job id>/logs`
