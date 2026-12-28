@@ -10,6 +10,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
 - CI now reports which documentation changes and repeated checks might qualify for a smaller run. This measurement leaves all required checks unchanged (#2624).
 
+- CLI verification now opens a draft when only source review remains. Reviewers can compare exact artifacts locally and commit their verdicts. Required checks validate the record and the publisher preserves review commits (Refs #2473).
 - The compatibility publisher opens one PR for the ids of one CLI release that all qualify, with one row change and one receipt per id. An id that failed or did not run keeps its row and is listed with its cause. Existing single-id bot PRs are still read and superseded (Refs #2473).
 
 - `ahub init` can add alean code lookup and arev review instructions to `AGENTS.md` independently. Both default to off. Use `--alean` or `--arev` on existing projects. A conflicting local choice stops init before it writes. Version 0.74.0 was the last release without the `tools` key. It and earlier releases reject files containing that key, so remove it from `config.json` and `config.local.json` before rolling back (Refs #2540).

@@ -4,10 +4,11 @@ import { appendFileSync, closeSync, constants, fchmodSync, fstatSync, ftruncateS
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { autoAdmit, compatBranch, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPullRequest, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
+import { checkComparisons, publishedReceipt, type SourceComparison } from "./compat-source-publish.ts";
+import { autoAdmit, compatBranch, newestControl, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPullRequest, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { SOURCES } from "./compat-sources.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
-import { patchCompatSource, readCompatVerified, renderPublishedReceipt } from "./compat-publish-files.ts";
+import { COMPAT_TABLE, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, MAX_FILES = 64, MAX_PULLS = 64, MAX_DEPTH = 3, TOTAL_MS = 20 * 60_000;
@@ -15,13 +16,15 @@ const SOURCE = "src/adapters/compat.ts";
 const ASSETS = ["plugins/agent-hub/server.js", "plugins/agent-hub/.claude-plugin/plugin.json", "plugins/agent-hub/ROLE-NOTICE.md"];
 export interface PrepareCompatInput { root?: string; watchFile: string; summariesDir: string; out: string; sourceBaseSha: string; date: string; dryRun?: boolean; retry?: boolean }
 export interface CompatBuildContext { root: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal }
-export interface PrepareCompatPorts { /** #2473 E1: id to upstream identity (see upstreamIdentities). Without it no ids are grouped. */ upstreams?: Record<string, string>; build?(context: CompatBuildContext): Promise<void>; head?(): string; onVerified?(message: string): void }
+export interface PrepareCompatPorts { compareSources?(id: string, from: string, to: string): SourceComparison; /** #2473 E1: id to upstream identity (see upstreamIdentities). Without it no ids are grouped. */ upstreams?: Record<string, string>; build?(context: CompatBuildContext): Promise<void>; head?(): string; onVerified?(message: string): void }
 export interface PreparedBundleDescriptor {
+  sources?: SourceComparison[];
   schemaVersion: 1; id: string; version: string; sourceBaseSha: string; originalSourceSha256: string; receiptPath: string;
   files: Record<string, { sha256: string; size: number }>;
 }
 /** #2473 E1: a grouped PR's bundle. `receipts` lists every id with its receipt path (sorted by id); each receipt file is `receipt-<id>.md`. */
 export interface PreparedGroupDescriptor {
+  sources?: SourceComparison[];
   schemaVersion: 2; ids: string[]; version: string; sourceBaseSha: string; originalSourceSha256: string;
   receipts: { id: string; receiptPath: string }[]; files: Record<string, { sha256: string; size: number }>;
 }
@@ -234,6 +237,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   const plan = planCompatPublish({ ...planInput, artifacts: canonical.rejectedBatch ? [{}] : canonical.artifacts });
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
+  if (lstatSync(join(root, COMPAT_TABLE), { throwIfNoEntry: false })) originals.set(COMPAT_TABLE, read(join(root, COMPAT_TABLE), ASSET_CAP));
   const source = originals.get(SOURCE)!.bytes.toString("utf8"), result: PreparedCompatArtifact = { schemaVersion: 1, sourceBaseSha: input.sourceBaseSha,
     dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [], ...(ports.upstreams ? { upstreams: ports.upstreams } : {}), ...(pullsUnknown(watchData) ? { pullsUnknown: true as const } : {}) };
   if (input.retry === true) reconcileRetry(result, source, manifest, ports, open);
@@ -249,6 +253,16 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
       const grouped = "receipts" in action, ids = grouped ? [...action.ids] : [action.id];
       const receipts: PublishedReceipt[] = grouped ? action.receipts : [action.receipt];
       if (ids.some(id => readCompatVerified(source, id).includes(action.version))) throw new CompatPrepareError("input");
+      const sources = action.draft ? ids.map(id => {
+        const from = newestControl(readCompatVerified(source, id));
+        if (!from) throw new CompatPrepareError("input");
+        if (ports.compareSources) return ports.compareSources(id, from, action.version);
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining <= 0) throw new CompatPrepareError("timeout");
+        return JSON.parse(execFileSync("bun", ["--no-install", "scripts/compat-source-diff.ts", "--metadata", id, from, action.version],
+          { cwd: root, env, encoding: "utf8", timeout: remaining, maxBuffer: JSON_CAP, stdio: ["ignore", "pipe", "pipe"] })) as SourceComparison;
+      }) : undefined;
+      checkComparisons(sources, receipts, id => readCompatVerified(source, id));
       const paths = ids.map(id => `docs/verification/${input.date}-compat-${id}-${action.version}.md`);
       const patched = ids.reduce((text, id, i) => patchCompatSource(text, id, action.version, paths[i]!), source);
       const directory = `${ids.join("+")}-${action.version}`, target = join(out, directory); mkdirSync(target, { mode: 0o700 });
@@ -260,13 +274,14 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
         if (controller.signal.aborted || performance.now() >= deadline) throw new CompatPrepareError("timeout");
         if (read(join(root, SOURCE), ASSET_CAP).bytes.toString("utf8") !== patched) throw new CompatPrepareError("build");
         const contents: Record<string, Buffer> = { "compat.ts": Buffer.from(patched), "server.js": read(join(root, ASSETS[0]!), ASSET_CAP).bytes, "plugin.json": read(join(root, ASSETS[1]!), ASSET_CAP).bytes };
-        if (grouped) ids.forEach((id, i) => { contents[`receipt-${id}.md`] = Buffer.from(renderPublishedReceipt(receipts[i]!)); });
-        else contents["receipt.md"] = Buffer.from(renderPublishedReceipt(receipts[0]!));
+        if (grouped) ids.forEach((id, i) => { contents[`receipt-${id}.md`] = Buffer.from(publishedReceipt(receipts[i]!, sources?.[i])); });
+        else contents["receipt.md"] = Buffer.from(publishedReceipt(receipts[0]!, sources?.[0]));
         const files: PreparedBundleDescriptor["files"] = {};
         for (const [name, bytes] of Object.entries(contents)) { files[name] = { sha256: hash(bytes), size: bytes.length }; write(join(target, name), bytes); }
         const descriptor: PreparedBundleDescriptor | PreparedGroupDescriptor = grouped
           ? { schemaVersion: 2, ids, version: action.version, sourceBaseSha: input.sourceBaseSha, originalSourceSha256: hash(source), receipts: ids.map((id, i) => ({ id, receiptPath: paths[i]! })), files }
           : { schemaVersion: 1, id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, originalSourceSha256: hash(source), receiptPath: paths[0]!, files };
+        if (sources) descriptor.sources = sources;
         const encoded = `${JSON.stringify(descriptor, null, 2)}\n`; write(join(target, "descriptor.json"), encoded);
         result.bundles.push({ id: ids[0]!, version: action.version, directory, descriptorSha256: hash(encoded), descriptorSize: Buffer.byteLength(encoded), ...(grouped ? { ids } : {}) });
       } finally {

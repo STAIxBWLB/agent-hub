@@ -9,24 +9,27 @@ import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
 // #2473 E1: the REAL output of the preparer (watch.json in, index.json and bundles out) goes into the publisher against an in-memory GitHub. Nothing is hand-built.
+const TABLE = "plugins/agent-hub/compat.json";
 const IDS = ["pi", "qwen"], UP = { pi: "npm:@vendor/cli", qwen: "npm:@vendor/cli" }, NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";
 const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
-function world() {
+function world(review = false, names = ["package/main.js"]) {
   const root = mkdtempSync(join(tmpdir(), "ahub-prep-pub-")); chmodSync(root, 0o700);
   const api = new FakeGithub(), source = readFileSync(new URL("../src/adapters/compat.ts", import.meta.url), "utf8");
   const entry: PublishManifestEntry = { receipt: "docs/verification/2026-11-07-fixture.md", runnerOS: ["macos"], nativePlatform: "macos-arm64", autoAdmit: true,
     install: { method: "npm-exact" }, legs: [{ id: "identity", category: "macos-runner", runnerOS: ["macos"], requiredForAdmission: true }] };
-  const manifestText = JSON.stringify({ schemaVersion: 1, entries: { pi: entry, qwen: entry } });
+  const manifestText = JSON.stringify({ schemaVersion: 1, entries: { pi: entry, qwen: review ? { ...entry, legs: [...entry.legs, { id: "source-review", category: "linux-ci", runnerOS: ["macos"], requiredForAdmission: true }] } : entry } });
   const files: Record<string, string> = { [SOURCE]: source, [SERVER]: "// original bundle\n", [PLUGIN]: JSON.stringify({ name: "agent-hub", version: "0.34.1" }), [NOTICE]: "notice\n",
     "package.json": JSON.stringify({ version: "0.34.1" }), "scripts/compat-receipts/manifest.json": manifestText };
+  if (review) files[TABLE] = readFileSync(new URL("../plugins/agent-hub/compat.json", import.meta.url), "utf8");
   api.addCommit(BASE, files); api.refs.set("main", BASE);
   const put = (file: string, text: string) => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text, { mode: 0o644 }); };
   for (const [file, text] of Object.entries(files)) put(file, text);
   put(".bun-version", "1.4.2\n");
   const summary = (id: string, version: string, pass: boolean) => ({ schemaVersion: 1, id, version, procedureReceipt: entry.receipt, runnerOS: "macos", architecture: "arm64", generatedAt: `${DATE}T00:00:00.000Z`,
     bounds: { totalMs: 100, legMs: 50, cleanupMs: 10, outputMs: 10 }, elapsedMs: 1, ownedStopConfirmed: true, processCleanup: "unproven", processCleanupReason: "",
-    containment: "disposable-runner-lifetime", autoAdmit: true, eligible: false, outcome: pass ? "pass" : "fail", artifact: { method: "npm-exact", integrity }, integrity,
-    installation: { status: "pass", cause: "ok", reason: "", nextStep: "" }, legs: [{ id: "identity", category: "macos-runner", requiredForAdmission: true, status: pass ? "pass" : "fail", cause: pass ? "ok" : "proof-failed", reason: "", nextStep: "" }] });
+    containment: "disposable-runner-lifetime", autoAdmit: true, eligible: false, outcome: !pass ? "fail" : review && id === "qwen" ? "not-run" : "pass", artifact: { method: "npm-exact", integrity }, integrity,
+    installation: { status: "pass", cause: "ok", reason: "", nextStep: "" }, legs: [{ id: "identity", category: "macos-runner", requiredForAdmission: true, status: pass ? "pass" : "fail", cause: pass ? "ok" : "proof-failed", reason: "", nextStep: "" },
+      ...(review && id === "qwen" ? [{ id: "source-review", category: "linux-ci", requiredForAdmission: true, status: "not-run", cause: "source-review-required", reason: "UPSTREAM_MARKER <tag>", nextStep: "UPSTREAM_MARKER" }] : [])] });
   let round = 0;
   /** Prepares like the workflow does: the watcher's state for the live PRs, written to watch.json, then the real preparer; returns the prepared directory. */
   async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true) {
@@ -37,12 +40,13 @@ function world() {
     writeFileSync(watchFile, JSON.stringify({ schemaVersion: 1, code: 3, report: "Published agent CLI versions ahead of their verified set (`src/adapters/compat.ts`).\n", ahead, verified: [], matrix: { include: [] },
       ...(state?.open.length ? { openPulls: state.open } : {}), ...(state && !state.complete ? { openPullsUnknown: true } : {}), ...extra }));
     for (const id of IDS) { const d = join(summaries, `compat-receipt-${id}-${version}`); mkdirSync(d); writeFileSync(join(d, "summary.json"), JSON.stringify(summary(id, version, !failing.includes(id)))); }
-    const build = async (_: CompatBuildContext) => { writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
-    const prepared = await prepareCompatArtifacts({ root, out, watchFile, summariesDir: summaries, sourceBaseSha: BASE, date: DATE }, { head: () => BASE, build, upstreams: UP });
+    const build = async (_: CompatBuildContext) => { if (review) writeFileSync(join(root, TABLE), "rebuilt"); writeFileSync(join(root, SERVER), "// fake build\n"); writeFileSync(join(root, PLUGIN), JSON.stringify({ name: "agent-hub", version: "0.34.1" })); writeFileSync(join(root, NOTICE), "generated\n"); };
+    const prepared = await prepareCompatArtifacts({ root, out, watchFile, summariesDir: summaries, sourceBaseSha: BASE, date: DATE }, { head: () => BASE, build, upstreams: UP,
+      compareSources: (id, from, to) => ({ id, from, to, before: "sha512-" + Buffer.alloc(64, 1).toString("base64"), after: integrity, files: names }) });
     return { prepared, input: { preparedDir: out, repository: REPO, sourceBaseSha: BASE, dryRun: false } };
   }
   const open = () => api.pulls.filter(p => p.state === "open").map(p => p.head.ref);
-  return { api, prepare, open, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, api, prepare, open, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 test("a full group: the real preparer output publishes one PR for both ids", async () => {
@@ -124,5 +128,72 @@ test("a health read that times out or reaches its page limit leaves the plan and
     let first = true;
     const timedOut = await publisherState(REPO, async (url: string) => { if (/state=all/.test(url) && first) { first = false; throw new Error("timeout"); } return fetchWith(page => page === 1 ? pulls : [])(url); });
     expect(timedOut.health.unknown).toBe(true); expect(timedOut.complete).toBe(true); expect(timedOut.open).toEqual(normal.open);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 a mixed release opens one source-review draft, updates it once and preserves a review commit", async () => {
+  const w = world(true);
+  try {
+    const publish = async (version: string) => runCompatPublisher((await w.prepare(version)).input, w.api);
+    await publish("99.0.0");
+    const first = w.api.pulls[0]!, post = w.api.writes.find(op => op.route.endsWith("/pulls"))!;
+    expect(post.body).toMatchObject({ draft: true });
+    expect(w.open()).toEqual(["compat/pi+qwen-99.0.0"]);
+    expect(first.body).toContain("source review pending");
+    for (const id of IDS) expect(first.body).toContain("bun scripts/compat-source-diff.ts " + id + " ");
+    expect(first.body).toContain("package/main.js");
+    expect(first.body).toContain(integrity);
+    expect(first.body).not.toContain("UPSTREAM_MARKER");
+    const receipts = Object.entries(w.api.files(first.head.sha)).filter(([p]) => p.startsWith("docs/verification/"));
+    expect(receipts).toHaveLength(2);
+    for (const [, text] of receipts) { expect(text).toContain("Source review pending"); expect(text).not.toContain("UPSTREAM_MARKER"); }
+    await publish("99.0.0");
+    expect(first.body.split("## source review pending")).toHaveLength(2);
+    const reviewed = w.api.token(), prior = first.head.sha;
+    w.api.addCommit(reviewed, { ...w.api.files(prior), "docs/verification/source-review/pi+qwen-99.0.0.json": "{}" }, [prior]);
+    first.head.sha = reviewed; w.api.refs.set(first.head.ref, reviewed);
+    const n = w.api.writes.length;
+    await publish("99.0.0");
+    expect(w.api.writes.slice(n).every(op => op.route.includes("/issues"))).toBe(true);
+    expect(w.api.issues[0]!.body).toContain("review-commit");
+    expect(w.api.issues[0]!.body).not.toContain("UPSTREAM_MARKER");
+    const newer = await publish("100.0.0");
+    expect(publicationNotes(newer)).toContain("Source review PR #" + first.number);
+    expect(first.head.sha).toBe(reviewed); expect(w.api.refs.get(first.head.ref)).toBe(reviewed);
+    expect(w.open().sort()).toEqual(["compat/pi+qwen-100.0.0", "compat/pi+qwen-99.0.0"]);
+    expect(w.api.comments).toHaveLength(0);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 unsafe filenames fail before any publisher write", async () => {
+  for (const name of ["../outside", "pkg/`<tag>", "pkg/a\n# fake"]) {
+    const w = world(true, [name]);
+    try {
+      await expect(w.prepare("99.0.0")).rejects.toThrow();
+      expect(w.api.writes).toHaveLength(0);
+    } finally { w.cleanup(); }
+  }
+});
+
+test("#2473 restores the checkout and publishes only the exact generated table change", async () => {
+  const w = world(true);
+  try {
+    const before = readFileSync(join(w.root, TABLE), "utf8");
+    const p = await w.prepare("99.0.0");
+    expect(readFileSync(join(w.root, TABLE), "utf8")).toBe(before);
+    await runCompatPublisher(p.input, w.api);
+    const pr = w.api.pulls[0]!, old = pr.head.sha, tree = w.api.commits.get(old)!.tree;
+    const expected = JSON.parse(before);
+    for (const id of IDS) expected.entries[id].verified.push("99.0.0");
+    const files = w.api.files(old);
+    expect(files[TABLE]).toBe(JSON.stringify(expected, null, 2) + "\n");
+    const next = w.api.token();
+    expected.entries.qwen.gate = "observe";
+    w.api.addCommit(next, { ...files, [TABLE]: JSON.stringify(expected, null, 2) + "\n" }, [old]);
+    pr.head.sha = next; w.api.refs.set(pr.head.ref, next);
+    pr.body = pr.body.replaceAll(old, next).replaceAll(tree, w.api.commits.get(next)!.tree);
+    const n = w.api.writes.length;
+    await expect(runCompatPublisher((await w.prepare("99.0.0")).input, w.api)).rejects.toMatchObject({ causeClass: "manual-files" });
+    expect(w.api.writes).toHaveLength(n);
   } finally { w.cleanup(); }
 });

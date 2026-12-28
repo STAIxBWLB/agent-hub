@@ -6,14 +6,13 @@ import { autoAdmit as admits, isControlFailure, isFailedProof, newestControl, SO
 import { COMPAT, isCompatId, type CompatId } from "../src/adapters/compat.ts";
 import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
-import { installCompatArtifact } from "./compat-receipts/install.ts";
+import { ARTIFACT_LIMITS, installCompatArtifact } from "./compat-receipts/install.ts";
 import { PARALLEL_GROUP_IDS, proofGroups, runManifestProofs, type ProofGroup } from "./compat-receipts/proofs.ts";
 import { hasProofProducer } from "./compat-receipts/proof-registry.ts";
 import { RECEIPT_CLEANUP_MS, RECEIPT_TABLE_MS, runBoundedReceiptCommand, runRootHasSurvivor } from "./compat-receipts/runner.ts";
 import { ReceiptError, parseDiagnostic, type Cause, type Diagnostic, type LegResult, type ManifestEntry, type ProofResults, type ReceiptContext, type ReceiptLimits, type ReceiptPorts, type ReceiptSummary, type InstalledArtifact } from "./compat-receipts/types.ts";
 
-const DEFAULT_LIMITS: ReceiptLimits = { totalMs: 15 * 60_000, installMs: 3 * 60_000, legMs: 2 * 60_000, groupMs: 5 * 60_000,
-  outputBytes: 1024 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 };
+const DEFAULT_LIMITS: ReceiptLimits = { ...ARTIFACT_LIMITS, totalMs: 15 * 60_000, legMs: 2 * 60_000, groupMs: 5 * 60_000 };
 const DIAGNOSTICS: Record<Cause, readonly [string, string]> = {
   ok: ["The bound proof completed successfully.", "Retain the artifact binding and review every required leg before admission."],
   "proof-failed": ["The bounded producer did not prove its contract.", "Inspect the isolated producer and correct the failure before another candidate receipt."],
@@ -27,7 +26,7 @@ const DIAGNOSTICS: Record<Cause, readonly [string, string]> = {
   "not-applicable": ["The original pre-admission negative condition does not apply to this already-admitted candidate.", "Use an unverified candidate for the negative check; do not remove verified versions or change machine trust to force it."],
   "disposable-required": ["The harness requires an explicitly disposable runner; a personal Mac is not contained by a temporary HOME.", "Use a GitHub-hosted runner or disposable Linux container and pass --disposable-runner; never run on a personal host."],
   "process-cleanup-unproven": ["Lifetime process cleanup is unproven; a helper can detach outside the original process group.", "Use runner destruction for containment and complete the process-supervision follow-up before claiming lifetime process cleanup."],
-  "source-review-required": ["The receipt requires scoped source or lifecycle review that this harness cannot certify.", "Complete the recorded human review; a fetched diff or successful install is not that review."],
+  "source-review-required": ["The receipt requires scoped source or lifecycle review that this harness cannot certify.", "Have the reviewer record a verdict and reason for each pending source leg on the draft PR."],
   "install-unavailable": ["The exact artifact could not be installed with the recorded public method.", "Inspect the public artifact and installer on the required platform; no global installer or trust change is performed."],
   integrity: ["The exact artifact identity or integrity binding did not match.", "Check the publisher's exact-version metadata and checksum before any execution."],
   input: ["The requested input or isolated producer contract is invalid.", "Use a known COMPAT id, exact version and safe output directory, or complete the producer extraction."],

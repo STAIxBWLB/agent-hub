@@ -23,12 +23,12 @@ export interface PublishedReceipt extends PublishCandidate {
   ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; containment: "disposable-runner-lifetime";
   control?: ControlOutcome; outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
 }
-export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published";
+export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published" | "review-commit";
 export type CompatPublishAction =
-  | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
-  | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
+  | (PublishCandidate & { kind: "create-pr"; draft?: true; branch: string; receipt: PublishedReceipt })
+  | (PublishCandidate & { kind: "update-pr"; draft?: true; branch: string; number: number; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[]; /** Open newer PRs that carry omitted members (an explicit newer-pr cause): re-read, like a replacement, right before the note and the close. */ carriedBy?: { number: number; branch: string }[] })
-  | (PublishCandidate & { kind: "create-group-pr" | "update-group-pr"; ids: string[]; upstream: string; branch: string; number?: number; receipts: PublishedReceipt[]; unlisted: { id: string; cause: PublishDriftCause }[] })
+  | (PublishCandidate & { kind: "create-group-pr" | "update-group-pr"; draft?: true; ids: string[]; upstream: string; branch: string; number?: number; receipts: PublishedReceipt[]; unlisted: { id: string; cause: PublishDriftCause }[] })
   | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
   manifest: Readonly<Record<string, PublishManifestEntry>>; candidates: readonly PublishCandidate[];
@@ -50,11 +50,24 @@ export function upstreamIdentities(sources: Readonly<Record<string, { kind: stri
 }
 /** #2473 E1: the one branch name of a PR. A single id keeps `compat/<id>-<version>`; a group joins its sorted ids with `+`. */
 export function compatBranch(ids: readonly string[], version: string): string { return `compat/${[...ids].sort().join("+")}-${version}`; }
+/** Longest id first at each step, as the single-id reader did; a group is two or more ids joined by `+`. */
+export function parseBranch(branch: string, ids: readonly string[]): { ids: string[]; version: string } | undefined {
+  const order = [...ids].sort((a, b) => b.length - a.length);
+  const walk = (text: string, acc: string[]): { ids: string[]; version: string } | undefined => {
+    for (const id of order) {
+      if (!text.startsWith(id)) continue;
+      const after = text.slice(id.length);
+      if (after.startsWith("+")) { const found = walk(after.slice(1), [...acc, id]); if (found) return found; }
+      else if (after.startsWith("-")) return { ids: [...acc, id], version: after.slice(1) };
+    }
+  };
+  return walk(branch.slice("compat/".length), []);
+}
 export class CompatPublishInputError extends Error { constructor() { super("compat publish input invalid; no actions planned"); this.name = "CompatPublishInputError"; } }
 
-const CAUSES = new Set<PublishCause>(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed",
+export const PROOF_CAUSES: ReadonlySet<string> = new Set<PublishCause>(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed",
   "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"]);
-/** #2473: the one list of legs that need a person's scoped source review (receipt, prepare and publish all read it). */
+/** #2473: the one list of legs that need a recorded source review (receipt, prepare and publish all read it). */
 export const SOURCE_LEGS: ReadonlySet<string> = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
 const CATEGORIES = new Set(["linux-ci", "macos-runner", "account-or-model", "tui-desktop"]);
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
@@ -129,11 +142,11 @@ function legArray(value: unknown, length: number): unknown[] | undefined {
 const status = (value: unknown): value is PublishStatus => value === "pass" || value === "fail" || value === "not-run";
 function proof(value: unknown): { status: PublishStatus; cause: PublishCause } | undefined {
   const row = record(value, ["status", "cause", "reason", "nextStep"]);
-  if (!row || !status(row.status) || !CAUSES.has(row.cause as PublishCause) || (row.status === "pass") !== (row.cause === "ok")
+  if (!row || !status(row.status) || !PROOF_CAUSES.has(row.cause as string) || (row.status === "pass") !== (row.cause === "ok")
     || !text(row.reason) || !text(row.nextStep)) return;
   return { status: row.status, cause: row.cause as PublishCause };
 }
-function integrity(value: unknown, method: string): value is string {
+export function integrity(value: unknown, method: string): value is string {
   if (typeof value !== "string") return false;
   if (method === "github-release-asset-checksum") return /^sha256:[a-f0-9]{64}$/.test(value);
   if (method !== "npm-exact") return false;
@@ -194,6 +207,15 @@ function receipt(value: unknown, candidate: PublishCandidate, entry: PublishMani
     runnerOS: row.runnerOS as string, architecture: row.architecture as string, artifact, installation,
     ownedStopConfirmed: row.ownedStopConfirmed, processCleanup: row.processCleanup as "proven" | "unproven", containment: "disposable-runner-lifetime",
     ...(row.control ? { control: row.control } : {}), outcome: expected, autoAdmit: autoAdmit(candidate.id, entry), legs };
+}
+
+/** Only a real installation with every runnable required leg passed may await a review.
+ * receipt() already checked each leg against the trusted manifest and refused a claimed source pass. */
+export function pendingSourceLegs(receipt: PublishedReceipt): string[] {
+  if (receipt.outcome !== "not-run" || receipt.installation.status !== "pass" || !receipt.artifact || !receipt.ownedStopConfirmed) return [];
+  const pending = receipt.legs.filter(leg => leg.requiredForAdmission && leg.status !== "pass");
+  return pending.every(leg => SOURCE_LEGS.has(leg.id) && leg.status === "not-run" && leg.cause === "source-review-required")
+    ? pending.map(leg => leg.id) : [];
 }
 
 function unavailableRunnerCause(category: string): PublishCause {
@@ -261,7 +283,13 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
       const onTheCli = input.manifest[candidate.id]!.observe === true && summary.ownedStopConfirmed && summary.installation.status === "pass" && failed.length > 0 && failed.every(leg => leg.cause === "proof-failed" || leg.cause === "timeout");
       drift(candidate, onTheCli ? "contract-drift" : "proof-failed", summary); continue;
     }
-    if (summary.outcome !== "pass") { drift(candidate, "not-run", summary); continue; }
+    if (summary.outcome !== "pass") {
+      const entry = input.manifest[candidate.id]!;
+      if (!input.upstreams?.[candidate.id] || !pendingSourceLegs(summary).length || !entry.runnerOS.includes(summary.runnerOS)
+        || entry.nativePlatform === "macos-arm64" && (summary.runnerOS !== "macos" || summary.architecture !== "arm64")) {
+        drift(candidate, "not-run", summary); continue;
+      }
+    }
     if (!summary.autoAdmit) { drift(candidate, "policy", summary); continue; }
     const previous = input.existingPullRequests.filter(pr => (pr.ids ?? [pr.id]).includes(candidate.id));
     if (previous.some(pr => pr.state === "merged" && compare(pr.version, candidate.version) >= 0)) { drift(candidate, "already-published", summary); continue; }
@@ -283,13 +311,14 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     const at = Math.min(...ids.map(id => placeholders.get(id)!));
     for (const id of ids) if (placeholders.get(id) !== at) dropped.add(placeholders.get(id)!);
     const current = input.existingPullRequests.find(pr => pr.state === "open" && pr.branch === branch);
+    const draft = ids.some(id => pendingSourceLegs(ready.get(id)!.summary).length) ? { draft: true as const } : {};
     if (ids.length > 1 || peers.length) {
       const unlisted = peers.map(c => { const row = actions.find(a => a.kind === "update-drift" && a.id === c.id && !placeholders.has(c.id)) as Extract<CompatPublishAction, { kind: "update-drift" }> | undefined; return { id: c.id, cause: row?.cause ?? "missing-artifact" as PublishDriftCause }; }).sort((a, b) => a.id < b.id ? -1 : 1);
-      const head = { id: ids[0]!, version, ids, upstream: up ?? "", branch, receipts: ids.map(id => ready.get(id)!.summary), unlisted };
+      const head = { ...draft, id: ids[0]!, version, ids, upstream: up ?? "", branch, receipts: ids.map(id => ready.get(id)!.summary), unlisted };
       expanded.set(at, current ? { kind: "update-group-pr", ...head, number: current.number } : { kind: "create-group-pr", ...head });
     } else {
       const id = ids[0]!, summary = first.summary;
-      expanded.set(at, current ? { kind: "update-pr", id, version, branch, number: current.number, receipt: summary } : { kind: "create-pr", id, version, branch, receipt: summary });
+      expanded.set(at, current ? { kind: "update-pr", ...draft, id, version, branch, number: current.number, receipt: summary } : { kind: "create-pr", ...draft, id, version, branch, receipt: summary });
     }
     planned.push({ members: ids, version, branch, at });
   }

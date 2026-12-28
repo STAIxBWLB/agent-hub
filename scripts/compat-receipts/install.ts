@@ -8,6 +8,8 @@ import { COMPAT } from "../../src/adapters/compat.ts";
 import { fetchExactNpmArtifact, parseArtifactMetadata as parseMetadata, PublicArtifactError, publicArtifactBytes as bytes, publicURL } from "../../src/npm-artifact.ts";
 import { ReceiptError, type Diagnostic, type ReceiptContext, type ManifestEntry, type InstalledArtifact, type ReceiptFetch } from "./types.ts";
 
+export const ARTIFACT_LIMITS = { installMs: 3 * 60_000, outputBytes: 1024 * 1024, artifactBytes: 512 * 1024 * 1024, expandedBytes: 1024 * 1024 * 1024, archiveEntries: 20_000 };
+
 function inside(root: string, target: string): boolean {
   const rel = relative(root, target);
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
@@ -100,11 +102,9 @@ async function releaseBytes(fetcher: ReceiptFetch, url: string, signal: AbortSig
     }
   }
 }
-async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fetcher: ReceiptFetch, signal: AbortSignal): Promise<InstalledArtifact> {
+export async function fetchReleaseArtifact(context: { version: string; limits: Pick<ReceiptContext["limits"], "outputBytes" | "artifactBytes"> }, entry: ManifestEntry, fetcher: ReceiptFetch, signal: AbortSignal): Promise<{ data: Buffer; integrity: string }> {
   const { repository, tagTemplate, asset, checksumAsset } = entry.install;
   if (!repository || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !tagTemplate?.includes("{version}") || !asset || !checksumAsset || basename(asset) !== asset || basename(checksumAsset) !== checksumAsset) throw new ReceiptError("input");
-  const cli = entry.install.executable ?? COMPAT[context.id].probe[0]!;
-  if (typeof cli !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(cli)) throw new ReceiptError("input");
   const tag = tagTemplate.replace("{version}", context.version);
   const url = `https://api.github.com/repos/${repository}/releases/tags/${encodeURIComponent(tag)}`;
   const metadata = await releaseBytes(fetcher, url, signal, context.limits.outputBytes, "application/json");
@@ -131,6 +131,12 @@ async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fe
     return parsed && parsed[1]!.toLowerCase() === hash && (parsed[2] === asset || (lines.length === 1 && !parsed[2]));
   });
   if (matches.length !== 1) throw integrityFailure("checksum-mismatch");
+  return { data, integrity: `sha256:${hash}` };
+}
+async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fetcher: ReceiptFetch, signal: AbortSignal): Promise<InstalledArtifact> {
+  const cli = entry.install.executable ?? COMPAT[context.id].probe[0]!;
+  if (typeof cli !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(cli)) throw new ReceiptError("input");
+  const { data, integrity } = await fetchReleaseArtifact(context, entry, fetcher, signal);
   const archive = join(context.root, "verified-release.tar.gz");
   await writeFile(archive, data, { flag: "wx", mode: 0o600 });
   await mkdir(context.prefix, { recursive: true, mode: 0o700 });
@@ -147,7 +153,7 @@ async function releaseArtifact(context: ReceiptContext, entry: ManifestEntry, fe
   };
   await walk(context.prefix);
   if (candidates.length !== 1) throw integrityFailure("extraction");
-  return { method: entry.install.method, integrity: `sha256:${hash}`, packageRoot: context.prefix, command: [await privateCommand(context.prefix, candidates[0]!)] };
+  return { method: entry.install.method, integrity, packageRoot: context.prefix, command: [await privateCommand(context.prefix, candidates[0]!)] };
 }
 
 /** Acquire only public, exact artifacts; no native CLI is executed here. */
