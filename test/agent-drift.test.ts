@@ -10,6 +10,9 @@ import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type C
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { agentOwnership, driftCardOf, driftCards, driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
+import { Bus } from "../src/hub/bus.ts";
+import { BasePeer } from "../src/hub/peers.ts";
+import type { Envelope } from "../src/hub/envelope.ts";
 import { createDaemonDriftRuntime } from "../src/hub/daemon-drift-runtime.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
@@ -1146,7 +1149,7 @@ test("#2646 AC1 not the source project, a legacy card, an attached planner and a
     daemon = await f.start(); planner = await f.attach();
     await until(() => f.cards("jcode")[0]!.state === "cancelled", "the card is withdrawn while the probe is pending");
     expect(f.cards("jcode")[0]!.task.history.at(-1)).toMatchObject({ by: "hub", note: NON_SOURCE_REASON });
-    await new Promise(resolve => setTimeout(resolve, 300));                     // several planner-notice ticks
+    await new Promise(resolve => setTimeout(resolve, 1300));                    // past at least one planner-notice interval (1 s)
     expect(namesCard(f.notices, id)).toEqual([]);
     release();
   } finally { release(); planner.close(); await daemon.stop(); f.done(); }
@@ -1204,7 +1207,7 @@ test("#2646 AC5 a hub that starts in recovery sends no notice for the card while
   const card = driftCards(driftedAgents([row("jcode", "in-line", "9.9.9")]))[0]!;
   const id = seeded.propose("hub", { title: card.title, detail: card.detail, refs: {}, class: "plan", backlog: true, signals: [] }).id; seeded.close();
   writeRestartSnapshot(stateDir, { schemaVersion: 1, projectRoot: dir, projectId: "drift-early", sourceInstanceId: "source", operationId: "early-op", committedAt: Date.now(),
-    bus: { schemaVersion: 1, queues: {}, prefaces: {}, seen: [], attempts: {}, withdrawn: [], manualPaused: [] }, manualPaused: [], peers: [] });
+    bus: { schemaVersion: 1, queues: {}, prefaces: {}, seen: [], attempts: {}, withdrawn: [], manualPaused: [] }, manualPaused: [], peers: [{ id: "claude", state: "idle", queueIds: [] }] });
   const notices: string[] = [];
   let release = () => {};
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -1234,10 +1237,10 @@ test("#2646 AC5 a hub that starts in recovery sends no notice for the card while
   let planner: ControlClient | undefined;
   const read = () => { const board = new Board(join(stateDir, "hub.db")); try { return board.get(id)!; } finally { board.close(); } };
   try {
+    planner = await attachPlanner();                                               // the planner is in the recovery roster, so a notice would reach it
     await Bun.sleep(1300);                                                         // a main tick passes while the hold stands
     expect(read().state).toBe("backlog"); expect(namesCard(notices, id)).toEqual([]);   // nothing is withdrawn while held
     expect(await console_.request({ t: "recovery", op: "abort", expectedInstanceId: "target", operationId: "early-op" })).toMatchObject({ ok: true });
-    planner = await attachPlanner();                                               // a planner can only attach once the hold has ended
     await until(() => read().state === "cancelled", "the card is withdrawn after the release, with the probe still pending");
     await Bun.sleep(1300);
     expect(namesCard(notices, id)).toEqual([]);
@@ -1350,4 +1353,82 @@ test("#2646 AC3 seventy untouched legacy cards with lower ids cannot crowd an or
     await until(() => namesCard(f.notices, extra[0]!).length > 0, "the ordinary card is announced on an early tick");
     for (const id of legacy) expect(namesCard(f.notices, id), `#${id}`).toEqual([]);
   } finally { await finish(); }
+});
+
+test("#2646 a withdrawal the tick started is shared: a sweep waits for it before its probe, and the sync after the probe waits for a retry still running", async () => {
+  const f = earlyRuntime();
+  try {
+    let release = () => {}; const order: string[] = [];
+    f.world.syncResult = () => { order.push(`sync ${f.world.syncs}`); return f.world.syncs === 1 ? new Promise(resolve => { release = () => resolve({ filed: [], withdrawn: [] }); }) : Promise.resolve({ filed: [], withdrawn: [] }); };
+    f.world.probe = Promise.resolve([]) as never;
+    const tick = f.runtime.earlyWithdrawal();                                       // the tick starts it and does not wait
+    const sweep = f.runtime.sweepAgentDrift();
+    await Bun.sleep(50);
+    expect(f.world.probes).toBe(0);                                                 // the probe has not overtaken the running withdrawal
+    release(); await tick; await sweep;
+    expect(f.world.probes).toBe(1);
+    expect(f.world.syncs).toBe(2);                                                  // one withdrawal, then the sync after the probe; never two withdrawals
+  } finally { f.done(); }
+  const g = earlyRuntime();
+  try {
+    let release = () => {}, returnProbe = () => {};
+    g.world.probe = new Promise<never[]>(resolve => { returnProbe = () => resolve([]); });
+    g.world.busRecovery = true;
+    const sweep = g.runtime.sweepAgentDrift();                                      // held: no early withdrawal; the probe is pending
+    await until(() => g.world.probes === 1, "the probe started");
+    expect(g.world.syncs).toBe(0);
+    g.world.busRecovery = false;
+    g.world.syncResult = () => g.world.syncs === 1 ? new Promise(resolve => { release = () => resolve({ filed: [], withdrawn: [] }); }) : Promise.resolve({ filed: [], withdrawn: [] });
+    const retry = g.runtime.earlyWithdrawal();                                      // the tick's retry, paused in its cancellation
+    await until(() => g.world.syncs === 1, "the retry is running");
+    returnProbe();                                                                  // the probe returns while the retry is still running
+    await Bun.sleep(50);
+    expect(g.world.syncs).toBe(1);                                                  // the sync after the probe has not cancelled the same card again
+    release(); await retry; await sweep;
+    expect(g.world.syncs).toBe(2);                                                  // it ran once the retry ended
+  } finally { g.done(); }
+});
+
+test("#2646 an ownership change after an owner answer still withdraws before that sweep's probe, without holding notices again", async () => {
+  const f = earlyRuntime({ ownership: "owner" });
+  try {
+    f.world.probe = Promise.resolve([]) as never;
+    await f.runtime.sweepAgentDrift();                                              // owner: the one-time state ends, the sync after the probe runs
+    const before = f.world.syncs;
+    rmSync(join(f.dir, "package.json"));                                            // the project is no longer the source project
+    expect(f.runtime.holdUntouchedDriftNotices()).toBe(false);
+    f.world.probe = new Promise<never[]>(() => {});                                  // a probe that never returns
+    void f.runtime.sweepAgentDrift();
+    await until(() => f.world.probes === 2, "the second probe is pending");
+    expect(f.world.syncs).toBe(before + 1);                                         // the withdrawal ran before it
+    expect(f.runtime.holdUntouchedDriftNotices()).toBe(false);
+  } finally { f.done(); }
+});
+
+// A planner attached to a real Tasks, to see which backlog ids one flush names.
+class FlushPlanner extends BasePeer { async deliver(_envs: Envelope[]) {} async start() { this.setState("idle"); } async stop() { this.setState("offline"); } }
+test("#2646 AC3 the first flush names only the ordinary card while seventy lower untouched drift cards are held, and a survivor is announced once after the release", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-flush-"));
+  let tasksRef: { relevant(peer: string, env: Envelope): boolean } | undefined;
+  const board = new Board(join(dir, "hub.db")), bus = new Bus({ batchMs: 0, relevant: (peer, env) => tasksRef!.relevant(peer, env) }), sent: number[][] = [];
+  try {
+    let hold = true;
+    const { Tasks } = await import("../src/hub/tasks.ts"), { loadRouting } = await import("../src/hub/routing.ts");
+    board.proposalPlanner = () => ({ planner: null, plannerReason: "none" });
+    const legacy = Array.from({ length: 70 }, (_, n) => { const card = driftCards(driftedAgents([row("jcode", "in-line", `1.0.${n + 1}`)]))[0]!; return board.propose("hub", { title: card.title, detail: card.detail, refs: {}, class: "plan", backlog: true, signals: [] }).id; });
+    const ordinary = board.propose("user", { title: "An ordinary card", class: "plan", backlog: true }).id;
+    const tasks = new Tasks({ board, bus, roles: { claude: ["planner"], codex: ["implementer"] }, routing: () => loadRouting(dir), cwd: dir, project: "agent-hub", notify: () => {}, holdUntouchedDriftNotices: () => hold });
+    tasksRef = tasks;
+    const peer = new FlushPlanner("claude"); bus.add(peer); await peer.start();
+    bus.tap(event => { if (event.t === "envelope" && event.env.body.startsWith("Backlog items")) sent.push([...event.env.body.matchAll(/#(\d+)/g)].map(match => Number(match[1]))); });
+    tasks.flushPlannerNotices();
+
+    expect(sent).toEqual([[ordinary]]);                                              // the first batch, while every lower id is still in the backlog
+    for (const id of legacy.slice(1)) await tasks.cancel(id, "hub", { reason: "withdrawn" });
+    hold = false;
+    tasks.flushPlannerNotices();
+    expect(sent).toEqual([[ordinary], [legacy[0]!]]);                                // the survivor is announced once
+    tasks.flushPlannerNotices();
+    expect(sent).toHaveLength(2);
+  } finally { bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); }
 });
