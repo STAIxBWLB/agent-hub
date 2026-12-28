@@ -1146,6 +1146,7 @@
   "src/cli/output.ts:shortId:inline:String(id).slice=8#0": "contract",
   "src/cli/output.ts:stageCode:inline:characters(next).slice=9#0": "contract",
   "src/cli/output.ts:units:inline:split.slice=-2#0": "contract",
+  "src/cli/receipt-command.ts:bounded:inline:String(value ?? ).replace(/\\s+/g, ).trim().slice=160#0": "safety floor",
   "src/cli/recovery-executable.ts:EXECUTABLE_CHUNK:constant:EXECUTABLE_CHUNK=1024 * 1024#0": "safety floor",
   "src/cli/recovery-executable.ts:FILE_PERMISSIONS:constant:FILE_PERMISSIONS=4095#0": "contract",
   "src/cli/recovery-executable.ts:executableBytes:inline:mode > 0o777=0o777#0": "safety floor",
