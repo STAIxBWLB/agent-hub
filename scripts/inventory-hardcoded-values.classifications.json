@@ -337,6 +337,7 @@
   "scripts/check-citations.ts:<module>:inline:statSync(bibliography).size > 4 * 1024 * 1024=4 * 1024 * 1024#0": "safety floor",
   "scripts/check-citations.ts:<module>:inline:statSync(document).size > 256 * 1024=256 * 1024#0": "safety floor",
   "scripts/check-docs.mjs:<anonymous>:inline:message.slice=300#0": "contract",
+  "scripts/check-docs.mjs:GIT_BUFFER_BYTES:constant:GIT_BUFFER_BYTES=256 * 1024#0": "safety floor",
   "scripts/check-docs.mjs:dirtiness:inline:entries.length > 4096=4096#0": "safety floor",
   "scripts/check-docs.mjs:dirtiness:inline:info.size > 4 * 1024 * 1024=4 * 1024 * 1024#0": "safety floor",
   "scripts/check-docs.mjs:messages:inline:errors.slice=3#0": "contract",

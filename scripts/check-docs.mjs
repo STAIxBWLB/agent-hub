@@ -17,7 +17,8 @@ let headId;
 let packageVersion;
 // Node-side equivalent of hub/git.ts: a readback must not execute repository-configured helpers.
 const safeGitConfig = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.external=", "core.pager=cat", "credential.helper=", "core.askpass="];
-const runGit = (args, input) => spawnSync("git", ["--no-pager", ...safeGitConfig.flatMap(value => ["-c", value]), ...args], { cwd: root, input, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 2000, maxBuffer: 256 * 1024 });
+const GIT_BUFFER_BYTES = 256 * 1024;
+const runGit = (args, input) => spawnSync("git", ["--no-pager", ...safeGitConfig.flatMap(value => ["-c", value]), ...args], { cwd: root, input, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 2000, maxBuffer: GIT_BUFFER_BYTES });
 const git = (...args) => runGit(args);
 const read = (path) => {
   if (!committed) return readFileSync(join(root, path), "utf8");
@@ -27,17 +28,32 @@ const read = (path) => {
 };
 const safePath = (path) => typeof path === "string" && path.length > 0 && !path.includes("\0") && !path.startsWith("/") && !path.startsWith("-") && !path.split("/").includes("..") && !path.includes("\\") && !path.includes(":");
 const objectTypes = new Map();
-// One result per unique path at the captured HEAD. A missing object echoes the entire request,
-// including any newlines in its name. Never treat a partial or misaligned answer as evidence.
+const invalidBatch = () => { throw new Error("committed documentation object types unavailable"); };
+// A missing reply echoes the entire name plus " missing\n", longer than the NUL-terminated
+// request or any type reply. Budget that worst case per Git call, across whole UTF-8 names.
 function batchTypes(paths) {
-  const pending = [...paths].filter(path => !objectTypes.has(path));
-  if (!pending.length) return;
+  const pending = [];
+  let bytes = 0;
+  for (const path of paths) {
+    if (objectTypes.has(path)) continue;
+    const size = Buffer.byteLength(`${headId}:${path} missing\n`);
+    if (size > GIT_BUFFER_BYTES) invalidBatch();
+    if (bytes + size > GIT_BUFFER_BYTES) {
+      readTypeBatch(pending);
+      pending.length = 0;
+      bytes = 0;
+    }
+    pending.push(path);
+    bytes += size;
+  }
+  if (pending.length) readTypeBatch(pending);
+}
+// Never treat a partial or misaligned answer as evidence, even in the last batch.
+function readTypeBatch(pending) {
   const queries = pending.map(path => `${headId}:${path}`);
   const input = queries.join("\0") + "\0";
-  const invalid = () => { throw new Error("committed documentation object types unavailable"); };
-  if (Buffer.byteLength(input) > 256 * 1024) invalid();
   const result = runGit(["cat-file", "--batch-check=%(objecttype)", "-z"], input);
-  if (result.status !== 0 || result.error) invalid();
+  if (result.status !== 0 || result.error) invalidBatch();
   let rest = result.stdout;
   for (const [index, query] of queries.entries()) {
     const missing = `${query} missing\n`;
@@ -46,12 +62,12 @@ function batchTypes(paths) {
       rest = rest.slice(missing.length);
     } else {
       const match = /^(blob|tree|commit|tag)\n/.exec(rest);
-      if (!match) invalid();
+      if (!match) invalidBatch();
       objectTypes.set(pending[index], match[1]);
       rest = rest.slice(match[0].length);
     }
   }
-  if (rest) invalid();
+  if (rest) invalidBatch();
 }
 const evidenceExists = (path) => committed ? !!objectTypes.get(path) : existsSync(join(root, path));
 const documentExists = (path) => {
