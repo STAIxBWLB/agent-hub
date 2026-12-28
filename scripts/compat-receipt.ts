@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync }
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { isControlFailure, isFailedProof, newestControl, type ControlOutcome } from "./compat-publish.ts";
+import { autoAdmit as admits, isControlFailure, isFailedProof, newestControl, SOURCE_LEGS, type ControlOutcome } from "./compat-publish.ts";
 import { COMPAT, isCompatId, type CompatId } from "../src/adapters/compat.ts";
 import { realPath } from "../src/hub/project.ts";
 import { openReceiptOutput, RECEIPT_OUTPUT_MS } from "./compat-receipts/output.ts";
@@ -81,7 +81,7 @@ function blockedCause(leg: ManifestEntry["legs"][number], os: string, architectu
   if (leg.category === "account-or-model") return "model-required";
   if (leg.category === "tui-desktop") return "tui-required";
   if (!leg.runnerOS.includes(os) || leg.category === "macos-runner" && entry.nativePlatform === "macos-arm64" && architecture !== "arm64") return "platform";
-  if (["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"].includes(leg.id)) return "source-review-required";
+  if (SOURCE_LEGS.has(leg.id)) return "source-review-required";
 }
 function diagnosticText(value: Diagnostic | undefined): string {
   if (!value) return "-";
@@ -269,7 +269,7 @@ async function attempt(input: { id: CompatId; version: string }, entry: Manifest
   let outcome: ReceiptSummary["outcome"] = "pass";
   if (!ownedStopConfirmed || survivorDetected || installation.status === "fail" || required.some(leg => leg.status === "fail")) outcome = "fail";
   else if (installation.status !== "pass" || required.some(leg => leg.status === "not-run")) outcome = "not-run";
-  const autoAdmit = entry.autoAdmit && input.id !== "codex-review" && input.id !== "agy" && !entry.legs.some(leg => leg.requiredForAdmission && ["account-or-model", "tui-desktop"].includes(leg.category));
+  const autoAdmit = admits(input.id, entry);
   const [reason, nextStep] = DIAGNOSTICS[installation.cause];
   const summary: ReceiptSummary = { schemaVersion: 1, id: input.id, version: input.version, runnerOS: os, architecture,
     procedureReceipt: entry.receipt, generatedAt: new Date().toISOString(), bounds: { totalMs: limits.totalMs + RECEIPT_CLEANUP_MS + RECEIPT_TABLE_MS + RECEIPT_OUTPUT_MS, legMs: Math.max(limits.legMs, groupMs) + RECEIPT_CLEANUP_MS, cleanupMs: RECEIPT_CLEANUP_MS, outputMs: RECEIPT_OUTPUT_MS }, ownedStopConfirmed, processCleanup: lifetime.status, processCleanupReason: lifetime.reason, containment: "disposable-runner-lifetime",
