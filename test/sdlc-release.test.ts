@@ -119,7 +119,7 @@ test("#2570 documentation reader names only the observed failure and preserves s
       writeFileSync(program, source);
       return readDocEvidenceDetailed(root, timeout, program);
     };
-    const stale = { schemaVersion: 1, fresh: false, errors: 1, documents: [] };
+    const stale: DocEvidence = { schemaVersion: 1, fresh: false, errors: 1, documents: [] };
     expect(await read(`console.log('${JSON.stringify(stale)}'); process.exitCode = 1`)).toEqual({ evidence: stale });
     for (const [source, expected, other, timeout] of [
       ["setInterval(() => {}, 500)", /timed out.*250 ms/, /crashed|printed unreadable/, 250],
