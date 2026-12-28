@@ -8,6 +8,7 @@ import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { definitionOf as builtinDefinitionOf } from "../adapters/registry.ts";
 import { plannerGrooming, plannedStartPending } from "./task-sweep.ts";
 import { planningIssueReceipt, readPlanIssueMetadata, sdlcConfig, type PlanIssueMetadata, sdlcGh } from "./sdlc.ts";
+import { driftCardOf, driftCardUntouched } from "./agent-drift.ts";
 import type { Tasks } from "./tasks.ts";
 import type { TasksDeps } from "./tasks-types.ts";
 
@@ -440,7 +441,10 @@ export class BacklogDomain {
     if (!planners.length) return 0;
     if ((this.d.sdlc?.config().mode ?? "off") !== "off") this.groomNotices(configured, planners);
     for (const id of this.incomingBacklog) if (this.d.board.get(id)?.state !== "backlog") this.incomingBacklog.delete(id);
-    const incoming = [...this.incomingBacklog].sort((a, b) => a - b).slice(0, 64);
+    // #2646: untouched drift cards stay pending, and never take one of the 64 places of a batch, until the early withdrawal has ended.
+    const holdDrift = !!this.d.driftNoticeHeld?.();
+    const held = (id: number): boolean => { if (!holdDrift) return false; const task = this.d.board.get(id); return !!task && !!driftCardOf(task) && driftCardUntouched(task); };
+    const incoming = [...this.incomingBacklog].filter(id => !held(id)).sort((a, b) => a - b).slice(0, 64);
     if (incoming.length) {
       for (const peer of configured) {
         const queued = this.d.bus.queuedBacklogIds(peer);
@@ -463,7 +467,7 @@ export class BacklogDomain {
       const blockedQueue = this.plannerBlockedQueue.get(peer);
       if (blockedQueue !== undefined && blockedQueue === JSON.stringify(this.d.bus.queueIds(peer))) continue;
       this.plannerBlockedQueue.delete(peer);
-      const ids = [...pending].sort((a, b) => a - b).slice(0, 64);
+      const ids = [...pending].filter(id => !held(id)).sort((a, b) => a - b).slice(0, 64);
       if (!ids.length) continue;
       // Remove before publish: an immediate overflow callback may put this recipient's ids back.
       for (const id of ids) pending.delete(id);

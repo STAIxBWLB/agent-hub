@@ -45,6 +45,12 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     const executable = probedPins.get(id);
     return executable ? configuredCommands(scope.config)[id]?.[0] !== executable : hubPinnedVerified(id, scope.config);
   });
+  // #2646: the first early withdrawal of this hub start is owed until one attempt ends without a host hold, or a sweep finds the project is the source project or cannot tell.
+  let earlyWithdrawalOwed = true;
+  const hostHeld = () => scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld || !!scope.bus.storageError;
+  const causeIsHold = (error: unknown) => { const cause = driftSyncCause(error, scope.bus); return cause === "recovery" || cause === "storage"; };
+  /** True while a planner must not be told about untouched drift cards: drift sweeps are on, the early withdrawal is owed and this project is not the source project. */
+  const noticesHeld = () => !!scope.opts.agentDrift && earlyWithdrawalOwed && agentOwnership(scope.opts.cwd) === "other";
   // The tick offers pending notices when the planner enters the bus audience.
   const observe = <T>(work: () => T): T => scope.controlWriteTelemetry
     ? scope.controlWriteTelemetry.observe("drift-tick", () => !scope.stopping, work) : work();
@@ -61,7 +67,22 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     agentDriftRunning = true;
     agentDriftOwed = false;
     const generation = commandGeneration;
+    // #2633: one closed log line for a failed card sync, before the probe or after it.
+    const logSyncFailure = (error: unknown) => scope.log(driftSyncLogLine(driftSyncCause(error, scope.bus)));
     try {
+      // #2646: outside the source project the old untouched cards are withdrawn before the probe, which can be slow. The ownership read is local and short.
+      if (agentOwnership(scope.opts.cwd) !== "other") earlyWithdrawalOwed = false;
+      else if (!hostHeld()) {
+        let heldByHost = false;
+        try {
+          const result = await observe(() => scope.tasks.syncAgentDriftCards([], false, new Set(), "other"));
+          if (result.failure !== undefined) { logSyncFailure(result.failure); heldByHost = causeIsHold(result.failure); }
+        } catch (error) { logSyncFailure(error); heldByHost = causeIsHold(error); }
+        // An attempt that ended on a host hold has not decided anything: the notices stay held and the next sweep tries again.
+        if (!heldByHost && !hostHeld()) earlyWithdrawalOwed = false;
+        else agentDriftOwed = true;
+        if (scope.stopping || generation !== commandGeneration) return;
+      } else agentDriftOwed = true;
       // Observe the probe separately so its async wait never encloses the later notice or card work.
       const { pinned, pending } = observe(() => {
         const commands = configuredCommands(scope.config);
@@ -75,7 +96,6 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       for (const { id, executable } of rows) if (executable && pinned.has(id)) probedPins.set(id, executable);
       offerAgentDrift();
       // #2466 T5: one backlog card per upstream CLI beside the notice, from the same current rows and only through Tasks. A failure leaves the notice and the next sweep tries again.
-      const logSyncFailure = (error: unknown) => scope.log(driftSyncLogLine(driftSyncCause(error, scope.bus)));
       try {
         const result = await observe(() => scope.tasks.syncAgentDriftCards(currentAgentDrift(),
           scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows), agentOwnership(scope.opts.cwd)));
@@ -151,6 +171,7 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
     paneTick,
     sweepAcceptedChannelDeliveries,
     sweepAgentDrift,
+    noticesHeld,
     resweepAgentDrift,
     get agentDriftOwed() { return agentDriftOwed; },
     set agentDriftOwed(value: typeof agentDriftOwed) { agentDriftOwed = value; },

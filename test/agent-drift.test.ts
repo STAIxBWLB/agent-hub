@@ -630,11 +630,11 @@ async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boole
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@staix/agent-hub" })); writeFileSync(join(dir, "src/adapters/compat.ts"), "");
   };
   makeSource(options.source !== false);
-  const state = { rows: initial, probes: 0 }, notices: string[] = [];
+  const state = { rows: initial, probes: 0, gate: undefined as Promise<void> | undefined }, notices: string[] = [];
   const start = () => startDaemon({
     cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
     config: { ...DEFAULT_CONFIG, roles: options.planner === false ? {} : { claude: ["planner"] }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
-    agentDrift: async () => { state.probes++; return state.rows; }, agentDriftEveryMs: 60,
+    agentDrift: async () => { state.probes++; await state.gate; return state.rows; }, agentDriftEveryMs: 60,
   });
   const attach = async () => {
     const planner = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
@@ -1128,4 +1128,117 @@ test("#2633 AC6 a non-source daemon tells the planner and shows the status rows 
     } finally { planner.close(); await daemon.stop(); f.done(); }
   }
   expect(seen.false).toEqual(seen.true);
+});
+
+// #2646: outside the source project the old untouched cards are withdrawn before the probe, and planners are not told about them first.
+const namesCard = (notices: string[], id: number) => notices.filter(body => body.startsWith("Backlog items") && body.split(/[ ,.]/).includes(`#${id}`));
+
+test("#2646 AC1 not the source project, a legacy card, an attached planner and a probe that has not returned: no notice names the card and it is withdrawn first", async () => {
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9")]);
+  let daemon = await f.start(), planner = await f.attach(), release = () => {};
+  try {
+    await until(() => f.cards("jcode").length === 1, "the card under a source project");
+    const id = f.cards("jcode")[0]!.id;
+    planner.close(); await daemon.stop();
+    f.makeSource(false); f.notices.length = 0;
+    f.state.gate = new Promise<void>(resolve => { release = resolve; });
+    daemon = await f.start(); planner = await f.attach();
+    await until(() => f.cards("jcode")[0]!.state === "cancelled", "the card is withdrawn while the probe is pending");
+    expect(f.cards("jcode")[0]!.task.history.at(-1)).toMatchObject({ by: "hub", note: NON_SOURCE_REASON });
+    await new Promise(resolve => setTimeout(resolve, 300));                     // several planner-notice ticks
+    expect(namesCard(f.notices, id)).toEqual([]);
+    release();
+  } finally { release(); planner.close(); await daemon.stop(); f.done(); }
+});
+
+// A legacy card under a source project, then a restart in the given mode with the probe held back and a planner attached.
+async function legacyRestart(mode: "other" | "owner" | "unknown", between?: (f: Awaited<ReturnType<typeof cardDaemon>>, id: number) => number[] | void) {
+  const f = await cardDaemon([row("jcode", "in-line", "9.9.9")]);
+  let daemon = await f.start(), planner = await f.attach(), release = () => {};
+  await until(() => f.cards("jcode").length === 1, "the card under a source project");
+  const id = f.cards("jcode")[0]!.id;
+  planner.close(); await daemon.stop();
+  const extra = between?.(f, id) ?? [];
+  if (mode === "other") f.makeSource(false); else if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0);
+  f.notices.length = 0;
+  f.state.gate = new Promise<void>(resolve => { release = resolve; });
+  daemon = await f.start(); planner = await f.attach();
+  return { f, id, extra, finish: async () => { release(); if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0o644); planner.close(); await daemon.stop(); f.done(); } };
+}
+
+test("#2646 AC2 in the source project, and with unreadable ownership, the backlog notice goes out without waiting for the probe", async () => {
+  for (const mode of ["owner", "unknown"] as const) {
+    if (mode === "unknown" && process.getuid?.() === 0) continue;                // root reads mode 000
+    const { f, id, finish } = await legacyRestart(mode);
+    try {
+      await until(() => namesCard(f.notices, id).length > 0, `${mode}: the notice names the card`);
+      expect(f.cards("jcode")[0]!.state).toBe("backlog");                          // and nothing was withdrawn
+    } finally { await finish(); }
+  }
+});
+
+test("#2646 AC3 AC4 outside the source project an ordinary card is announced at once beside a held card with a lower id, and a card a person reserved is not held", async () => {
+  let reserved = 0;
+  const { f, id, extra, finish } = await legacyRestart("other", fixture => {
+    // A second legacy card that a planner has already reserved (touched), and an ordinary card with a higher id.
+    const card = driftCards(driftedAgents([row("kimi-review", "refused", "2.10.2")]))[0]!;
+    reserved = fixture.read(board => board.propose("hub", { title: card.title, detail: card.detail, refs: {}, class: "plan", backlog: true, signals: [] }).id);
+    fixture.read(board => board.update(reserved, "claude", "reserved", { reserved: "claude" }, "taking it"));
+    return [fixture.read(board => board.propose("user", { title: "An ordinary card", class: "plan", backlog: true }).id)];
+  });
+  try {
+    await until(() => namesCard(f.notices, extra[0]!).length > 0, "the ordinary card is announced");
+    await until(() => f.cards("jcode")[0]!.state === "cancelled", "the held card is withdrawn");
+    expect(namesCard(f.notices, id)).toEqual([]);
+    expect(namesCard(f.notices, reserved).length).toBeGreaterThan(0);               // touched: never held
+    expect(f.read(board => board.get(reserved))!.state).toBe("backlog");
+  } finally { await finish(); }
+});
+
+test("#2646 AC5 a hub that starts in recovery sends no notice for the card while the hold lasts, and withdraws it after the release", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-early-recovery-"));
+  const stateDir = join(dir, ".agenthub/state");
+  mkdirSync(stateDir, { recursive: true });
+  const seeded = new Board(join(stateDir, "hub.db"));
+  const card = driftCards(driftedAgents([row("jcode", "in-line", "9.9.9")]))[0]!;
+  const id = seeded.propose("hub", { title: card.title, detail: card.detail, refs: {}, class: "plan", backlog: true, signals: [] }).id; seeded.close();
+  writeRestartSnapshot(stateDir, { schemaVersion: 1, projectRoot: dir, projectId: "drift-early", sourceInstanceId: "source", operationId: "early-op", committedAt: Date.now(),
+    bus: { schemaVersion: 1, queues: {}, prefaces: {}, seen: [], attempts: {}, withdrawn: [], manualPaused: [] }, manualPaused: [], peers: [] });
+  const notices: string[] = [];
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const previous = process.env.AGENTHUB_RECOVERY_OPERATION;
+  let daemon: Awaited<ReturnType<typeof startDaemon>>;
+  try {
+    process.env.AGENTHUB_RECOVERY_OPERATION = "early-op";
+    daemon = await startDaemon({
+      cwd: dir, stateDir, projectId: "drift-early", instanceId: "target", controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
+      config: { ...DEFAULT_CONFIG, roles: { claude: ["planner"] }, batch_ms: 0, memory: { ...DEFAULT_CONFIG.memory, enabled: false } },
+      agentDrift: async () => { await gate; return []; }, agentDriftEveryMs: 86_400_000,
+    });
+  } finally { if (previous === undefined) delete process.env.AGENTHUB_RECOVERY_OPERATION; else process.env.AGENTHUB_RECOVERY_OPERATION = previous; }
+  const console_ = await ControlClient.connect(stateDir, { role: "console" });
+  const attachPlanner = async () => {
+    const planner = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
+    planner.onPush = (message) => {
+      if (message.t !== "deliver") return;
+      for (const env of message.envs as { body: string }[]) notices.push(env.body);
+      void (async () => {
+        await planner.request({ t: "delivery_receipt", deliveryId: message.deliveryId, generation: message.generation, state: "accepted" });
+        await planner.request({ t: "delivery_complete", deliveryId: message.deliveryId, generation: message.generation });
+      })();
+    };
+    return planner;
+  };
+  let planner: ControlClient | undefined;
+  const read = () => { const board = new Board(join(stateDir, "hub.db")); try { return board.get(id)!; } finally { board.close(); } };
+  try {
+    await Bun.sleep(1300);                                                         // a main tick passes while the hold stands
+    expect(read().state).toBe("backlog"); expect(namesCard(notices, id)).toEqual([]);   // nothing is withdrawn while held
+    expect(await console_.request({ t: "recovery", op: "abort", expectedInstanceId: "target", operationId: "early-op" })).toMatchObject({ ok: true });
+    planner = await attachPlanner();                                               // a planner can only attach once the hold has ended
+    await until(() => read().state === "cancelled", "the card is withdrawn after the release, with the probe still pending");
+    await Bun.sleep(1300);
+    expect(namesCard(notices, id)).toEqual([]);
+  } finally { release(); console_.close(); planner?.close(); await daemon.stop(); rmSync(dir, { recursive: true, force: true }); }
 });
