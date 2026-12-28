@@ -73,3 +73,23 @@ export async function firstUnmetRow<T>(rows: readonly T[], unmet: (row: T) => Pr
   for (const row of rows) { const why = await unmet(row); if (why) return why; }
   return undefined;
 }
+
+type LivePull = { state: string; branch: string; owner: { head: string } };
+/**
+ * The live reads behind a carrier: `unchanged` (open, on its branch, at this head in the marker and in the API) and `carrierOwned` (the same, and the publisher's ownership verification
+ * of its ref, tree, COMPAT changes and receipts passes). A failed verification or read is unmet; a fatal error (the main branch moved) still ends the run.
+ */
+export function carrierChecks<P extends LivePull>(io: { read: (number: number) => Promise<Record<string, unknown> | void>; parse: (raw: Record<string, unknown>) => P | undefined; verify: (live: P) => Promise<void>; fatal: (error: unknown) => boolean }) {
+  const liveAt = async (number: number, branch: string, head: string): Promise<P | undefined> => {
+    const raw = await io.read(number); if (!raw) return undefined;
+    const live = io.parse(raw), at = raw.head as { sha?: unknown; ref?: unknown } | undefined;
+    return live && live.state === "open" && live.branch === branch && live.owner.head === head && at?.sha === head && at?.ref === branch ? live : undefined;
+  };
+  return {
+    unchanged: async (number: number, branch: string, head: string) => !!await liveAt(number, branch, head),
+    carrierOwned: async (number: number, branch: string, head: string) => {
+      const live = await liveAt(number, branch, head); if (!live) return false;
+      try { await io.verify(live); return true; } catch (error) { if (io.fatal(error)) throw error; return false; }
+    },
+  };
+}

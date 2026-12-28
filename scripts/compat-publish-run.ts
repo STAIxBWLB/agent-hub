@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
-import { blockSiblings, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
+import { blockSiblings, carrierChecks, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
 import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
@@ -428,18 +428,9 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     work.push({ action, bundle: bundle! });
   }
   blockSiblings(plan.actions, blockedBranches, work);
-  // The live bot pull request when it is still open, on its branch and at this head in its marker and in the API; undefined otherwise.
-  const liveAt = async (number: number, branch: string, head: string): Promise<BotPull | undefined> => {
-    const raw = await api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }); if (!raw) return undefined;
-    let live: BotPull | undefined; try { live = botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; }
-    return live && live.state === "open" && live.branch === branch && live.owner.head === head && object(raw.head).sha === head && object(raw.head).ref === branch ? live : undefined;
-  };
-  const unchanged = async (number: number, branch: string, head: string) => !!await liveAt(number, branch, head);
-  // A carrier counts only when its ref, tree, COMPAT changes and receipts verify like our own PRs. A failed check or read is unmet; MainMoved still ends the run.
-  const carrierOwned = async (number: number, branch: string, head: string) => {
-    const live = await liveAt(number, branch, head); if (!live) return false;
-    try { await verifyOwned(api, base, live); return true; } catch (error) { if (error instanceof MainMoved) throw error; return false; }
-  };
+  const { unchanged, carrierOwned } = carrierChecks<BotPull>({ read: number => api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }),
+    parse: raw => { try { return botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; } },
+    verify: live => verifyOwned(api, base, live), fatal: error => error instanceof MainMoved });
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
   const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head), carrierOwned);
   // Withheld work is decided before any ref or commit read: only what can still be written is inspected below.
