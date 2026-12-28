@@ -9,6 +9,7 @@ import { projectProfile } from "../src/hub/profiles.ts";
 import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
+import { RECEIPT_REQUEST_LIMIT, RECEIPT_TOO_LARGE } from "../src/hub/private-receipts.ts";
 import { runReceipt, submitReceipt } from "../src/cli/receipt-command.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
@@ -396,4 +397,31 @@ test("a read-back failure after the commit still answers once, with the lookup a
   f.board.receipts.get = real;
   expect(f.board.list()).toHaveLength(1);
   expect(await f.call("receipt-show", { commitment: COMMIT })).toMatchObject({ ok: true, status: "receipt" });
+});
+
+// #2597 follow-up: the byte limit must admit the 8000 character detail in any script.
+test("a detail of 8000 Korean characters, or 8000 characters that JSON escapes, is accepted and 8001 gets the daemon's own refusal", async () => {
+  const f = await rig();
+  const korean = "가".repeat(8000);
+  expect(Buffer.byteLength(JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: korean }))).toBeGreaterThan(16 * 1024);
+  expect(await f.propose(COMMIT, "t", korean)).toMatchObject({ ok: true, status: "receipt" });
+  const escaped = "\u0001".repeat(8000), title = "\u0001".repeat(300);                  // six bytes a character once escaped
+  const request = JSON.stringify({ commitment: COMMIT2, class: "implement", title, detail: escaped });
+  expect(Buffer.byteLength(request)).toBeLessThanOrEqual(RECEIPT_REQUEST_LIMIT);
+  expect(f.board.list().find(task => task.detail === korean)).toBeDefined();
+  const over = await f.propose("12".repeat(32), "t", "가".repeat(8001));
+  expect(over).toMatchObject({ ok: false, definite: true }); expect(String(over.error)).toContain("8000"); expect(String(over.error)).not.toContain("가");
+});
+
+test("an oversized request gets its own message, names the limit, echoes nothing and sends nothing", async () => {
+  const sent: string[] = [], connect = async () => { sent.push("connect"); return { features: ["private_receipts"], request: async () => ({ ok: false }), close() {} } as never; };
+  const dir = mkdtempSync(join(tmpdir(), "ahub-cli-big-")); writeFileSync(join(dir, "receipt-scope.key"), KEY, { mode: 0o600 }); clean.push(() => rmSync(dir, { recursive: true, force: true }));
+  const big = JSON.stringify({ commitment: COMMIT, class: "implement", title: "SECRETTITLE", detail: "가".repeat(30000) });
+  expect(Buffer.byteLength(big)).toBeGreaterThan(RECEIPT_REQUEST_LIMIT);
+  for (const input of [big, null]) {
+    const message = await runReceipt("receipt-propose", "console", dir, connect, refusal, () => true, { read: async () => input, redirected: true }).then(() => "", e => (e as Error).message);
+    expect(message).toBe(RECEIPT_TOO_LARGE);
+    expect(message).toContain(String(RECEIPT_REQUEST_LIMIT)); expect(message).not.toContain("SECRETTITLE"); expect(message).not.toContain("가");
+  }
+  expect(sent).toEqual([]);
 });

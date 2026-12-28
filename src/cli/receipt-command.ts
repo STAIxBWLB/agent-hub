@@ -1,7 +1,7 @@
 // #1824 (issue #2597): `ahub task receipt-propose` and `receipt-show`. One JSON object on redirected stdin, a typed yes on the
 // controlling terminal, then an HMAC answer to the daemon's challenge. Nothing sensitive is on argv and no error echoes a value.
 import { closeSync, openSync, readSync, writeSync } from "node:fs";
-import { authorizationMac, loadScopeKey, parseExact, requestSha, RECEIPT_REQUEST_LIMIT, type ReceiptOperation } from "../hub/private-receipts.ts";
+import { authorizationMac, loadScopeKey, parseExact, requestSha, RECEIPT_REQUEST_LIMIT, RECEIPT_TOO_LARGE, type ReceiptOperation } from "../hub/private-receipts.ts";
 import type { ControlClient } from "../hub/control-client.ts";
 
 const KEYS: Record<ReceiptOperation, readonly string[]> = { "receipt-propose": ["commitment", "class", "title", "detail"], "receipt-show": ["commitment"] };
@@ -11,13 +11,14 @@ const PROMPT: Record<ReceiptOperation, string> = {
   "receipt-show": "Look up one private receipt from the request on stdin? The request is not shown. Type yes to continue: ",
 };
 
-async function readStdin(): Promise<string | undefined> {
+/** `null` is a request over the byte limit, read no further; `undefined` is anything else unusable. */
+async function readStdin(): Promise<string | undefined | null> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of process.stdin) {
     const part = Buffer.from(chunk);
     bytes += part.length;
-    if (bytes > RECEIPT_REQUEST_LIMIT) return undefined;
+    if (bytes > RECEIPT_REQUEST_LIMIT) return null;
     chunks.push(part);
   }
   try { return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); } catch { return undefined; }
@@ -35,10 +36,11 @@ export function confirmOnTerminal(prompt: string): boolean {
   } catch { return false; } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* closed */ } }
 }
 
-export async function runReceipt(operation: ReceiptOperation, role: string, stateDir: string, connect: () => Promise<ControlClient>, fail: (message: string) => never, confirm: (prompt: string) => boolean = confirmOnTerminal, io: { read: () => Promise<string | undefined>; redirected: boolean } = { read: readStdin, redirected: !process.stdin.isTTY }): Promise<void> {
+export async function runReceipt(operation: ReceiptOperation, role: string, stateDir: string, connect: () => Promise<ControlClient>, fail: (message: string) => never, confirm: (prompt: string) => boolean = confirmOnTerminal, io: { read: () => Promise<string | undefined | null>; redirected: boolean } = { read: readStdin, redirected: !process.stdin.isTTY }): Promise<void> {
   if (role !== "console") return fail("Receipts are the person's own console command; run it from a terminal with no agent markers.");
   if (!io.redirected) return fail(`Use ahub task ${operation} with one JSON object on redirected stdin (${KEYS[operation].join(", ")}).`);
   const bytes = await io.read();
+  if (bytes === null || typeof bytes === "string" && Buffer.byteLength(bytes, "utf8") > RECEIPT_REQUEST_LIMIT) return fail(RECEIPT_TOO_LARGE);
   if (bytes === undefined || !parseExact(bytes, KEYS[operation])) return fail(`Send one JSON object on stdin with exactly ${KEYS[operation].join(", ")}, at most ${RECEIPT_REQUEST_LIMIT} bytes of UTF-8, then run the command again.`);
   const scopeKey = loadScopeKey(stateDir);
   if (!scopeKey) return fail("Private receipts are not enabled for this project, or receipt-scope.key is unsafe: create it in the state directory as a regular file you own, mode 0600, one link, exactly 64 lowercase hex characters and no newline (see docs/design/task-board.md, Private creation receipts).");
