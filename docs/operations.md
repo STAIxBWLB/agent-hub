@@ -4910,6 +4910,11 @@ A mixed group stays in one draft. A failed or unrun required leg outside the
 source-review list keeps that id out. The exclusions for `codex-review` and
 `agy` still apply.
 
+If preparation reports `source-comparison`, check both exact artifacts, their
+digests and the archive limits. This covers a failed comparison command,
+unreadable JSON and metadata that does not match the receipts. The publisher
+does not get an index on failure. An expired budget reports `timeout`.
+
 Use the command printed in the PR in a trusted checkout.
 
 ```text
@@ -4950,6 +4955,11 @@ pull inventory and the last-publish health are separate reads: an incomplete hea
 read only shows as unknown health. If the inventory itself cannot be read in full,
 preparation records `pullsUnknown`, makes no bundle, and the publisher withholds every
 pull-request write with the reason `pull-inventory-unknown` while still updating #888.
+The same limit on writes applies when the publisher's live list request fails
+or reaches its page limit. Validation and publication each read the list
+independently. A failed live read discards partial pages, keeps bundle validation
+in force and identifies the failing read in the tracker note. A dry run still
+refuses a failed live read. Invalid rows and bot provenance still stop the run.
 If the live plan wants a member set that was not bundled, that one write is refused
 with `bundle-plan` and the rest of the run, tracker included, still runs.
 An old PR is closed only after every replacement PR was published in this run and is re-read once
@@ -4960,12 +4970,21 @@ same-release PR, an explicit cause row at that release such as failed, not run o
 newer open PR, or carried by a newer PR the run really publishes). A member absent from the watch, or whose
 newer PR is blocked by a hand-edited head, is not accounted for: the old PR stays open, the smaller
 same-release PR is not opened either, and the run reports the held release and member (`held`).
+For a missing member, `held-sibling` in #888 preserves each measured leg, including
+any pending source review. Passed legs need no rerun. For a manual edit, look for
+the blocking PR number and affected ids in the tracker. Both `--validate-only`
+and `--dry-run` report which old PRs would stay open (`kept`) without writing.
 Holds settle before supersedes: removing a planned PR can take the replacement from another old PR, so the
 planner repeats the hold pass until no new hold appears and only then builds supersedes from the PRs still
 planned. A member merged at the same release counts as covered. Newer-version replacements publish first and are
-re-read before the smaller same-release PR opens, and an open newer PR that carries an omitted member is re-read
-right before the note and close like a planned replacement, and counts only when a check run was dispatched for its exact head (its ownership marker is written before the dispatch, so the marker alone is not evidence); if that cannot be confirmed the old PR stays and nothing is written for it. If any of them moved, the old PR stays open with no
-note and the run reports it (`kept`), and the tracker rows are still written. A replacement that changes after
+re-read before the smaller same-release PR opens. For each omitted member
+covered by existing newer PRs, one verified PR is enough. A single PR can cover
+several members. The publisher selects an open PR at its recorded head with a
+normal check run dispatched for that head, then verifies ownership on a fresh
+read. It repeats those checks on the selected PR before opening the smaller PR
+and again before the note and close. If a selected PR moves or cannot be
+verified, the old PR stays open without a note, the run reports it (`kept`),
+and the tracker rows are still written. A replacement that changes after
 that last read cannot be prevented, so one run can leave the smaller PR and the old PR both open.
 Writes run newest version first, and a PR waits for every newer replacement of the same old PRs: one that was never
 published (blocked, skipped, closed) or that moved leaves the PR unopened, and so on for whatever waits on it.

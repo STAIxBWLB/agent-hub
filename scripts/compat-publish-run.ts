@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compare, compatBranch, parseBranch, PROOF_CAUSES, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, SOURCE_LEGS, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
+import { compare, compatBranch, parseBranch, PROOF_CAUSES, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, SOURCE_LEGS, type CompatPublishAction, type CompatPullRequest, type Carrier, type MemberCarriers, type PublishManifestEntry } from "./compat-publish.ts";
 import { checkComparisons, publishedReceipt, sourcePrefix } from "./compat-source-publish.ts";
-import { blockSiblings, carrierChecks, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
+import { blockedReplacement, blockSiblings, publicationNotes, type CompatPublisherResult, type ManualBlock, carrierChecks, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
 import { COMPAT_TABLE as TABLE, updatedTable, DRIFT_NEXT as NEXT, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
@@ -12,11 +12,7 @@ import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDes
 
 export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: string, body?: unknown): Promise<unknown> }
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
-export interface CompatPublisherResult { reviewBranches?: number[]; wrote?: boolean; dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; heldBy?: { id: string; version: string }; refusal: "manual-head" }[];
-  /** #2473 E1: one write refused with its reason while every other action and the tracker update still run: the live plan wants a member set preparation did not bundle. */ refused?: { ids: string[]; version: string; refusal: "bundle-plan" }[];
-  /** The prepared inventory was unknown, so every pull-request write was withheld; the tracker is still updated. */ withheld?: "pull-inventory-unknown";
-  /** An old group PR kept open because a member has no replacement and no explicit cause; the smaller same-release PR was not opened either. */ held?: HeldRelease[];
-  /** An old PR left open and un-noted because a replacement PR was no longer open, bot-owned, on its branch and at the head this run published, or was itself blocked. */ kept?: { number: number; replacement: string; reason: "replacement-changed" | "replacement-blocked" }[] }
+export { publicationNotes, type CompatPublisherResult } from "./compat-publish-checks.ts";
 export class GithubApiError extends Error { readonly status: number; constructor(status: number) { super("GitHub request failed; inspect the workflow request status"); this.status = status; } }
 // #1968 advisory 1: a refusal may name the half state it left behind, so a person can see that the retry is safe. The
 // detail is rendered only when it is built from the characters a validated branch name, PR number or fixed phrase uses;
@@ -150,14 +146,24 @@ function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bun
 type Leaf = { path: string; mode: string; type: string; sha: string };
 interface Snapshot { sha: string; tree: string; leaves: Map<string, Leaf> }
 async function optional(api: GithubAPI, route: string): Promise<unknown | undefined> { try { return await api.request("GET", route); } catch (error) { if (error instanceof GithubApiError && error.status === 404) return; throw error; } }
-async function inventory(api: GithubAPI, route: string, maxPages: number): Promise<unknown[]> {
+async function inventory(api: GithubAPI, route: string, maxPages: number,
+  options?: { onRow: (row: unknown) => void; unavailable?: () => [] }): Promise<unknown[]> {
   const all: unknown[] = [];
   for (let page = 1; page <= maxPages; page++) {
-    const rows = array(await api.request("GET", `${route}${route.includes("?") ? "&" : "?"}per_page=100&page=${page}`), 100, "inventory");
+    let response: unknown;
+    try {
+      response = await api.request("GET", `${route}${route.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    } catch (error) {
+      if (options?.unavailable && (error instanceof GithubApiError || error instanceof CompatPublisherError &&
+        ["github-bound", "github-response", "github-executable"].includes(error.causeClass))) return options.unavailable();
+      throw error;
+    }
+    const rows = array(response, 100, "inventory");
+    if (options) for (const row of rows) options.onRow(row);
     all.push(...rows);
     if (rows.length < 100) return all;
   }
-  return fail("inventory-ceiling");
+  return options?.unavailable ? options.unavailable() : fail("inventory-ceiling");
 }
 async function snapshot(api: GithubAPI, base: string, head: string): Promise<Snapshot> {
   const commit = object(await api.request("GET", `${base}/git/commits/${sha(head)}`));
@@ -233,7 +239,7 @@ const managedAny = (owner: Ownership | GroupOwnership): string => "ids" in owner
 export { parseBranch } from "./compat-publish.ts";
 interface BotPull extends CompatPullRequest { owner: Ownership | GroupOwnership; prefix: string; suffix: string }
 /** Bot PRs the publisher leaves alone: a merged or closed one whose head was changed by hand is only reported (#1966), an open one with a foreign head blocks its own branch. */
-interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; /** Original branch per skipped PR number, kept apart from the reported record. */ skippedBranch: Map<number, string>; blocked: Map<string, { number: number; id: string; version: string; ids: string[] }> }
+interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; /** Original branch per skipped PR number, kept apart from the reported record. */ skippedBranch: Map<number, string>; blocked: Map<string, { number: number; branch: string; id: string; version: string; ids: string[] }> }
 function botPull(value: unknown, repo: string, manifest: Record<string, PublishManifestEntry>, notes?: BotPullNotes): BotPull | undefined {
   const row = object(value), head = object(row.head), user = object(row.user);
   // A foreign author or repository is not the publisher's class whatever its branch is called (a contributor's `compat/pi+qwen-experiment` parses as a group, and a 201-byte ref must not abort the run), so it is dropped before the bot ref length and naming contract are enforced.
@@ -251,7 +257,7 @@ function botPull(value: unknown, repo: string, manifest: Record<string, PublishM
   if (head.sha !== marker.owner.head) {
     // #1966: only an open PR whose head is foreign blocks, and only the id and version it carries. A settled one is history.
     if (!notes) return fail("manual-head");
-    if (state === "open") notes.blocked.set(branch, { number: row.number as number, id, version, ids }); else { notes.skipped.push({ number: row.number as number, id, version, state }); notes.skippedBranch.set(row.number as number, branch); }
+    if (state === "open") notes.blocked.set(branch, { branch, number: row.number as number, id, version, ids }); else { notes.skipped.push({ number: row.number as number, id, version, state }); notes.skippedBranch.set(row.number as number, branch); }
     return;
   }
   return { id, version, number: row.number as number, branch, state, ...(ids.length > 1 || v2 ? { ids } : {}), ...marker };
@@ -376,12 +382,26 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const manifestValue = object(parse(await blob(api, base, main, "scripts/compat-receipts/manifest.json")));
   const manifest = object(manifestValue.entries) as unknown as Record<string, PublishManifestEntry>;
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
-  // An unknown pull inventory (recorded by preparation) means the list is not read at all: it may be past the bound or unavailable, and only the drift rows and the tracker are written on this path.
-  const rows = data.index.pullsUnknown ? [] : await inventory(api, `${base}/pulls?state=all`, PULL_PAGES), notes: BotPullNotes = { skipped: [], skippedBranch: new Map(), blocked: new Map() }, pulls = rows.map(row => botPull(row, input.repository, manifest, notes)).filter((p): p is BotPull => !!p);
+  const emptyNotes = (): BotPullNotes => ({ skipped: [], skippedBranch: new Map(), blocked: new Map() });
+  let notes = emptyNotes(), pulls: BotPull[] = [];
+  let inventorySource: "watch" | "live" | undefined = data.index.pullsUnknown ? "watch" : undefined;
+  // Validate each page before the next request. A later outage cannot mask a provenance refusal.
+  const rows = inventorySource ? [] : await inventory(api, `${base}/pulls?state=all`, PULL_PAGES, {
+    onRow(row) {
+      const pull = botPull(row, input.repository, manifest, notes);
+      if (pull) pulls.push(pull);
+    },
+    unavailable: input.dryRun ? undefined : () => {
+      inventorySource = "live";
+      notes = emptyNotes();
+      pulls = [];
+      return [];
+    },
+  });
   const args = { manifest, candidates: data.index.watch.candidates, artifacts: data.index.rejectedBatch ? [{}] : data.index.artifacts, dryRun: input.dryRun, ...(data.index.upstreams ? { upstreams: data.index.upstreams } : {}) };
   const live = planCompatPublish({ ...args, existingPullRequests: pulls });
-  // An unknown pull inventory (recorded by preparation) withholds only the pull-request writes: no bundle was made, and the drift rows and the tracker are still written.
-  const plan = data.index.pullsUnknown ? { ...live, actions: live.actions.filter(action => action.kind === "update-drift") } : live;
+  // A live outage can leave bundles to verify even though no PR may be written.
+  const plan = inventorySource ? { ...live, actions: live.actions.filter(action => action.kind === "update-drift") } : live;
   const verified = confirmedVerified(object(data.index.watch).verified, Object.keys(manifest), data.index.watch.candidates.map(row => row.id));
   const packageJson = object(parse(await blob(api, base, main, "package.json")));
   identity("package", packageJson.version);
@@ -408,7 +428,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   }
   const blocked: NonNullable<CompatPublisherResult["blocked"]> = [], refused: NonNullable<CompatPublisherResult["refused"]> = [];
   const work: { action: Extract<CompatPublishAction, { kind: "create-pr" | "update-pr" | "create-group-pr" | "update-group-pr" }>; bundle: Bundle; pull?: BotPull; reuse?: BotPull }[] = [];
-  const blockedBranches = new Set<string>();
+  const blockedBranches = new Set<string>(), manual = new Map<string, ManualBlock>();
   for (const action of plan.actions) {
     if (action.kind !== "create-pr" && action.kind !== "update-pr" && action.kind !== "create-group-pr" && action.kind !== "update-group-pr") continue;
     // #1966: an open bot PR with a foreign head blocks its own id and version; every other action still runs.
@@ -416,7 +436,12 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const actionMembers = "ids" in action ? action.ids : [action.id];
     const blockedBy = notes.blocked.get(action.branch) ?? [...notes.blocked.values()].find(row => row.version === action.version
       && row.ids.some(id => actionMembers.includes(id) || data.index.upstreams?.[id] !== undefined && actionMembers.some(member => data.index.upstreams?.[member] === data.index.upstreams?.[id])));
-    if (blockedBy) { blocked.push({ number: blockedBy.number, id: action.id, version: action.version, ...(blockedBy.id !== action.id || blockedBy.version !== action.version ? { heldBy: { id: blockedBy.id, version: blockedBy.version } } : {}), refusal: "manual-head" }); blockedBranches.add(action.branch); continue; }
+    if (blockedBy) {
+      manual.set(action.branch, { number: blockedBy.number, branch: blockedBy.branch, ids: [...actionMembers] });
+      blocked.push({ number: blockedBy.number, id: action.id, ...(actionMembers.length > 1 ? { ids: [...actionMembers] } : {}), version: action.version, ...(blockedBy.id !== action.id || blockedBy.version !== action.version ? { heldBy: { id: blockedBy.id, version: blockedBy.version } } : {}), refusal: "manual-head" });
+      blockedBranches.add(action.branch);
+      continue;
+    }
     // Every live action is bound to the exact files prepared for its member set before anything is written or a dry run succeeds,
     // and before the branch is inspected: an action with no bundle never writes, so a collision or a foreign head on its branch cannot abort the run.
     // The live state may have moved since preparation: that one write is refused with its reason and the rest, tracker included, still runs.
@@ -424,12 +449,13 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     if (!bundle || ("ids" in action) !== (bundle.descriptor.schemaVersion === 2)) { refused.push({ ids: [...actionMembers], version: action.version, refusal: "bundle-plan" }); blockedBranches.add(action.branch); continue; }
     work.push({ action, bundle: bundle! });
   }
-  blockSiblings(plan.actions, blockedBranches, work);
+  blockSiblings(plan.actions, blockedBranches, work, manual);
   const { unchanged, carrierOwned } = carrierChecks<BotPull>({ read: number => api.request("GET", `${base}/pulls/${number}`).then(object).catch(e => { if (e instanceof MainMoved) throw e; }),
     parse: raw => { try { return botPull(raw, input.repository, manifest); } catch (error) { if (!(error instanceof CompatPublisherError)) throw error; } },
     verify: live => verifyOwned(api, base, live), fatal: error => error instanceof MainMoved });
+  const selected = new Map<MemberCarriers, Carrier>();
   const carriedHead = (number: number) => pulls.find(p => p.number === number)?.owner.head;
-  const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head), carrierOwned);
+  const unmet = (row: Pick<SupersedeRow, "carriedBy">) => firstUnmetCarrier(row.carriedBy, carriedHead, unchanged, head => hasNormalCheckRun(r => api.request("GET", r), base, head), carrierOwned, selected);
   // Withheld work is decided before any ref or commit read: only what can still be written is inspected below.
   const olds = supersedeRows(plan.actions);
   const withheld = await withheldBranches(work, (branch, version) => prerequisitesOf(olds, plan.actions, branch, version), (branch, version) => firstUnmetRow(rowsWaitingOn(olds, branch, version), unmet), compare);
@@ -458,13 +484,20 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   }
   const beforeIssue = await issue(api, base); if (beforeIssue) receiptBlocks(beforeIssue.body);
   const result: CompatPublisherResult = { dryRun: input.dryRun, sourceBaseSha: input.sourceBaseSha, actions: plan.actions, pullRequests: [] };
-  if (blocked.length) { result.blocked = blocked; for (const row of blocked) console.error(`compat publisher: ${row.id} ${row.version} not published, refused (${row.refusal}): open bot PR #${row.number}${row.heldBy ? ` (${row.heldBy.id} ${row.heldBy.version})` : ""} has a head changed by hand; inspect the bot branch`); }
+  if (blocked.length) { result.blocked = blocked; for (const row of blocked) console.error(`compat publisher: ${row.ids?.join("+") ?? row.id} ${row.version} not published, refused (${row.refusal}): open bot PR #${row.number}${row.heldBy ? ` (${row.heldBy.id} ${row.heldBy.version})` : ""} has a head changed by hand; inspect the bot branch`); }
   if (refused.length) { result.refused = refused; for (const row of refused) console.error(`compat publisher: ${row.ids.join("+")} ${row.version} not published, refused (${row.refusal}): the live state wants a member set preparation did not bundle; the next run prepares it`); }
-  if (data.index.pullsUnknown) { result.withheld = "pull-inventory-unknown"; console.error("compat publisher: pull-request writes withheld (pull-inventory-unknown): the watcher could not read the pull requests in full; the tracker is still updated"); }
+  if (inventorySource) {
+    result.withheld = "pull-inventory-unknown";
+    result.inventorySource = inventorySource;
+    console.error(`compat publisher: pull-request writes withheld (pull-inventory-unknown): incomplete ${inventorySource} inventory. Check the pull list before retrying.`);
+  }
   if (plan.held?.length) { result.held = plan.held; for (const row of plan.held) console.error(`compat publisher: kept PR #${row.number} (${row.version}) open and opened no smaller same-release PR: ${row.members.join(", ")} has no replacement and no explicit cause in this run`); }
   if (notes.skipped.length) { result.skipped = notes.skipped; for (const row of notes.skipped) console.error(`compat publisher: skipped ${row.state} bot PR #${row.number} (${row.id} ${row.version}): its head was changed by hand`); }
-  if (input.dryRun) { kept.push(...await dryRunKept(plan.actions, withheld, blockedBranches, unmet)); if (kept.length) result.kept = kept; }
-  if (input.dryRun || input.validateOnly) return result;
+  if (input.dryRun || input.validateOnly) {
+    const preview = await dryRunKept(plan.actions, withheld, blockedBranches, unmet, manual, input.validateOnly ? "validation" : "dry run");
+    if (preview.length) result.kept = preview;
+    return result;
+  }
   work.sort((x, y) => compare(y.action.version, x.action.version));
   const skippedChanged = new Set(withheld.keys()), lacks = new Map(withheld);
   for (const { action, bundle, pull, reuse } of work) {
@@ -522,7 +555,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
     const replacements = action.replacementBranches ?? [action.replacementBranch];
     const blockedOne = replacements.find(branch => blockedBranches.has(branch));
-    if (blockedOne) { kept.push({ number: action.number, replacement: blockedOne, reason: "replacement-blocked" }); continue; } // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
+    if (blockedOne) { kept.push(blockedReplacement(action.number, blockedOne, manual)); continue; } // its replacement was refused: keep the old PR open and let the drift rows reach the tracker
     // An unpublished replacement keeps the old PR open (kept); tracker rows are still written.
     const missing = replacements.find(branch => !publishedBranches.has(branch));
     if (missing) { kept.push({ number: action.number, replacement: lacks.get(missing) ?? missing, reason: skippedChanged.has(missing) ? "replacement-changed" : "replacement-blocked" }); continue; }
@@ -574,17 +607,6 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   return result;
 }
 
-/** One line per withheld or refused write, for the tracker. A clean run returns the empty string, so its tracker body is unchanged. */
-export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused" | "held" | "kept" | "reviewBranches">): string {
-  const lines = [
-    ...(result.reviewBranches ?? []).map(number => `Source review PR #${number} has a manual commit. The publisher left the branch unchanged.`),
-    ...(result.withheld ? ["Pull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); any rows below are the last available evidence, so check the pull inventory before rerunning."] : []),
-    ...(result.refused ?? []).map(row => `Pull-request write refused for ${row.ids.join("+")} ${row.version} (${row.refusal}): the live state changed since preparation; the next run prepares it.`),
-    ...(result.held ?? []).map(row => `Old PR #${row.number} (${row.version}) kept open and no smaller same-release PR opened: ${row.members.join(", ")} has no replacement and no explicit cause in this run (candidate row absent).`),
-    ...(result.kept ?? []).map(row => `Old PR #${row.number} kept open, no note added (${row.reason}): replacement ${row.replacement} is blocked or no longer the PR this run published.`),
-  ];
-  return lines.length ? `\n${lines.join("\n")}\n` : "";
-}
 export function appendNotes(file: string, text: string): void {
   if (!text) return;
   const fd = openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);

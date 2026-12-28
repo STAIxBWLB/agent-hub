@@ -9,12 +9,12 @@ const BASE = "a".repeat(40), REPO = "example/agent-hub", PREFIX = `/repos/${REPO
 const hash = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const gitHash = (value: Buffer) => createHash("sha1").update(`blob ${value.length}\0`).update(value).digest("hex");
 export type FakeLeaf = { path: string; sha: string; type: string; mode: string };
-export type FakePull = { number: number; title: string; body: string; state: string; merged_at: null; user: { login: string; type: string }; head: { ref: string; sha: string; repo: { full_name: string } }; base: { ref: string } };
+export type FakePull = { number: number; title: string; body: string; state: string; merged_at: string | null; user: { login: string; type: string }; head: { ref: string; sha: string; repo: { full_name: string } }; base: { ref: string } };
 export class CompatFakeGithub implements GithubAPI {
   calls: { method: string; route: string; body: unknown }[] = [];
   blobs = new Map<string, Buffer>(); trees = new Map<string, Map<string, FakeLeaf>>(); commits = new Map<string, { tree: string; parents: string[] }>(); refs = new Map<string, string>();
   pulls: FakePull[] = []; issues: { number: number; title: string; body: string; state: string }[] = []; comments: { number: number; body: string }[] = [];
-  runs: { head_sha: string; event: string; jobs?: { name: string; status?: string; conclusion: string | null }[] | "error" }[] = []; next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
+  runs: { head_sha: string; event: string; jobs?: { name: string; status?: string; conclusion?: string | null }[] | "error" }[] = []; next = 100; dispatchFails = false; closeFails = false; closeThenFails = false; pullPage?: (page: number) => unknown[]; beforeWrite?: () => void;
   token(): string { return createHash("sha1").update(String(this.next++)).digest("hex"); }
   store(value: string | Buffer): string { const bytes = Buffer.from(value); const sha = gitHash(bytes); this.blobs.set(sha, bytes); return sha; }
   addCommit(sha: string, files: Record<string, string>, parents: string[] = []): void {

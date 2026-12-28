@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { carrierChecks, firstUnmetCarrier } from "../scripts/compat-publish-checks.ts";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
 import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
@@ -343,4 +344,130 @@ test("#2473 control: an untouched carrier still lets the old group close", async
     await publish(w, "99.0.0", ids);
     expect(w.api.pulls.find(p => p.head.ref === group)!.state).toBe("closed"); expect(w.api.comments).toHaveLength(1);
   } finally { w.cleanup(); }
+});
+
+test("#2473 carrierOwned propagates a fatal verification exception", async () => {
+  const moved = new Error("main-moved");
+  const { unchanged, carrierOwned } = carrierChecks({
+    read: async () => ({ head: { ref: "branch", sha: "head" } }),
+    parse: () => ({ state: "open", branch: "branch", owner: { head: "head" } }),
+    verify: async () => { throw moved; },
+    fatal: error => error === moved,
+  });
+  expect(await unchanged(1, "branch", "head")).toBe(true);
+  await expect(carrierOwned(1, "branch", "head")).rejects.toBe(moved);
+});
+
+test("#2473 a carrier digest changed at the same head during the jobs read prevents the smaller PR", async () => {
+  const { w, ids, newer, group } = await carrierWorld();
+  try {
+    const carrier = w.api.pulls.find(p => p.head.ref === newer)!;
+    const original = carrier.body, send = w.api.request.bind(w.api);
+    let checks = 0;
+    w.api.request = async (method, route, body) => {
+      const reply = await send(method, route, body);
+      // Preflight succeeded. The last check before opening must use a fresh marker.
+      if (route.includes("/jobs?") && ++checks === 2)
+        carrier.body = original.replace(/[0-9a-f]{64}/, hash => (hash[0] === "0" ? "1" : "0") + hash.slice(1));
+      return reply;
+    };
+    const result = await publish(w, "99.0.0", ids);
+    expect(carrier.body).not.toBe(original);
+    expect(w.open()).toEqual([group, newer]);
+    expect(w.api.comments).toHaveLength(0);
+    expect(result.kept?.[0]?.replacement).toBe(newer);
+    expect(w.api.issues).toHaveLength(1);
+  } finally { w.cleanup(); }
+});
+
+for (const outcome of ["checked", "first failed ownership", "unchecked", "changed before close"]) test("#2473 redundant newer PR: second carrier " + outcome, async () => {
+  const { w, ids, newer, group } = await carrierWorld();
+  try {
+    // A partial publication left two newer PRs open for the same member.
+    const first = w.api.pulls.find(p => p.head.ref === newer)!;
+    first.state = "closed";
+    await publish(w, "101.0.0", ["qwen-capabilities"]);
+    first.state = "open";
+    const second = w.api.pulls.at(-1)!;
+    if (outcome === "first failed ownership") tamper(w, first.head.ref, files => ({ ...files, "extra.txt": "changed" }));
+    else w.api.runs = w.api.runs.filter(run => run.head_sha !== first.head.sha && (outcome !== "unchecked" || run.head_sha !== second.head.sha));
+    let fired = false;
+    if (outcome === "changed before close") w.api.beforeWrite = () => {
+      if (w.api.calls.at(-1)?.route.endsWith("/dispatches")) { fired = true; second.state = "closed"; }
+    };
+    const result = await publish(w, "99.0.0", ids);
+    expect(fired).toBe(outcome === "changed before close");
+    const closes = outcome === "checked" || outcome === "first failed ownership";
+    expect(w.open().includes(group)).toBe(!closes);
+    expect(w.api.comments).toHaveLength(closes ? 1 : 0);
+    if (outcome === "unchecked") expect([newer, second.head.ref]).toContain(result.kept![0]!.replacement);
+    if (outcome === "changed before close") expect(result.kept?.[0]?.replacement).toBe(second.head.ref);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 a checked carrier for one omitted member cannot cover a different member", async () => {
+  const w = world();
+  try {
+    await publish(w);
+    await publish(w, "100.0.0", ["qwen-capabilities"]);
+    await publish(w, "101.0.0", ["qwen-dual"]);
+    const other = w.api.pulls.at(-1)!;
+    w.api.runs = w.api.runs.filter(run => run.head_sha !== other.head.sha);
+    const result = await publish(w);
+    expect(w.open()).toContain(groupBranch);
+    expect(result.kept?.[0]?.replacement).toBe(other.head.ref);
+    expect(w.api.comments).toHaveLength(0);
+  } finally { w.cleanup(); }
+});
+
+for (const mode of ["validate", "dry", "apply"]) test("#2473 " + mode + " names the manually edited PR behind a blocked split and its members", async () => {
+  const w = world();
+  try {
+    await publish(w);
+    const members = ["qwen-capabilities", "qwen-dual"];
+    await publish(w, "100.0.0", members);
+    const blocker = w.api.pulls.at(-1)!;
+    edit(w, blocker.head.ref);
+    const { input } = await w.prepare("99.0.0", [], {}, true, IDS, [], Object.fromEntries(members.map(id => [id, "100.0.0"])));
+    const count = w.api.writes.length;
+    const result = await runCompatPublisher({ ...input, validateOnly: mode === "validate", dryRun: mode === "dry" }, w.api);
+    expect(result.blocked).toMatchObject([{ number: blocker.number, ids: members }]);
+    expect(result.kept).toMatchObject([{ number: w.api.pulls[0]!.number, replacement: blocker.head.ref, blockedBy: blocker.number }]);
+    const notes = publicationNotes(result);
+    expect(notes).toContain("PR #" + blocker.number);
+    expect(notes).toContain(members.join("+"));
+    expect(notes).toContain(IDS.join("+"));
+    expect(notes).not.toContain("compat/qwen-99.0.0");
+    expect(w.api.comments).toHaveLength(0);
+    expect(w.open()).toContain(groupBranch);
+    if (mode !== "apply") expect(w.api.writes).toHaveLength(count);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 validation and dry run report the same kept PR for an unchecked carrier", async () => {
+  const { w, ids, newer } = await carrierWorld();
+  try {
+    w.api.runs = [];
+    const { input } = await w.prepare("99.0.0", [], {}, true, ids);
+    const count = w.api.writes.length;
+    const validation = await runCompatPublisher({ ...input, validateOnly: true }, w.api);
+    const dry = await runCompatPublisher({ ...input, dryRun: true }, w.api);
+    expect(dry.kept?.[0]?.replacement).toBe(newer);
+    expect(validation.kept).toEqual(dry.kept);
+    expect(w.api.writes).toHaveLength(count);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 a fatal error while checking one carrier cannot be hidden by another carrier", async () => {
+  const moved = new Error("main-moved");
+  const choices = [{ number: 1, branch: "one" }, { number: 2, branch: "two" }];
+  const checked: number[] = [];
+  const { unchanged, carrierOwned } = carrierChecks({
+    read: async number => ({ head: { ref: choices[number - 1]!.branch, sha: "head" }, number }),
+    parse: raw => ({ state: "open", branch: choices[Number(raw.number) - 1]!.branch, owner: { head: "head" }, number: Number(raw.number) }),
+    verify: async pull => { checked.push(pull.number); if (pull.number === 1) throw moved; },
+    fatal: error => error === moved,
+  });
+  await expect(firstUnmetCarrier([{ id: "qwen", choices }], () => "head", unchanged, async () => true, carrierOwned, new Map())).rejects.toBe(moved);
+  expect(checked).toEqual([1]);
 });

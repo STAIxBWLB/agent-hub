@@ -23,11 +23,13 @@ export interface PublishedReceipt extends PublishCandidate {
   ownedStopConfirmed: boolean; processCleanup: "proven" | "unproven"; containment: "disposable-runner-lifetime";
   control?: ControlOutcome; outcome: PublishStatus; autoAdmit: boolean; legs: PublishedLeg[];
 }
-export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published" | "review-commit";
+export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "proof-failed" | "contract-drift" | "not-run" | "policy" | "newer-pr" | "already-published" | "review-commit" | "held-sibling";
+export type Carrier = { number: number; branch: string };
+export type MemberCarriers = { id: string; choices: Carrier[] };
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; draft?: true; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; draft?: true; branch: string; number: number; receipt: PublishedReceipt })
-  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[]; /** Open newer PRs that carry omitted members (an explicit newer-pr cause): re-read, like a replacement, right before the note and the close. */ carriedBy?: { number: number; branch: string }[] })
+  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[]; /** Open newer PRs that carry omitted members (an explicit newer-pr cause): re-read, like a replacement, right before the note and the close. */ carriedBy?: MemberCarriers[] })
   | (PublishCandidate & { kind: "create-group-pr" | "update-group-pr"; draft?: true; ids: string[]; upstream: string; branch: string; number?: number; receipts: PublishedReceipt[]; unlisted: { id: string; cause: PublishDriftCause }[] })
   | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
@@ -342,28 +344,31 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     // #2473 E1: a same-release PR replaces an old group only when every omitted member is accounted for by this run: it is in a same-release PR, it has an explicit
     // cause row (failed, not run, policy, already published or covered by a newer open PR), or a newer PR planned in this run carries it. An absent candidate (lookup unknown)
     // accounts for nothing: the old PR stays open and the smaller same-release PR is not opened either, so one release never has two open PRs (AC1).
-    let replacements: typeof planned = [], carriedBy: { number: number; branch: string }[] = [];
+    let replacements: typeof planned = [], carriedBy: MemberCarriers[] = [];
     if (same.length) {
       const inSame = new Set(same.flatMap(p => p.members)), explicit = (id: string) => actions.some(a => a.kind === "update-drift" && a.id === id && a.version === old.version && !placeholders.has(id));
       const missing = oldMembers.filter((id: string) => !inSame.has(id) && !covered.has(id) && !mergedNewer(id) && !explicit(id));
       if (missing.length) {
         held.push({ number: old.number, version: old.version, branch: old.branch, members: [...missing].sort() }); again = true;
-        // The held members keep a tracker row that carries their own measured legs (the preparer reads it back), under the cause not-run; the held note says why no PR opened.
+        // Keep the measured legs for preparation and the tracker, including any pending source review.
         for (const p of same) {
           expanded.delete(p.at); planned.splice(planned.indexOf(p), 1);
           for (const id of p.members) {
             const row = ready.get(id)!, index = placeholders.get(id)!; dropped.delete(index);
-            actions[index] = { kind: "update-drift", id, version: row.candidate.version, cause: "not-run", legs: row.summary.legs, ...(row.summary.control ? { control: row.summary.control } : {}),
+            actions[index] = { kind: "update-drift", id, version: row.candidate.version, cause: "held-sibling", legs: row.summary.legs, ...(row.summary.control ? { control: row.summary.control } : {}),
               processCleanup: row.summary.processCleanup, ownedStopConfirmed: row.summary.ownedStopConfirmed };
           }
         }
         continue;
       }
       replacements = [...same, ...newer.filter(p => p.members.some(id => oldMembers.includes(id) && !inSame.has(id) && !explicit(id)))];
-      const carriers = new Map<number, string>();
-      for (const id of oldMembers) if (!inSame.has(id) && !covered.has(id) && !mergedNewer(id) && actions.some(a => a.kind === "update-drift" && a.id === id && a.cause === "newer-pr" && !placeholders.has(id)))
-        for (const pr of input.existingPullRequests) if (pr.state === "open" && pr.number !== old.number && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0) carriers.set(pr.number, pr.branch);
-      carriedBy = [...carriers].map(([number, branch]) => ({ number, branch })).sort((a, b) => a.number - b.number);
+      for (const id of oldMembers) {
+        if (inSame.has(id) || covered.has(id) || mergedNewer(id) || placeholders.has(id)) continue;
+        if (!actions.some(a => a.kind === "update-drift" && a.id === id && a.cause === "newer-pr")) continue;
+        const choices = openPrs.filter(pr => (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0)
+          .map(({ number, branch }) => ({ number, branch }));
+        if (choices.length) carriedBy.push({ id, choices });
+      }
     } else if (newer.length && oldMembers.every((id: string) => covered.has(id) || mergedNewer(id))) replacements = newer;
     if (!replacements.length) continue;
     const last = Math.max(...replacements.map(p => p.at)), branches = [...new Set(replacements.map(p => p.branch))];

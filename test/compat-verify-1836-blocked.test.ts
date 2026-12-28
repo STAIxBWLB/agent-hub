@@ -1,20 +1,18 @@
-// ponytail: probe-derived test keeps the loose typing it was written with; ceiling: no type checking here, upgrade path: type the fake GitHub rows and drop this line.
-// @ts-nocheck
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
-import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
+import { GithubApiError, runCompatPublisher } from "../scripts/compat-publish-run.ts";
 import type { PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { CompatFakeGithub as FakeGithub, FAKE_BASE as BASE, FAKE_PLUGIN as PLUGIN, FAKE_REPO as REPO, FAKE_SERVER as SERVER, FAKE_SOURCE as SOURCE } from "./helpers/compat-fake-github.ts";
 
 // #2473 E1: the REAL output of the preparer (watch.json in, index.json and bundles out) goes into the publisher against an in-memory GitHub. Nothing is hand-built.
-import {readCompatVerified} from "../scripts/compat-publish-files.ts";
+import { readCompatVerified } from "../scripts/compat-publish-files.ts";
 import {upstreamIdentities} from "../scripts/compat-publish.ts";
 import {SOURCES} from "../scripts/compat-sources.ts";
-const IDS=["kimi-acp","kimi-capabilities","kimi-review","kimi-tui"], UP=upstreamIdentities(SOURCES), NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";
+const IDS=["kimi-acp","kimi-capabilities","kimi-review","kimi-tui"] as const, UP=upstreamIdentities(SOURCES), NOTICE = "plugins/agent-hub/ROLE-NOTICE.md", DATE = "2026-11-07";
 const integrity = `sha512-${Buffer.alloc(64).toString("base64")}`;
 function world(deny: string[] = []) {
   const root = mkdtempSync(join(tmpdir(), "ahub-prep-pub-")); chmodSync(root, 0o700);
@@ -34,7 +32,7 @@ function world(deny: string[] = []) {
     installation: { status: "pass", cause: "ok", reason: "", nextStep: "" }, legs: [{ id: "identity", category: "macos-runner", requiredForAdmission: true, status: pass ? "pass" : "fail", cause: pass ? "ok" : "proof-failed", reason: "", nextStep: "" }] });
   let round = 0;
   /** Prepares like the workflow does: the watcher's state for the live PRs, written to watch.json, then the real preparer; returns the prepared directory. */
-  async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true, pick=IDS, missing: string[]=[], versions: Record<string,string>={}) {
+  async function prepare(version: string, failing: string[] = [], extra: Record<string, unknown> = {}, useLiveState = true, pick: readonly string[]=IDS, missing: string[]=[], versions: Record<string,string>={}) {
     round++; const dir = join(root, `round-${round}`), summaries = join(dir, "receipts"), out = join(dir, "prepared"), watchFile = join(dir, "watch.json");
     mkdirSync(summaries, { recursive: true });
     const ahead = pick.map(id => ({ id, version:versions[id] ?? version }));
@@ -52,44 +50,16 @@ function world(deny: string[] = []) {
 
 
 
-const [a,b,c,d]=IDS;
-const V=["98.0.0","99.0.0","100.0.0","101.0.0"];
-const vs=Object.fromEntries(IDS.map((id,i)=>[id,V[i]]));
-const branch=(members,v)=>"compat/"+[...members].sort().join("+")+"-"+v;
-const targets=IDS.map((id,i)=>branch([id],V[i]));
-const old=IDS.slice(0,3).map((id,i)=>branch(IDS.slice(i,i+2),V[i]));
-const row=(w,ref)=>w.api.pulls.find(x=>x.head.ref===ref && x.state==="open");
-const abc=(w,ids,v,versions={},fail=[])=>w.prepare(v,fail,{},true,ids,[],versions).then(x=>runCompatPublisher(x.input,w.api));
-const dispatch=(w,n)=>w.api.writes.slice(n).filter(x=>x.route.endsWith("/dispatches")).map(x=>x.body.ref);
-function edit(w,ref) {
- const p=row(w,ref), sha=p.head.sha, moved=w.api.token();
- w.api.addCommit(moved,{...w.api.files(sha),[SOURCE]:w.source},[sha]);
- p.head.sha=moved;w.api.refs.set(ref,moved);
- return ()=>{p.head.sha=sha;w.api.refs.set(ref,sha)};
-}
-function confirm(w,ref,members,v) {
- const prs=w.api.pulls.filter(p=>p.state==="open" && p.head.ref===ref);
- expect(prs).toHaveLength(1);
- const f=w.api.files(prs[0].head.sha);
- expect(f["scripts/compat-receipts/manifest.json"]).toBe(w.manifestText);
- for (const id of IDS){
-  const original=readCompatVerified(w.source,id);
-  expect(readCompatVerified(f[SOURCE],id)).toEqual(members.includes(id)?[...original,v]:original);
- }
- expect(Object.keys(f).filter(k=>k.startsWith("docs/verification/")).sort()).toEqual(members.map(id=>"docs/verification/"+DATE+"-compat-"+id+"-"+v+".md").sort());
-}
-async function setup(w) {
- for(let i=0;i<3;i++) await abc(w,IDS.slice(i,i+2),V[i]);
- expect(w.open().sort()).toEqual([...old].sort());
- for(let i=0;i<3;i++) confirm(w,old[i],IDS.slice(i,i+2),V[i]);
- expect(w.api.comments).toHaveLength(0);
-}
-function end(w,r) {
- expect(w.open().sort()).toEqual([...targets].sort());
- expect(w.api.comments.map(n=>n.number).sort()).toEqual(w.api.pulls.slice(0,3).map(p=>p.number).sort());
- for(let i=0;i<4;i++) confirm(w,targets[i],[IDS[i]],V[i]);
- expect(r.pullRequests.map(p=>p.id).sort()).toEqual([...IDS].sort());
-}
+type World = ReturnType<typeof world>;
+const [a,b,c,d] = IDS;
+const V = ["98.0.0", "99.0.0", "100.0.0", "101.0.0"] as const;
+const branch = (members: string[], version: string) => "compat/" + [...members].sort().join("+") + "-" + version;
+const targets = [branch([a], V[0]), branch([b], V[1]), branch([c], V[2]), branch([d], V[3])] as const;
+const row = (w: World, ref: string) => w.api.pulls.find(x => x.head.ref === ref && x.state === "open");
+const abc = async (w: World, ids: string[], version: string) =>
+  runCompatPublisher((await w.prepare(version, [], {}, true, ids)).input, w.api);
+const dispatch = (w: World, start: number) => w.api.writes.slice(start)
+  .filter(x => x.route.endsWith("/dispatches")).map(x => (x.body as { ref: string }).ref);
 
 for (const fault of ["no-dispatch","bundle-plan","PR-503","empty-response","partial-job"]) for (const orphan of [false,true]) {
   if (orphan && (fault==="empty-response"||fault==="partial-job")) continue;
@@ -106,10 +76,10 @@ for (const fault of ["no-dispatch","bundle-plan","PR-503","empty-response","part
       if(orphan)w.api.refs.set(targets[0],BASE);
       const pick=fault==="bundle-plan"?[a,b,c,d,"pi"]:[a,b,d,"pi"];
       const before=await w.prepare(V[0],[d],{},true,pick,[],fault==="bundle-plan"?{[b]:V[1],[c]:V[1]}:{});
-      if(fault==="bundle-plan")row(w,targets[2]).state="closed";
+      if(fault==="bundle-plan")row(w,targets[2])!.state="closed";
       const send=w.api.request.bind(w.api);
       if(fault==="PR-503"||fault==="empty-response"){
-        const pr=row(w,targets[1]);
+        const pr=row(w,targets[1])!;
         w.api.request=async(m,r,v)=>{
           if(m==="GET"&&r.endsWith("/pulls/"+pr.number)){
             if(fault==="PR-503")throw new GithubApiError(503);
@@ -118,15 +88,48 @@ for (const fault of ["no-dispatch","bundle-plan","PR-503","empty-response","part
           return send(m,r,v);
         };
       }
-      if(fault==="partial-job")w.api.runs.push({head_sha:row(w,targets[1]).head.sha,event:"workflow_dispatch",jobs:[{name:"decision"}]});
+      if(fault==="partial-job")w.api.runs.push({head_sha:row(w,targets[1])!.head.sha,event:"workflow_dispatch",jobs:[{name:"decision"}]});
       const n=w.api.writes.length;
-      let check="ok",apply="ok",result;
-      try{await runCompatPublisher({...before.input,validateOnly:true},w.api)}catch(e){check=e.causeClass??e.message}
-      try{result=await runCompatPublisher(before.input,w.api)}catch(e){apply=e.causeClass??e.message}
+      let check: unknown = "ok", apply: unknown = "ok", result;
+      try{await runCompatPublisher({...before.input,validateOnly:true},w.api)}catch(e){check=e}
+      try{result=await runCompatPublisher(before.input,w.api)}catch(e){apply=e}
       const outcome={fault,orphan,check,apply,kept:!!row(w,pair),notes:w.api.comments.length,dispatched:dispatch(w,n),independent:!!row(w,branch(["pi"],V[0])),tracker:w.api.writes.slice(n).some(x=>x.route.includes("/issues")&&JSON.stringify(x.body).includes(d)),refused:result?.refused};
-      console.log("OUTCOME",JSON.stringify(outcome));
       expect(outcome).toMatchObject({check:"ok",apply:"ok",kept:true,notes:0,independent:true,tracker:true});
       expect(outcome.dispatched).toEqual([branch(["pi"],V[0])]);
     }finally{w.cleanup()}
   });
 }
+
+// Exercise the original probe's successful chain assertions alongside the partial failures.
+test("#2473 four independent releases replace three overlapping groups with the exact receipts", async () => {
+  const w = world();
+  function confirm(ref: string, members: string[], version: string) {
+    const prs = w.api.pulls.filter(p => p.state === "open" && p.head.ref === ref);
+    expect(prs).toHaveLength(1);
+    const files = w.api.files(prs[0]!.head.sha);
+    expect(files["scripts/compat-receipts/manifest.json"]).toBe(w.manifestText);
+    for (const id of IDS) {
+      const original = readCompatVerified(w.source, id);
+      expect(readCompatVerified(files[SOURCE]!, id)).toEqual(members.includes(id) ? [...original, version] : original);
+    }
+    expect(Object.keys(files).filter(k => k.startsWith("docs/verification/")).sort())
+      .toEqual(members.map(id => "docs/verification/" + DATE + "-compat-" + id + "-" + version + ".md").sort());
+  }
+  try {
+    const old = IDS.slice(0, 3).map((_, i) => branch(IDS.slice(i, i + 2), V[i]!));
+    for (const [i, ref] of old.entries()) {
+      const members = IDS.slice(i, i + 2);
+      await abc(w, members, V[i]!);
+      confirm(ref, members, V[i]!);
+    }
+    expect(w.open().sort()).toEqual([...old].sort());
+    expect(w.api.comments).toHaveLength(0);
+    const versions = Object.fromEntries(IDS.map((id, i) => [id, V[i]!]));
+    const { input } = await w.prepare(V[0], [], {}, true, IDS, [], versions);
+    const result = await runCompatPublisher(input, w.api);
+    expect(w.open().sort()).toEqual([...targets].sort());
+    expect(w.api.comments.map(n => n.number).sort()).toEqual(w.api.pulls.slice(0, 3).map(p => p.number).sort());
+    for (const [i, target] of targets.entries()) confirm(target, [IDS[i]!], V[i]!);
+    expect(result.pullRequests.map(p => p.id).sort()).toEqual([...IDS].sort());
+  } finally { w.cleanup(); }
+});
