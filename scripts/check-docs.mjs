@@ -17,20 +17,66 @@ let headId;
 let packageVersion;
 // Node-side equivalent of hub/git.ts: a readback must not execute repository-configured helpers.
 const safeGitConfig = ["core.fsmonitor=false", "core.hooksPath=/dev/null", "diff.external=", "core.pager=cat", "credential.helper=", "core.askpass="];
-const git = (...args) => spawnSync("git", ["--no-pager", ...safeGitConfig.flatMap(value => ["-c", value]), ...args], { cwd: root, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 2000, maxBuffer: 256 * 1024 });
+const runGit = (args, input) => spawnSync("git", ["--no-pager", ...safeGitConfig.flatMap(value => ["-c", value]), ...args], { cwd: root, input, encoding: "utf8", env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, timeout: 2000, maxBuffer: 256 * 1024 });
+const git = (...args) => runGit(args);
 const read = (path) => {
   if (!committed) return readFileSync(join(root, path), "utf8");
   const result = git("show", `${headId}:${path}`);
   if (result.status !== 0) throw new Error("committed documentation evidence unavailable");
   return result.stdout;
 };
-const safePath = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.startsWith("-") && !path.split("/").includes("..") && !path.includes("\\") && !path.includes(":");
-const evidenceExists = (path) => committed ? git("cat-file", "-e", `${headId}:${path}`).status === 0 : existsSync(join(root, path));
+const safePath = (path) => typeof path === "string" && path.length > 0 && !path.includes("\0") && !path.startsWith("/") && !path.startsWith("-") && !path.split("/").includes("..") && !path.includes("\\") && !path.includes(":");
+const objectTypes = new Map();
+// One result per unique path at the captured HEAD. A missing object echoes the entire request,
+// including any newlines in its name. Never treat a partial or misaligned answer as evidence.
+function batchTypes(paths) {
+  const pending = [...paths].filter(path => !objectTypes.has(path));
+  if (!pending.length) return;
+  const queries = pending.map(path => `${headId}:${path}`);
+  const input = queries.join("\0") + "\0";
+  const invalid = () => { throw new Error("committed documentation object types unavailable"); };
+  if (Buffer.byteLength(input) > 256 * 1024) invalid();
+  const result = runGit(["cat-file", "--batch-check=%(objecttype)", "-z"], input);
+  if (result.status !== 0 || result.error) invalid();
+  let rest = result.stdout;
+  for (const [index, query] of queries.entries()) {
+    const missing = `${query} missing\n`;
+    if (rest.startsWith(missing)) {
+      objectTypes.set(pending[index], null);
+      rest = rest.slice(missing.length);
+    } else {
+      const match = /^(blob|tree|commit|tag)\n/.exec(rest);
+      if (!match) invalid();
+      objectTypes.set(pending[index], match[1]);
+      rest = rest.slice(match[0].length);
+    }
+  }
+  if (rest) invalid();
+}
+const evidenceExists = (path) => committed ? !!objectTypes.get(path) : existsSync(join(root, path));
 const documentExists = (path) => {
   if (!committed) return existsSync(join(root, path)) && statSync(join(root, path)).isFile();
-  const type = git("cat-file", "-t", `${headId}:${path}`);
-  return type.status === 0 && type.stdout.trim() === "blob";
+  return objectTypes.get(path) === "blob";
 };
+const wildcard = path => /[?*\[]/.test(path);
+const selections = new Map();
+function matchingFiles(path) {
+  if (selections.has(path)) return selections.get(path);
+  const files = git("ls-files", ...(committed ? [`--with-tree=${headId}`] : []), "-z", "--", path);
+  const matches = files.status === 0 && files.stdout.endsWith("\0") ? files.stdout.split("\0").filter(Boolean) : [];
+  selections.set(path, matches);
+  return matches;
+}
+const stamps = new Map();
+function stampState(stamp) {
+  if (typeof stamp !== "string" || !/^[0-9a-f]{40}$/.test(stamp)) return "missing";
+  if (!stamps.has(stamp)) {
+    const state = git("cat-file", "-e", `${stamp}^{commit}`).status !== 0 ? "missing"
+      : git("merge-base", "--is-ancestor", stamp, headId).status === 0 ? "ancestor" : "nonancestor";
+    stamps.set(stamp, state);
+  }
+  return stamps.get(stamp);
+}
 /** Never refresh the index through git status: it can run configured clean/process filters. */
 const dirtiness = (paths) => {
   const unknown = { status: 1, stdout: "" }, dirty = { status: 0, stdout: "dirty" };
@@ -104,22 +150,38 @@ try {
   if (head.status !== 0 || !/^[0-9a-f]{40}$/.test(head.stdout.trim())) throw new Error("HEAD does not resolve");
   if (committed && headId !== head.stdout.trim()) throw new Error("HEAD changed during documentation readback");
   headId = head.stdout.trim();
+  if (committed) {
+    const paths = new Set();
+    for (const [doc, entry] of Object.entries(manifest.documents)) {
+      if (!safePath(doc)) continue;
+      paths.add(doc);
+      if (!Array.isArray(entry?.paths)) continue;
+      for (const path of entry.paths) {
+        if (!safePath(path)) continue;
+        if (wildcard(path)) {
+          for (const file of matchingFiles(path)) paths.add(file);
+        } else paths.add(path);
+      }
+    }
+    batchTypes(paths);
+  }
   for (const [doc, entry] of Object.entries(manifest.documents).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     const record = { ...(safePath(doc) ? { path: doc } : {}), state: "unknown" }; documents.push(record);
     if (!safePath(doc) || !documentExists(doc)) { errors.push(`missing or invalid document: ${doc}`); continue; }
     const stamp = entry?.verifiedAgainst;
-    if (typeof stamp !== "string" || !/^[0-9a-f]{40}$/.test(stamp) || git("cat-file", "-e", `${stamp}^{commit}`).status !== 0) { errors.push(`${doc}: verified commit does not resolve: ${String(stamp)}`); continue; }
+    const state = stampState(stamp);
+    if (state === "missing") { errors.push(`${doc}: verified commit does not resolve: ${String(stamp)}`); continue; }
     record.verifiedAgainst = stamp;
-    if (git("merge-base", "--is-ancestor", stamp, "HEAD").status !== 0) { record.state = "nonancestor"; errors.push(`${doc}: verified commit is not an ancestor of HEAD: ${stamp}`); continue; }
+    if (state === "nonancestor") { record.state = "nonancestor"; errors.push(`${doc}: verified commit is not an ancestor of HEAD: ${stamp}`); continue; }
     if (!Array.isArray(entry.paths) || entry.paths.length === 0 || entry.paths.some((path) => !safePath(path))) { errors.push(`${doc}: invalid covered paths`); continue; }
     let valid = true;
     for (const path of entry.paths) {
       // Git pathspecs let a scope cover a directory or an explicit wildcard (upgrade*.ts).
-      if (!/[?*\[]/.test(path) && evidenceExists(path)) continue;
+      if (!wildcard(path) && evidenceExists(path)) continue;
       // Preserve Git pathspec matching; every selected entry must exist in the captured committed tree.
-      const files = git("ls-files", ...(committed ? [`--with-tree=${headId}`] : []), "-z", "--", path);
-      const matches = files.stdout.split("\0").filter(Boolean);
-      if (files.status !== 0 || matches.length === 0 || matches.some((file) => !evidenceExists(file))) { errors.push(`${doc}: covered path no longer exists: ${path}`); valid = false; }
+      const matches = matchingFiles(path);
+      if (committed && !wildcard(path)) batchTypes(matches); // a literal may also name a Git pathspec
+      if (matches.length === 0 || matches.some((file) => !evidenceExists(file))) { errors.push(`${doc}: covered path no longer exists: ${path}`); valid = false; }
     }
     if (!valid) continue;
     const count = git("rev-list", "--count", `${stamp}..HEAD`, "--", ...entry.paths);
