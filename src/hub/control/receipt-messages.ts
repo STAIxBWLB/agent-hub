@@ -81,7 +81,7 @@ export function receiptProposeMessage(scope: DaemonScope, m: ControlMessage): vo
   scope.taskOpsInFlight++;
   const live = (): string | undefined => refusal(scope, m) ?? (scope.tasks.screenOn() ? undefined : SCREEN_TURNED_OFF);
   void Promise.resolve(scope.startupSpecPending() ? scope.firstSpecProbe : undefined).then(() => scope.tasks.propose(USER, { title: rawTitle, detail: rawDetail, class: explicitClass }, undefined, undefined, live, (task, context) => {
-    if (context.screen === "off" || !context.builtinDev || context.explicitClass !== explicitClass || task.class !== explicitClass) throw new PreEffectToolRefusal(CONDITIONS_CHANGED);
+    if (context.screen === "off" || !context.builtinDev || context.explicitClass !== explicitClass || task.class !== explicitClass) throw new PreEffectToolRefusal("the receipt conditions changed while the proposal ran (profile, PII screen or class): check ahub status and run ahub task receipt-propose again");
     if (context.screen !== "clear" || context.isPii || task.signals.includes("pii") || task.signals.includes("pii_path")) return void scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs: null, binding: null });
     const createdMs = task.created;
     scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs, binding: receiptBinding(scopeKey, commitment, createdMs, stateSha256(task.title, task.detail), explicitClass) });
