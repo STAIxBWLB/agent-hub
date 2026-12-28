@@ -41,18 +41,23 @@ export async function runReceipt(operation: ReceiptOperation, role: string, stat
   const bytes = await readStdin();
   if (bytes === undefined || !parseExact(bytes, KEYS[operation])) return fail(`The request must be one JSON object with exactly ${KEYS[operation].join(", ")}, at most ${RECEIPT_REQUEST_LIMIT} bytes of UTF-8.`);
   const scopeKey = loadScopeKey(stateDir);
-  if (!scopeKey) return fail("Private receipts are not enabled for this project, or the scope key file is unsafe.");
+  if (!scopeKey) return fail("Private receipts are not enabled for this project, or receipt-scope.key is unsafe: create it in the state directory as a regular file you own, mode 0600, one link, exactly 64 lowercase hex characters and no newline (see docs/design/task-board.md, Private creation receipts).");
   if (!confirm(PROMPT[operation])) return fail("Not confirmed on the controlling terminal; nothing was sent.");
   const hub = await connect();
+  try { await submitReceipt(operation, bytes, scopeKey, hub, fail); } finally { hub.close(); }
+}
+
+/** The part after the person's confirmation: challenge, authorization, request, and an answer that tells a definite refusal from an unknown outcome. */
+export async function submitReceipt(operation: ReceiptOperation, bytes: string, scopeKey: string, hub: Pick<ControlClient, "features" | "request">, fail: (message: string) => never): Promise<void> {
+  if (!hub.features.includes("private_receipts")) return fail("This hub does not support private receipts; run ahub restart (or ahub kill && ahub up) first.");
+  let issued: any, reply: any;
   try {
-    if (!hub.features.includes("private_receipts")) return fail("This hub does not support private receipts; restart it first.");
-    const issued = await hub.request({ t: "receipt_challenge", op: operation });
-    if (!issued.ok) return fail(String(issued.error ?? "the challenge was refused"));
-    const mac = authorizationMac(scopeKey, operation, issued.challenge, requestSha(bytes));
-    const reply = await hub.request({ t: MESSAGE[operation], request: bytes, challenge: issued.challenge, mac });
-    if (!reply.ok) return fail(String(reply.error ?? "refused"));
-    const { t: _t, ok: _ok, rid: _rid, ...answer } = reply;
-    console.log(JSON.stringify(answer));
-  } catch { return fail(operation === "receipt-propose" ? "The outcome is unknown: run ahub task receipt-show with the same commitment." : "The lookup did not complete; run it again."); }
-  finally { hub.close(); }
+    issued = await hub.request({ t: "receipt_challenge", op: operation });
+    if (issued.ok) reply = await hub.request({ t: MESSAGE[operation], request: bytes, challenge: issued.challenge, mac: authorizationMac(scopeKey, operation, issued.challenge, requestSha(bytes)) });
+  } catch { reply = undefined; }
+  if (!issued?.ok && issued !== undefined && !reply) return fail(String(issued.error ?? "the challenge was refused"));
+  if (reply?.ok) { const { t: _t, ok: _ok, rid: _rid, ...answer } = reply; console.log(JSON.stringify(answer)); return; }
+  // A definite refusal wrote nothing. Anything else (a timeout, a closed connection, a failed send) may follow a commit: never resubmit before the lookup.
+  if (operation === "receipt-propose" && reply?.definite !== true) return fail(`The outcome is unknown${reply?.error ? ` (${String(reply.error)})` : ""}: run ahub task receipt-show with the same commitment before any resubmission.`);
+  return fail(reply?.error ? String(reply.error) : "The lookup did not complete; run ahub task receipt-show again.");
 }

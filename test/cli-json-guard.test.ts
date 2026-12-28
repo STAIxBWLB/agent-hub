@@ -18,7 +18,7 @@ const DATA_FORMAT: Record<Key, string> = {
   "commands/export.ts :: run :: console.log(JSON.stringify(row)) #1": "export through the conductor: JSON lines, a data format by purpose (#814)",
   "commands/export.ts :: run :: console.log(JSON.stringify(e)) #1": "export: JSON lines, a data format by purpose (#814)",
   "commands/bench.ts :: run :: console.log(JSON.stringify(record)) #1": "bench export: JSON lines, a data format by purpose (#814)",
-  "receipt-command.ts :: runReceipt :: console.log(JSON.stringify(answer)) #1": "task receipt-propose and receipt-show: the receipt is a machine-read value the person stores, a data format by purpose (#1824)",
+  "receipt-command.ts :: submitReceipt :: console.log(JSON.stringify(answer)) #1": "task receipt-propose and receipt-show: the receipt is a machine-read value the person stores, a data format by purpose (#1824)",
   "commands/check-path.ts :: run :: console.log(JSON.stringify({ systemMessage: text.split(\"\\n\")[0], hookSpecificOutput: { hoo #1": "check-path --hook: the PreToolUse reply Claude Code parses; a hook payload, like the facts hook (#814)",
 };
 /** Not-yet-converted sites from #814 Context. Remove an entry in the PR that converts it; empty since #899 converted the last two (sdlc merge, doctor --orphans --kill). */

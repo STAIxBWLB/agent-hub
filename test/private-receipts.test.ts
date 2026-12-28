@@ -8,6 +8,7 @@ import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import { Peer } from "./helpers/guidance-probe-tasks.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { authorizationMac, ReceiptChallenges, illFormed, loadScopeKey, receiptBinding, requestSha, scopeDigest, stateSha256 } from "../src/hub/private-receipts.ts";
+import { submitReceipt } from "../src/cli/receipt-command.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "../src/hub/control/receipt-messages.ts";
 import type { ControlMessage, DaemonScope } from "../src/hub/control/scope.ts";
 
@@ -15,7 +16,7 @@ const clean: (() => void)[] = [];
 afterEach(() => { for (const close of clean.splice(0).reverse()) close(); });
 const KEY = "ab".repeat(32), COMMIT = "cd".repeat(32), COMMIT2 = "ef".repeat(32);
 
-async function rig(options: { key?: string | null; label?: string; screen?: boolean; patterns?: string[] } = {}) {
+async function rig(options: { key?: string | null; label?: string; screen?: boolean; patterns?: string[]; profile?: string | null } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-receipts-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   clean.push(() => { bus.closeJournal(); board.close(); rmSync(cwd, { recursive: true, force: true }); });
   for (const id of ["claude", "codex"]) { const peer = new Peer(id); bus.add(peer); await peer.start(); }
@@ -26,7 +27,7 @@ async function rig(options: { key?: string | null; label?: string; screen?: bool
     routing: () => { const base = loadRouting(cwd); return { ...base, signals: { ...base.signals, pii_screen: options.screen === false ? "off" as const : "local" as const, pii_patterns: options.patterns ?? [] } }; },
     piiScreen: async () => { control.calls++; return { label: control.label, ms: 0 } as never; } };
   const tasks = new Tasks(deps);
-  const scope = { opts: { stateDir: cwd }, tasks, board, config: { profile: "dev" }, stopping: false, recoveryActive: () => false, taskOpsInFlight: 0, startupSpecPending: () => false, firstSpecProbe: undefined } as unknown as DaemonScope;
+  const scope = { opts: { stateDir: cwd }, tasks, board, config: options.profile === null ? {} : { profile: options.profile ?? "dev" }, stopping: false, recoveryActive: () => false, taskOpsInFlight: 0, startupSpecPending: () => false, firstSpecProbe: undefined } as unknown as DaemonScope;
   const c = { role: "console", closed: false } as Record<string, unknown>;
   const sock = { data: c, readyState: WebSocket.OPEN } as never;
   const send = (handler: (s: DaemonScope, m: ControlMessage) => void, msg: Record<string, unknown>, conn: Record<string, unknown> = c): Promise<Record<string, unknown>> =>
@@ -172,4 +173,48 @@ test("a replaced key is a new scope and the lookup says so", async () => {
   expect(shown).toMatchObject({ ok: true, status: "not_found" }); expect(String(shown.note)).toContain("another scope");
   rmSync(f.keyPath);
   expect((await f.call("receipt-show", { commitment: COMMIT })).ok).toBe(false);
+});
+
+test("a project with no profile set (the default development profile) gets a receipt, while another profile is refused with its remedy", async () => {
+  const unset = await rig({ profile: null });
+  expect(await unset.propose()).toMatchObject({ ok: true, status: "receipt" });
+  const explicit = await rig({ profile: "dev" });
+  expect(await explicit.propose()).toMatchObject({ ok: true, status: "receipt" });
+  const other = await rig({ profile: "research" });
+  const refused = await other.propose();
+  expect(refused).toMatchObject({ ok: false, definite: true }); expect(String(refused.error)).toContain("ahub task propose"); expect(other.board.list()).toHaveLength(0);
+});
+
+test("each invalid input names its own cause and remedy and echoes no value", async () => {
+  const f = await rig(), SENTINEL = "SENTINEL_VALUE";
+  const asked = async (change: Record<string, unknown>, bytes?: string) => String((await f.call("receipt-propose", { commitment: COMMIT, class: "implement", title: "t " + SENTINEL, detail: "d", ...change }, bytes ? { bytes } : {})).error);
+  const texts = [
+    await asked({ detail: "x".repeat(8001) }), await asked({ title: "   " }), await asked({ class: "nope" }), await asked({ title: 5 }),
+    await asked({}, '{"commitment":"' + COMMIT + '","class":"implement","title":"a\\ud800","detail":"d"}'), await asked({}, '{"commitment":"' + COMMIT + '"}'),
+  ];
+  expect(new Set(texts).size).toBe(texts.length);
+  expect(texts[0]).toContain("8000"); expect(texts[1]).toContain("empty"); expect(texts[2]).toContain("implement"); expect(texts[4]).toContain("Unicode"); expect(texts[5]).toContain("exactly");
+  for (const text of texts) { expect(text).not.toContain(SENTINEL); expect(text).not.toContain(KEY); }
+  expect(f.board.list()).toHaveLength(0);
+  const off = await rig({ screen: false }); expect(String((await off.propose()).error)).toContain("pii_screen");
+  const noKey = await rig({ key: null }); expect(String((await noKey.send(receiptChallengeMessage, { op: "receipt-propose" })).error)).toContain("0600");
+  (f.scope as { stopping: boolean }).stopping = true;
+  expect(String((await f.propose()).error)).toContain("ahub status");
+});
+
+const refusal = (text: string): never => { throw new Error(text); };
+const hubWith = (answer: Record<string, unknown>) => ({ features: ["private_receipts"], request: async (msg: { t: string }) => msg.t === "receipt_challenge" ? { ok: true, challenge: "ab".repeat(32) } : answer }) as never;
+
+test("the CLI tells a lost reply from a definite refusal and never suggests resubmitting before the lookup", async () => {
+  const bytes = JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: "d" });
+  for (const lost of ["no answer from the hub within 30 s", "hub connection closed", "hub request could not be sent"]) {
+    const error = await submitReceipt("receipt-propose", bytes, KEY, hubWith({ ok: false, error: lost }), refusal).then(() => "", e => (e as Error).message);
+    expect(error).toContain("unknown"); expect(error).toContain("receipt-show"); expect(error).toContain("before any resubmission");
+  }
+  const thrown = await submitReceipt("receipt-propose", bytes, KEY, { features: ["private_receipts"], request: async () => { throw new Error("socket"); } } as never, refusal).then(() => "", e => (e as Error).message);
+  expect(thrown).toContain("receipt-show");
+  const definite = await submitReceipt("receipt-propose", bytes, KEY, hubWith({ ok: false, definite: true, error: "title is empty: give a non-empty title" }), refusal).then(() => "", e => (e as Error).message);
+  expect(definite).toBe("title is empty: give a non-empty title");
+  const noFeature = await submitReceipt("receipt-propose", bytes, KEY, { features: [], request: async () => ({}) } as never, refusal).then(() => "", e => (e as Error).message);
+  expect(noFeature).toContain("restart");
 });

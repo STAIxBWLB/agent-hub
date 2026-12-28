@@ -1,6 +1,7 @@
 // #1824 (issue #2597): the three control messages of the private creation receipt. Console role only, never a peer or a tool, and
 // every operation proves the person's terminal confirmation with an HMAC over a daemon challenge. Errors are fixed texts: no value is echoed.
 import { CLASSES } from "../task-classes.ts";
+import { profileName } from "../profiles.ts";
 import { USER } from "../envelope.ts";
 import { PreEffectToolRefusal } from "../tool-refusal.ts";
 import { ReceiptChallenges, RECEIPT_VERSION, illFormed, insertedTitle, isCommitment, loadScopeKey, parseExact, receiptBinding, scopeDigest, stateSha256, type ReceiptOperation } from "../private-receipts.ts";
@@ -8,12 +9,14 @@ import type { ControlMessage, DaemonScope } from "./scope.ts";
 
 const challenges = new ReceiptChallenges();
 const KEYS: Record<ReceiptOperation, readonly string[]> = { "receipt-propose": ["commitment", "class", "title", "detail"], "receipt-show": ["commitment"] };
-const LOOKUP = "the outcome needs a lookup: run ahub task receipt-show with the same commitment";
+const LOOKUP = "the outcome needs a lookup: run ahub task receipt-show with the same commitment before any resubmission";
+const KEY_HELP = "create receipt-scope.key in the project's state directory: a regular file owned by you, mode 0600, one link, exactly 64 lowercase hex characters and no newline (see docs/design/task-board.md, Private creation receipts)";
+const AGAIN = "run the command again from your terminal, which asks for a fresh challenge";
 
 function refusal(scope: DaemonScope, { sock, c }: ControlMessage): string | undefined {
-  if (c.role !== "console" || c.instructed) return "a receipt operation is the person's own console command";
-  if (scope.stopping || scope.recoveryActive()) return "recovery or shutdown is holding mutations; retry after it ends";
-  if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN) return "the requesting session is not live";
+  if (c.role !== "console" || c.instructed) return "a receipt operation is the person's own console command: run ahub task receipt-propose or receipt-show yourself from a terminal with no agent markers";
+  if (scope.stopping || scope.recoveryActive()) return "recovery or shutdown is holding mutations: check ahub status and run the command again after it ends";
+  if (sock.data !== c || c.closed || sock.readyState !== WebSocket.OPEN) return "the requesting session closed before the request ran: run the command again";
   return undefined;
 }
 
@@ -21,8 +24,8 @@ export function receiptChallengeMessage(scope: DaemonScope, m: ControlMessage): 
   const { c, msg, reply } = m;
   const operation = msg.op === "receipt-propose" || msg.op === "receipt-show" ? msg.op as ReceiptOperation : undefined;
   const refused = refusal(scope, m);
-  if (refused || !operation) return void reply({ t: "receipt_challenge", ok: false, error: refused ?? "unknown receipt operation" });
-  if (!loadScopeKey(scope.opts.stateDir)) return void reply({ t: "receipt_challenge", ok: false, error: "private receipts are not enabled for this project" });
+  if (refused || !operation) return void reply({ t: "receipt_challenge", ok: false, error: refused ?? "unknown receipt operation: use receipt-propose or receipt-show" });
+  if (!loadScopeKey(scope.opts.stateDir)) return void reply({ t: "receipt_challenge", ok: false, error: `private receipts are not enabled for this project or the scope key is unsafe: ${KEY_HELP}` });
   reply({ t: "receipt_challenge", ok: true, challenge: challenges.issue(c, operation) });
 }
 
@@ -32,10 +35,10 @@ function authorized(scope: DaemonScope, m: ControlMessage, operation: ReceiptOpe
   const refused = refusal(scope, m);
   if (refused) return refused;
   const scopeKey = loadScopeKey(scope.opts.stateDir);
-  if (!scopeKey) { challenges.verify(c, operation, "0".repeat(64), "", undefined, undefined); return "private receipts are unavailable for this project"; }
-  if (typeof msg.request !== "string" || !challenges.verify(c, operation, scopeKey, msg.request, msg.challenge, msg.mac)) return "the receipt authorization was refused";
+  if (!scopeKey) { challenges.verify(c, operation, "0".repeat(64), "", undefined, undefined); return `private receipts are unavailable: the scope key is missing or unsafe: ${KEY_HELP}`; }
+  if (typeof msg.request !== "string" || !challenges.verify(c, operation, scopeKey, msg.request, msg.challenge, msg.mac)) return `the receipt authorization was refused (wrong, reused or expired challenge, or a changed request): ${AGAIN}`;
   const request = parseExact(msg.request, KEYS[operation]);
-  if (!request || !isCommitment(request.commitment)) return "the receipt request is malformed";
+  if (!request || !isCommitment(request.commitment)) return "the receipt request is malformed: send one JSON object with exactly commitment (64 lowercase hex characters) and, for receipt-propose, class, title and detail";
   return { scopeKey, request };
 }
 
@@ -52,32 +55,37 @@ export function receiptShowMessage(scope: DaemonScope, m: ControlMessage): void 
 
 export function receiptProposeMessage(scope: DaemonScope, m: ControlMessage): void {
   const { reply } = m;
-  const fail = (error: string): void => reply({ t: "receipt_propose", ok: false, error });
+  const fail = (error: string, definite = true): void => reply({ t: "receipt_propose", ok: false, error, ...(definite ? { definite: true } : {}) });
   const gate = authorized(scope, m, "receipt-propose");
   if (typeof gate === "string") return fail(gate);
   const { scopeKey, request } = gate;
   const commitment = request.commitment as string, explicitClass = request.class, rawTitle = request.title, rawDetail = request.detail;
-  if (typeof explicitClass !== "string" || !(CLASSES as readonly string[]).includes(explicitClass) || typeof rawTitle !== "string" || typeof rawDetail !== "string") return fail("the receipt request is malformed");
+  if (typeof rawTitle !== "string" || typeof rawDetail !== "string") return fail("title and detail must be strings: send them as JSON strings");
+  if (typeof explicitClass !== "string" || !(CLASSES as readonly string[]).includes(explicitClass)) return fail(`class must be one of ${CLASSES.join(", ")}: send one of them`);
   const title = insertedTitle(rawTitle);
-  if (!title || illFormed(rawTitle) || illFormed(rawDetail) || illFormed(title) || rawDetail.length > 8000) return fail("the title or detail is not valid text");
-  if (scope.config.profile !== "dev") return fail("receipts are limited to the built-in development profile");
-  if (!scope.tasks.screenOn()) return fail("receipts need the PII screen to be on");
+  if (illFormed(rawTitle) || illFormed(rawDetail) || illFormed(title)) return fail("the title or detail has ill-formed Unicode (a lone surrogate, possibly from the 300 character title limit): remove or replace it");
+  if (!title) return fail("the title is empty after whitespace is collapsed: give a non-empty title");
+  if (rawDetail.length > 8000) return fail("the detail is longer than 8000 characters: shorten it, or put the full text in a spec issue and keep a short detail");
+  if (profileName(scope.config.profile) !== "dev") return fail("receipts are limited to the built-in development profile: use ahub task propose for this project, or ask the person to run it with profile dev");
+  if (!scope.tasks.screenOn()) return fail("receipts need the PII screen on: ask the person to turn on pii_screen in the routing signals, then run the command again");
   const scopeId = scopeDigest(scopeKey);
-  try { if (scope.board.receipts.get(scopeId, commitment)) return fail("this commitment was already used"); } catch { return fail("the receipt store is unavailable"); }
+  try { if (scope.board.receipts.get(scopeId, commitment)) return fail("this commitment was already used in this scope: run ahub task receipt-show with it to read the receipt, or choose a new commitment"); } catch { return fail("the receipt store is unavailable: check ahub status, then run ahub task receipt-show with the commitment before any resubmission"); }
   scope.taskOpsInFlight++;
-  const live = (): string | undefined => refusal(scope, m) ?? (scope.tasks.screenOn() ? undefined : "the PII screen was turned off");
+  const live = (): string | undefined => refusal(scope, m) ?? (scope.tasks.screenOn() ? undefined : "the PII screen was turned off: ask the person to turn it on, then run the command again");
   void Promise.resolve(scope.startupSpecPending() ? scope.firstSpecProbe : undefined).then(() => scope.tasks.propose(USER, { title: rawTitle, detail: rawDetail, class: explicitClass }, undefined, undefined, live, (task, context) => {
-    if (context.screen === "off" || !context.builtinDev || context.explicitClass !== explicitClass || task.class !== explicitClass) throw new PreEffectToolRefusal("the receipt conditions no longer hold; check ahub status and run ahub task receipt-propose again");
+    if (context.screen === "off" || !context.builtinDev || context.explicitClass !== explicitClass || task.class !== explicitClass) throw new PreEffectToolRefusal("the receipt conditions changed while the proposal ran (profile, PII screen or class): check ahub status and run ahub task receipt-propose again");
     if (context.screen !== "clear" || context.isPii || task.signals.includes("pii") || task.signals.includes("pii_path")) return void scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs: null, binding: null });
     const createdMs = Date.now();
     scope.board.receipts.insert(scopeId, commitment, { v: RECEIPT_VERSION, createdMs, binding: receiptBinding(scopeKey, commitment, createdMs, stateSha256(task.title, task.detail), explicitClass) });
   })).then(task => {
     const row = scope.board.receipts.get(scopeId, commitment);
-    if (!row) return fail(LOOKUP);
+    if (!row) return fail(LOOKUP, false);
     reply(row.binding === null ? { t: "receipt_propose", ok: true, task: task.id, status: "created_without_receipt" } : { t: "receipt_propose", ok: true, task: task.id, status: "receipt", receipt: { v: row.v, commitment, createdMs: row.createdMs, binding: row.binding } });
   }, error => {
     let stored = false;
     try { stored = scope.board.receipts.get(scopeId, commitment) !== undefined; } catch { /* unknown */ }
-    fail(stored ? LOOKUP : error instanceof PreEffectToolRefusal ? "the proposal was refused and no task was created" : "the proposal failed; run ahub task receipt-show to check the outcome");
+    if (stored) return fail(LOOKUP, false);
+    if (error instanceof PreEffectToolRefusal) return fail(`${error.message} (no task was created)`);
+    fail("the proposal failed and its outcome is unknown: run ahub task receipt-show with the same commitment before any resubmission", false);
   }).finally(() => { scope.taskOpsInFlight--; });
 }
