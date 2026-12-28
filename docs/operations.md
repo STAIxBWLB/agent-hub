@@ -1537,10 +1537,22 @@ and apply with `ahub init --alean --arev --yes`. Each flag sets its own shared
 key (`tools.alean.enabled` or `tools.arev.enabled`) and refreshes its own
 managed block. Use `--no-alean` or `--no-arev` to remove just that guide.
 Without flags, init follows the saved choices, with `config.local.json`
-overriding the shared file per tool. A missing command leaves the choice
-intact. Init reports the corresponding `asuite install` command and never
-installs a tool or registers an MCP server. Run `ahub doctor` to check for
-stale guidance, then `ahub init --dry-run` to preview a refresh.
+overriding the shared file per tool. If a flag conflicts with the local
+value for that tool, both preview and apply stop before writing. Change
+or remove that key in `.agenthub/config.local.json` and rerun `ahub init`.
+A running hub accepts these two guide choices without confirmation or a
+restart, even when Git tracks the shared file.
+
+Version 0.74.0 was the last release without the `tools` key. That version
+and earlier releases reject configuration files containing it. Before
+rolling back, remove the entire `tools` key wherever it appears in
+`config.json` or `config.local.json`. Teammates on those releases must
+upgrade before using a shared `config.json` that contains the key.
+
+A missing command leaves the choice intact. Init reports the corresponding
+`asuite install` command and never installs a tool or registers an MCP server.
+Run `ahub doctor` to check for stale guidance, then `ahub init --dry-run` to
+preview a refresh.
 
 `.agenthub/config.json` can be committed and shared. The fields that choose
 what the hub runs, which files it sends as credentials, where task text goes,

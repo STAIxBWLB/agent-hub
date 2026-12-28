@@ -348,13 +348,18 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
   const existingProfile = existsSync(configPath) ? profileName(JSON.parse(readFileSync(configPath, "utf8")).profile) : undefined;
   let overrides: unknown, activeProfile = existingProfile;
   let tools = DEFAULT_CONFIG.tools;
+  let localTools: Partial<typeof tools> | undefined;
   for (const name of ["config.json", "config.local.json"]) {
     const path = join(cwd, ".agenthub", name);
     if (existsSync(path)) {
       let layer: Record<string, unknown>;
-      try { layer = JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`.agenthub/${name} is not valid JSON; fix it in your editor, then run ahub init again; nothing was written`); }
+      const repair = "fix it in your editor, then run ahub init again; nothing was written";
+      try { layer = JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`.agenthub/${name} is not valid JSON; ${repair}`); }
       if (layer.profile !== undefined) activeProfile = profileName(layer.profile);
-      tools = parseToolGuidance(layer.tools, tools);
+      try { tools = parseToolGuidance(layer.tools, tools); }
+      catch (error) { throw new Error(`.agenthub/${name} has invalid guidance (${(error as Error).message}). Please ${repair}`); }
+      // Only explicit local values override shared flags on the next refresh.
+      if (name === "config.local.json") localTools = layer.tools as Partial<typeof tools> | undefined;
       resolveProfile(activeProfile, layer.profile_overrides);
       overrides = mergeProfileOverrides(overrides, layer.profile_overrides);
     }
@@ -398,7 +403,11 @@ function changes(cwd: string, requestedName?: string, shadow = false, releaseGua
   const hubBlock = upsertBlock(existing, overrides && Object.hasOwn(overrides as object, "agents") ? profile.agents : profile.agents ? `${template.trim()}\n\n${profile.agents}` : template);
   let instructions = specsBlock(hubBlock, specsEnabled(cwd, settings)); // #1064 T3: a project that turned specs off keeps no block
   for (const tool of GUIDE_TOOLS) {
-    const asked = settings?.values[`tools.${tool}.enabled`];
+    const key = `tools.${tool}.enabled`;
+    const asked = settings?.values[key], local = localTools?.[tool]?.enabled;
+    if (typeof asked === "boolean" && local !== undefined && local !== asked) {
+      throw new Error(`--${asked ? "" : "no-"}${tool} conflicts with ${key} in .agenthub/config.local.json. Change or remove that local key and run ahub init again. Nothing was written.`);
+    }
     instructions = toolBlock(instructions, tool, typeof asked === "boolean" ? asked : tools[tool].enabled);
   }
   write(agents, guarded ? releaseBlock(instructions) : instructions, "refresh hub instructions; preserve surrounding text", existing.includes("<!-- AGENT_HUB:BEGIN") ? "replace" : "insert");

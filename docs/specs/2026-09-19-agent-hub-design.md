@@ -343,9 +343,13 @@ peer. Peer ids claimed over the control WS must not be `user` or a hub-managed a
   default to false by omission. `--alean` and `--arev` write their own key and
   manage the `AGENT_HUB_ALEAN` and `AGENT_HUB_AREV` ranges in `AGENTS.md`.
   `--no-alean` and `--no-arev` remove the corresponding range. A refresh keeps
-  the saved choices and surrounding text. Incomplete ranges refuse the whole
-  plan before writes. Missing binaries are advisory. The switches install no
-  software, register no MCP server and leave task review policy unchanged.
+  the saved choices and surrounding text. An explicit `config.local.json`
+  value overrides the shared choice for that tool. Both preview and apply
+  refuse a conflicting flag or an incomplete range before writing. A running
+  hub accepts changes to these two validated guide keys without confirmation
+  or restart, including in tracked files. Missing binaries are advisory.
+  The switches install no software, register no MCP server and leave task
+  review policy unchanged.
 - PII (amended in M4): a task matching `signals.pii_patterns` is owned by `local` or by
   nobody; its envelopes are `private` (console tail and `hub.log` print a stub), lists show
   `[pii]` to everyone but `local` inside a PII turn; `ahub task show` is the one place
