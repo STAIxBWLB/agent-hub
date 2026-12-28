@@ -6,7 +6,7 @@ import { compare, compatBranch, parseBranch, PROOF_CAUSES, isControl, isControlF
 import { checkComparisons, publishedReceipt, sourcePrefix } from "./compat-source-publish.ts";
 import { blockSiblings, carrierChecks, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
-import { DRIFT_NEXT as NEXT, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
+import { COMPAT_TABLE as TABLE, updatedTable, DRIFT_NEXT as NEXT, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDescriptor } from "./compat-prepare.ts";
 
@@ -270,6 +270,13 @@ async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise
   if (after.tree !== pull.owner.tree) fail("manual-tree");
   const owner = pull.owner, paths = "ids" in owner ? owner.receipts.map(row => row.receiptPath) : [owner.receiptPath];
   const allowed = new Set([SOURCE, SERVER, PLUGIN, ...paths]);
+  if (before.leaves.get(TABLE)?.sha !== after.leaves.get(TABLE)?.sha) {
+    const leaf = after.leaves.get(TABLE);
+    if (!leaf || leaf.mode !== before.leaves.get(TABLE)?.mode) fail("manual-files");
+    const patched = (await blob(api, base, after, SOURCE)).toString("utf8");
+    if (!updatedTable(await blob(api, base, before, TABLE), patched, pull.ids ?? [pull.id]).equals(await blob(api, base, after, TABLE))) fail("manual-files");
+    allowed.add(TABLE);
+  }
   for (const key of new Set([...before.leaves.keys(), ...after.leaves.keys()])) {
     if (JSON.stringify(before.leaves.get(key)) !== JSON.stringify(after.leaves.get(key)) && !allowed.has(key)) fail("manual-files");
   }
@@ -365,6 +372,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const leaf = main.leaves.get(file);
     if (!leaf || leaf.type !== "blob" || !["100644", "100755"].includes(leaf.mode)) fail("source-mode");
   }
+  const table = main.leaves.has(TABLE) ? await blob(api, base, main, TABLE) : undefined;
   const manifestValue = object(parse(await blob(api, base, main, "scripts/compat-receipts/manifest.json")));
   const manifest = object(manifestValue.entries) as unknown as Record<string, PublishManifestEntry>;
   // ponytail: reads every PR (100 pages, 10,000 PRs) on each publish and fails closed past it; upgrade: list only bot-authored compat branches (head prefix or a search query) instead of all PRs.
@@ -395,6 +403,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       if (files["compat.ts"]!.toString("utf8") !== expected || receipts!.some((receipt, i) => files[`receipt-${receipt.id}.md`]!.toString("utf8") !== publishedReceipt(receipt, descriptor.sources?.[i]))) fail("source-patch");
     } else if (files["compat.ts"]!.toString("utf8") !== patchCompatSource(source, members[0]!, version, (descriptor as PreparedBundleDescriptor).receiptPath)
       || files["receipt.md"]!.toString("utf8") !== publishedReceipt(receipts![0]!, descriptor.sources?.[0])) fail("source-patch");
+    if (table) files["compat.json"] = updatedTable(table, files["compat.ts"]!.toString("utf8"), members);
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: NonNullable<CompatPublisherResult["blocked"]> = [], refused: NonNullable<CompatPublisherResult["refused"]> = [];
@@ -474,6 +483,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const members = "ids" in action ? action.ids : [action.id];
     const entries: { path: string; mode: string; type: "blob"; sha: string | null }[] = [];
     const parts: [string, string][] = [["compat.ts", SOURCE], ["server.js", SERVER], ["plugin.json", PLUGIN]];
+    if (table) parts.push(["compat.json", TABLE]);
     if ("ids" in action) (bundle.descriptor as PreparedGroupDescriptor).receipts.forEach(row => parts.push([`receipt-${row.id}.md`, row.receiptPath]));
     else parts.push(["receipt.md", (bundle.descriptor as PreparedBundleDescriptor).receiptPath]);
     for (const [name, file] of parts) {

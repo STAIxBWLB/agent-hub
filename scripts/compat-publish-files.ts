@@ -79,6 +79,19 @@ export function readCompatReceipt(source: string, id: string): string {
   return JSON.parse(source.slice(receiptStart, receiptEnd));
 }
 
+export const COMPAT_TABLE = "plugins/agent-hub/compat.json";
+/** Reproduce the build's table from the publisher's trusted base and already checked source.
+ * Keep every gate, release and unrelated row from main. Never accept a prepared JSON table. */
+export function updatedTable(bytes: Buffer, patched: string, ids: readonly string[]): Buffer {
+  const table = JSON.parse(bytes.toString("utf8"));
+  for (const id of ids) {
+    const entry = table.entries[id];
+    if (!Object.hasOwn(table.entries, id) || !Array.isArray(entry?.verified)) fail();
+    entry.verified = readCompatVerified(patched, id);
+  }
+  return Buffer.from(JSON.stringify(table, null, 2) + "\n");
+}
+
 /** Change only the selected verified literal and receipt string, retaining every other byte. */
 export function patchCompatSource(source: string, id: string, version: string, receiptPath: string): string {
   if (!validVersion(version) || !validReceipt(receiptPath)) return fail();

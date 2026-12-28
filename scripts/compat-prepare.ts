@@ -8,7 +8,7 @@ import { checkComparisons, publishedReceipt, type SourceComparison } from "./com
 import { autoAdmit, compatBranch, newestControl, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPullRequest, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { SOURCES } from "./compat-sources.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
-import { patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
+import { COMPAT_TABLE, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, MAX_FILES = 64, MAX_PULLS = 64, MAX_DEPTH = 3, TOTAL_MS = 20 * 60_000;
@@ -237,6 +237,7 @@ async function prepare(input: PrepareCompatInput, ports: PrepareCompatPorts): Pr
   const plan = planCompatPublish({ ...planInput, artifacts: canonical.rejectedBatch ? [{}] : canonical.artifacts });
   if (!canonical.rejectedBatch && JSON.stringify(plan) !== JSON.stringify(originalPlan)) throw new CompatPrepareError("input");
   const originals = new Map([SOURCE, ...ASSETS].map(file => [file, read(join(root, file), ASSET_CAP)]));
+  if (lstatSync(join(root, COMPAT_TABLE), { throwIfNoEntry: false })) originals.set(COMPAT_TABLE, read(join(root, COMPAT_TABLE), ASSET_CAP));
   const source = originals.get(SOURCE)!.bytes.toString("utf8"), result: PreparedCompatArtifact = { schemaVersion: 1, sourceBaseSha: input.sourceBaseSha,
     dryRun: !!input.dryRun, watch: observed, ...canonical, plan, projections: plan.actions, bundles: [], ...(ports.upstreams ? { upstreams: ports.upstreams } : {}), ...(pullsUnknown(watchData) ? { pullsUnknown: true as const } : {}) };
   if (input.retry === true) reconcileRetry(result, source, manifest, ports, open);
