@@ -217,8 +217,10 @@ test("the CLI tells a lost reply from a definite refusal and never suggests resu
     const error = await submitReceipt("receipt-propose", bytes, KEY, hubWith({ ok: false, error: lost }), refusal).then(() => "", e => (e as Error).message);
     expect(error).toContain("unknown"); expect(error).toContain("receipt-show"); expect(error).toContain("before any resubmission");
   }
-  const thrown = await submitReceipt("receipt-propose", bytes, KEY, { features: ["private_receipts"], request: async () => { throw new Error("socket"); } } as never, refusal).then(() => "", e => (e as Error).message);
-  expect(thrown).toContain("receipt-show");
+  const unsent = await submitReceipt("receipt-propose", bytes, KEY, { features: ["private_receipts"], request: async () => { throw new Error("socket"); } } as never, refusal).then(() => "", e => (e as Error).message);
+  expect(unsent).toContain("no proposal was sent");
+  const sentThenThrown = await submitReceipt("receipt-propose", bytes, KEY, { features: ["private_receipts"], request: async (msg: { t: string }) => { if (msg.t === "receipt_challenge") return { ok: true, challenge: "ab".repeat(32) }; throw new Error("socket"); } } as never, refusal).then(() => "", e => (e as Error).message);
+  expect(sentThenThrown).toContain("receipt-show");
   const definite = await submitReceipt("receipt-propose", bytes, KEY, hubWith({ ok: false, definite: true, error: "title is empty: give a non-empty title" }), refusal).then(() => "", e => (e as Error).message);
   expect(definite).toBe("title is empty: give a non-empty title");
   const noFeature = await submitReceipt("receipt-propose", bytes, KEY, { features: [], request: async () => ({}) } as never, refusal).then(() => "", e => (e as Error).message);
@@ -249,7 +251,7 @@ test("the session closing or the screen turning off during the awaited screen re
   expect(closed.board.list()).toHaveLength(0); expect(closed.board.receipts.get(scopeDigest(KEY), COMMIT)).toBeUndefined();
   const off = await rig({ during: (_c, state) => { state.screen = false; } });
   const b = await off.propose();
-  expect(b.ok).toBe(false); expect(String(b.error)).toContain("PII screen was turned off");
+  expect(b.ok).toBe(false); expect(String(b.error)).toContain("PII screen stopped being active");
   expect(off.board.list()).toHaveLength(0); expect(off.board.receipts.get(scopeDigest(KEY), COMMIT)).toBeUndefined();
 });
 
@@ -294,4 +296,60 @@ test("the CLI sends nothing without a terminal confirmation, from an agent, or w
   expect(await attempt("tools", true)).toContain("person's own console command");
   expect(await attempt("console", true, false)).toContain("redirected stdin");
   expect(sent).toEqual([]);
+});
+
+test("every refusal and failure the two commands can print names a cause and a next step and echoes no request value", async () => {
+  const SENTINEL = "SENTINEL_VALUE", texts: [string, string][] = [];
+  const daemon = async (name: string, f: Awaited<ReturnType<typeof rig>>, run: () => Promise<Record<string, unknown>>) => { const reply = await run(); expect(reply.ok, name).toBe(false); texts.push([name, String(reply.error)]); };
+  const ask = (f: Awaited<ReturnType<typeof rig>>, change: Record<string, unknown>, bytes?: string) => f.call("receipt-propose", { commitment: COMMIT, class: "implement", title: "t " + SENTINEL, detail: "d " + SENTINEL, ...change }, bytes ? { bytes } : {});
+  const f = await rig();
+  await daemon("tool caller", f, () => f.send(receiptChallengeMessage, { op: "receipt-propose" }, { role: "tools", closed: false }));
+  await daemon("unknown operation", f, () => f.send(receiptChallengeMessage, { op: "other" }));
+  await daemon("wrong key", f, () => f.call("receipt-propose", { commitment: COMMIT, class: "implement", title: "t", detail: "d" }, { key: "11".repeat(32) }));
+  await daemon("detail limit", f, () => ask(f, { detail: SENTINEL.repeat(1000) }));
+  await daemon("empty title", f, () => ask(f, { title: "  " }));
+  await daemon("bad class", f, () => ask(f, { class: SENTINEL }));
+  await daemon("non-string", f, () => ask(f, { title: 5 }));
+  await daemon("unicode", f, () => ask(f, {}, '{"commitment":"' + COMMIT + '","class":"implement","title":"a\\ud800","detail":"d"}'));
+  await daemon("malformed", f, () => ask(f, {}, '{"commitment":"' + COMMIT + '"}'));
+  await f.propose(COMMIT2); await daemon("reused commitment", f, () => ask(f, { commitment: COMMIT2 }));
+  const real = f.board.receipts.get.bind(f.board.receipts);
+  f.board.receipts.get = () => { throw new Error(SENTINEL); };
+  await daemon("show store failure", f, () => f.call("receipt-show", { commitment: COMMIT }));
+  await daemon("propose store failure", f, () => ask(f, {}));
+  f.board.receipts.get = real;
+  (f.scope as { stopping: boolean }).stopping = true; await daemon("recovery or shutdown", f, () => ask(f, {})); (f.scope as { stopping: boolean }).stopping = false;
+  const noKey = await rig({ key: null }); await daemon("no key", noKey, () => noKey.send(receiptChallengeMessage, { op: "receipt-propose" }));
+  const screenOff = await rig({ screen: false }); await daemon("screen off", screenOff, () => screenOff.propose());
+  const custom = await rig({ customDev: true }); await daemon("custom profile", custom, () => custom.propose());
+  const other = await rig({ profile: "research" }); await daemon("other profile", other, () => other.propose());
+  const gone = await rig({ during: c => { c.closed = true; } }); await daemon("session closed", gone, () => gone.propose());
+  const stopped = await rig({ during: (_c, state) => { state.screen = false; } }); await daemon("screen stopped", stopped, () => stopped.propose());
+  const hook = await rig(); hook.board.receipts.insert = () => { throw new Error(SENTINEL); }; await daemon("hook failure", hook, () => hook.propose());
+  const lost = await rig(); (lost.tasks as unknown as Record<string, unknown>).screenedTask = () => { throw new Error(SENTINEL); }; await daemon("fault after commit", lost, () => lost.propose());
+  // the CLI side
+  const bytes = JSON.stringify({ commitment: COMMIT, class: "implement", title: "t " + SENTINEL, detail: "d" });
+  const cli = async (name: string, operation: "receipt-propose" | "receipt-show", hub: unknown) => { const text = await submitReceipt(operation, bytes, KEY, hub as never, refusal).then(() => "", e => (e as Error).message); expect(text, name).not.toBe(""); texts.push([name, text]); };
+  const challengeThen = (answer: unknown) => ({ features: ["private_receipts"], request: async (msg: { t: string }) => { if (msg.t === "receipt_challenge") return { ok: true, challenge: "ab".repeat(32) }; if (answer instanceof Error) throw answer; return answer; } });
+  await cli("no feature", "receipt-propose", { features: [], request: async () => ({}) });
+  await cli("challenge timeout", "receipt-propose", { features: ["private_receipts"], request: async () => ({ ok: false, error: "no answer from the hub within 30 s" }) });
+  await cli("challenge throws", "receipt-show", { features: ["private_receipts"], request: async () => { throw new Error(SENTINEL); } });
+  await cli("propose connection closed", "receipt-propose", challengeThen({ ok: false, error: "hub connection closed" }));
+  await cli("propose request throws", "receipt-propose", challengeThen(new Error(SENTINEL)));
+  await cli("propose no error text", "receipt-propose", challengeThen({ ok: false }));
+  await cli("show connection closed", "receipt-show", challengeThen({ ok: false, error: "hub connection closed" }));
+  await cli("show request throws", "receipt-show", challengeThen(new Error(SENTINEL)));
+  const dir = mkdtempSync(join(tmpdir(), "ahub-cli-table-")); clean.push(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (role: string, state: string, confirm: boolean, redirected: boolean, input = JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: "d" })) =>
+    runReceipt("receipt-propose", role, state, async () => { throw new Error("must not connect"); }, refusal, () => confirm, { read: async () => input, redirected }).then(() => "", e => (e as Error).message);
+  texts.push(["cli agent", await run("tools", dir, true, true)], ["cli no redirect", await run("console", dir, true, false)], ["cli bad request", await run("console", dir, true, true, "{}")], ["cli no key", await run("console", dir, true, true)]);
+  writeFileSync(join(dir, "receipt-scope.key"), KEY, { mode: 0o600 });
+  texts.push(["cli declined", await run("console", dir, false, true)]);
+  const NEXT = /\b(run|check|ask|use|send|give|choose|create|shorten|remove|set|retry|restart|rerun)\b/i;
+  for (const [name, text] of texts) {
+    expect(text.length, name).toBeGreaterThan(40);
+    expect(text, name).toMatch(NEXT);
+    for (const secret of [SENTINEL, COMMIT, COMMIT2, KEY]) expect(text, name).not.toContain(secret);
+  }
+  expect(new Set(texts.map(row => row[1])).size).toBeGreaterThan(texts.length - 8);
 });

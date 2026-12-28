@@ -17,7 +17,8 @@ const AGAIN = "run the command again from your terminal, which asks for a fresh 
 const NOT_CONSOLE = "a receipt operation is the person's own console command: run ahub task receipt-propose or receipt-show yourself from a terminal with no agent markers";
 const HOLDING = "recovery or shutdown is holding mutations: check ahub status and run the command again after it ends";
 const SESSION_GONE = "the requesting session closed before the request ran: run the command again";
-const SCREEN_TURNED_OFF = "the PII screen was turned off while the proposal ran: ask the person to turn it on, then run the command again";
+const SCREEN_NEEDS = "set signals.pii_screen to \"local\" and constraints.pii to \"local_only\" in the routing settings (ask the person; both are required)";
+const SCREEN_TURNED_OFF = `the PII screen stopped being active while the proposal ran: ${SCREEN_NEEDS}, then run ahub task receipt-show with the same commitment and run ahub task receipt-propose again only if it finds nothing`;
 const CONDITIONS_CHANGED = "the receipt conditions changed while the proposal ran (profile, PII screen or class): check ahub status and run ahub task receipt-propose again";
 const OWN_TEXTS: readonly string[] = [NOT_CONSOLE, HOLDING, SESSION_GONE, SCREEN_TURNED_OFF, CONDITIONS_CHANGED];
 function refusal(scope: DaemonScope, { sock, c }: ControlMessage): string | undefined {
@@ -52,10 +53,10 @@ function authorized(scope: DaemonScope, m: ControlMessage, operation: ReceiptOpe
 export function receiptShowMessage(scope: DaemonScope, m: ControlMessage): void {
   const { reply } = m;
   const gate = authorized(scope, m, "receipt-show");
-  if (typeof gate === "string") return void reply({ t: "receipt_show", ok: false, error: gate });
+  if (typeof gate === "string") return void reply({ t: "receipt_show", ok: false, error: gate, definite: true });
   const commitment = gate.request.commitment as string, scopeId = scopeDigest(gate.scopeKey);
   let row, others = false;
-  try { row = scope.board.receipts.get(scopeId, commitment); others = !row && scope.board.receipts.otherScopes(scopeId); } catch { return void reply({ t: "receipt_show", ok: false, error: "the receipt lookup is unavailable" }); }
+  try { row = scope.board.receipts.get(scopeId, commitment); others = !row && scope.board.receipts.otherScopes(scopeId); } catch { return void reply({ t: "receipt_show", ok: false, error: "the receipt store could not be read (a database read failed and nothing was changed): check ahub status, then run ahub task receipt-show again with the same commitment; do not resubmit a proposal before it answers", definite: true }); }
   if (!row) return void reply({ t: "receipt_show", ok: true, status: "not_found", ...(others ? { note: "rows of another scope exist; this is not proof the proposal never arrived" } : {}) });
   reply(row.binding === null ? { t: "receipt_show", ok: true, status: "spent" } : { t: "receipt_show", ok: true, status: "receipt", receipt: { v: row.v, commitment, createdMs: row.createdMs, binding: row.binding } });
 }
@@ -75,7 +76,7 @@ export function receiptProposeMessage(scope: DaemonScope, m: ControlMessage): vo
   if (rawDetail.length > 8000) return fail("the detail is longer than 8000 characters: shorten it, or put the full text in a spec issue and keep a short detail");
   if (profileName(scope.config.profile) !== "dev") return fail("receipts are limited to the built-in development profile: use ahub task propose for this project, or ask the person to run it with profile dev");
   if (!scope.tasks.builtinDevProfile()) return fail("receipts need the built-in development profile unchanged: a customized profile or class set is refused; use ahub task propose, or ask the person to remove the profile overrides");
-  if (!scope.tasks.screenOn()) return fail("receipts need the PII screen on: ask the person to turn on pii_screen in the routing signals, then run the command again");
+  if (!scope.tasks.screenOn()) return fail(`receipts need the PII screen active: ${SCREEN_NEEDS}, then run the command again`);
   const scopeId = scopeDigest(scopeKey);
   try { if (scope.board.receipts.get(scopeId, commitment)) return fail("this commitment was already used in this scope: run ahub task receipt-show with it to read the receipt, or choose a new commitment"); } catch { return fail("the receipt store is unavailable: check ahub status, then run ahub task receipt-show with the commitment before any resubmission"); }
   scope.taskOpsInFlight++;

@@ -14,6 +14,9 @@ paths:
   - src/hub/review-decision.ts
   - src/hub/review-budget.ts
   - src/hub/tasks.ts
+  - src/hub/private-receipts.ts
+  - src/hub/control/receipt-messages.ts
+  - src/cli/receipt-command.ts
   - src/hub/tasks-audit.ts
   - src/hub/tasks-backlog.ts
   - src/hub/tasks-cancel.ts
