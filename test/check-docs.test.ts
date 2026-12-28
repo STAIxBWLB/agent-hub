@@ -17,7 +17,11 @@ case " $* " in
     case "$FAULT" in
       failed) exit 1 ;;
       truncated) printf blob; exit 0 ;;
-    esac ;;
+      truncate-second) if [ -f "$CALLS.batch" ]; then printf blob; exit 0; fi ;;
+    esac
+    cat > "$CALLS.batch"
+    wc -c < "$CALLS.batch" >> "$CALLS.sizes"
+    exec < "$CALLS.batch" ;;
 esac
 exec "$REAL_GIT" "$@"
 `, { mode: 0o755 });
@@ -25,7 +29,8 @@ exec "$REAL_GIT" "$@"
       encoding: "utf8", timeout: 30_000,
       env: { ...process.env, PATH: bin + ":" + process.env.PATH, REAL_GIT: Bun.which("git")!, CALLS: calls, FAULT: batchFault },
     });
-    return { ...result, calls: readFileSync(calls, "utf8").trim().split("\n").length };
+    const batchBytes = existsSync(calls + ".sizes") ? readFileSync(calls + ".sizes", "utf8").trim().split("\n").map(Number) : [];
+    return { ...result, calls: readFileSync(calls, "utf8").trim().split("\n").length, batchBytes };
   } finally { rmSync(bin, { recursive: true, force: true }); }
 }
 
@@ -269,6 +274,31 @@ test("#2570 committed evidence preserves exact bytes for literals, directories a
   const missing = countedCheck(root);
   expect(missing.status).toBe(1);
   expect(JSON.parse(missing.stdout).messages).toEqual(["README.md: covered path no longer exists: src/missing\nblob"]);
+}));
+
+test("#2570 large wildcard sets across documents use bounded batches and require every reply", () => fixture((root, _stamp, git) => {
+  // Each document fits the Git output bound. Together the UTF-8 object names exceed it.
+  const segment = "木".repeat(70);
+  for (const group of ["one", "two"]) {
+    const dir = join(root, "src", group, segment, segment);
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 300; i++) writeFileSync(join(dir, i + ".ts"), "covered\n");
+  }
+  git("add", "."); git("commit", "-qm", "Add two large source groups");
+  const stamp = git("rev-parse", "HEAD");
+  alter(root, m => {
+    m.documents["README.md"] = { verifiedAgainst: stamp, paths: ["src/one/*.ts"] };
+    m.documents["docs/security.md"] = { verifiedAgainst: stamp, paths: ["src/two/*.ts"] };
+  });
+  git("add", "."); git("commit", "-qm", "Stamp both groups");
+  const result = countedCheck(root);
+  expect(result.status, result.stdout).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ fresh: true, errors: 0 });
+  expect(result.batchBytes.reduce((sum, bytes) => sum + bytes, 0)).toBeGreaterThan(256 * 1024);
+  expect(Math.max(...result.batchBytes)).toBeLessThanOrEqual(256 * 1024);
+  const truncated = countedCheck(root, "truncate-second");
+  expect(truncated.status).toBe(1);
+  expect(JSON.parse(truncated.stdout)).toMatchObject({ fresh: false, messages: ["committed documentation object types unavailable"] });
 }));
 
 test("#2570 a failed or truncated batch cannot attest fresh documents", () => fixture(root => {
