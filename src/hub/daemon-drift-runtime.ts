@@ -100,7 +100,9 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
       // #2646: outside the source project the old untouched cards are withdrawn before the probe, which can be slow. A hold or a newer command generation leaves it owed for the tick.
       await earlyWithdrawal(true);
       if (scope.stopping) return;
-      if (generation !== commandGeneration) { agentDriftOwed = true; return; }
+      // Recovery that began during the awaited cancellation must not see a new probe, and a newer command generation owes its own sweep: the tick pays either one afterwards.
+      // A storage hold does not stop the sweep: the probe is read-only and the tick retries the withdrawal.
+      if (scope.recoveryActive() || generation !== commandGeneration) { agentDriftOwed = true; return; }
       // Observe the probe separately so its async wait never encloses the later notice or card work.
       const { pinned, pending } = observe(() => {
         const commands = configuredCommands(scope.config);
@@ -120,9 +122,15 @@ export function createDaemonDriftRuntime(scope: DaemonDriftRuntimeScope) {
         if (scope.stopping || generation !== commandGeneration) return;
       }
       try {
-        const result = await observe(() => scope.tasks.syncAgentDriftCards(currentAgentDrift(),
-          scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows), agentOwnership(scope.opts.cwd)));
-        if (result.failure !== undefined) logSyncFailure(result.failure);   // a failed withdrawal, after the other cards were tried
+        const ownership = agentOwnership(scope.opts.cwd);
+        // Outside the source project the sync withdraws every untouched card whatever the rows say, so it is the same attempt as the early one: one place for the log, the
+        // in-flight sharing, the hold and the generation rules, and a real failure or a success ends the notice hold whoever started it.
+        if (ownership === "other") await earlyWithdrawal(true);
+        else {
+          const result = await observe(() => scope.tasks.syncAgentDriftCards(currentAgentDrift(),
+            scope.plannerPeers().some(peer => scope.bus.isRostered(peer)), unsettledClis(rows), ownership));
+          if (result.failure !== undefined) logSyncFailure(result.failure);   // a failed withdrawal, after the other cards were tried
+        }
       } catch (error) { logSyncFailure(error); }
       observe(() => scope.writeStatus());
     } catch { scope.log("agent CLI drift sweep failed; run ahub agents"); } finally { agentDriftRunning = false; }

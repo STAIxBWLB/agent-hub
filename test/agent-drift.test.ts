@@ -1432,3 +1432,93 @@ test("#2646 AC3 the first flush names only the ordinary card while seventy lower
     expect(sent).toHaveLength(2);
   } finally { bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+// #2646: the sync after the probe is the same attempt as the early one.
+const gatedProbe = (f: ReturnType<typeof earlyRuntime>) => { let returnProbe = () => {}; f.world.probe = new Promise<never[]>(resolve => { returnProbe = () => resolve([]); }); return () => returnProbe(); };
+const pausedSync = (f: ReturnType<typeof earlyRuntime>, result: { failure?: unknown } = {}) => { let release = () => {}; f.world.syncResult = () => new Promise(resolve => { release = () => resolve({ filed: [], withdrawn: [], ...result }); }); return () => release(); };
+
+test("#2646 a storage hold that clears during the probe, then a real failure in the post-probe cancellation, releases the notices once and logs once", async () => {
+  const f = earlyRuntime();
+  try {
+    const returnProbe = gatedProbe(f);
+    f.world.storage = "disk full";
+    const sweep = f.runtime.sweepAgentDrift();                                      // the early attempt is deferred by the hold; the probe is read-only and starts
+    await until(() => f.world.probes === 1, "the probe started under a storage hold");
+    expect(f.world.syncs).toBe(0); expect(f.runtime.holdUntouchedDriftNotices()).toBe(true);
+    f.world.storage = undefined;
+    f.world.syncResult = () => Promise.resolve({ filed: [], withdrawn: [], failure: new Error("cancel failed") });
+    returnProbe(); await sweep;
+    expect(f.world.syncs).toBe(1);
+    expect(f.runtime.holdUntouchedDriftNotices()).toBe(false);                      // a real failure of the first current, unheld attempt ends the hold
+    expect(f.world.logs.filter(line => line.includes("agent"))).toHaveLength(1);
+  } finally { f.done(); }
+});
+
+test("#2646 the same start with a successful post-probe cancellation ends the hold without a tick retry", async () => {
+  const f = earlyRuntime();
+  try {
+    const returnProbe = gatedProbe(f);
+    f.world.storage = "disk full";
+    const sweep = f.runtime.sweepAgentDrift();
+    await until(() => f.world.probes === 1, "the probe started");
+    f.world.storage = undefined; returnProbe(); await sweep;
+    expect(f.runtime.holdUntouchedDriftNotices()).toBe(false); expect(f.world.syncs).toBe(1);
+  } finally { f.done(); }
+});
+
+test("#2646 a post-probe cancellation that is still running is shared with the tick's retry: one cancellation, both callers wait", async () => {
+  const f = earlyRuntime();
+  try {
+    const returnProbe = gatedProbe(f);
+    f.world.storage = "disk full";
+    const sweep = f.runtime.sweepAgentDrift();
+    await until(() => f.world.probes === 1, "the probe started");
+    f.world.storage = undefined;
+    const release = pausedSync(f);
+    returnProbe();
+    await until(() => f.world.syncs === 1, "the post-probe cancellation is screening");
+    const tick = f.runtime.earlyWithdrawal();                                       // what the main tick does
+    await Bun.sleep(30);
+    expect(f.world.syncs).toBe(1);
+    release(); await tick; await sweep;
+    expect(f.world.syncs).toBe(1); expect(f.runtime.holdUntouchedDriftNotices()).toBe(false);
+  } finally { f.done(); }
+});
+
+test("#2646 a hold that returns during the post-probe cancellation, or a newer generation, leaves the notices held for the tick to retry", async () => {
+  for (const interrupt of ["hold", "generation"] as const) {
+    const f = earlyRuntime();
+    try {
+      const returnProbe = gatedProbe(f);
+      f.world.storage = "disk full";
+      const sweep = f.runtime.sweepAgentDrift();
+      await until(() => f.world.probes === 1, "the probe started");
+      f.world.storage = undefined;
+      const release = pausedSync(f);
+      returnProbe();
+      await until(() => f.world.syncs === 1, "the post-probe cancellation is screening");
+      if (interrupt === "hold") f.world.storage = "disk full"; else f.runtime.resweepAgentDrift([]);
+      release(); await sweep;
+      expect(f.runtime.holdUntouchedDriftNotices(), interrupt).toBe(true);
+      f.world.storage = undefined; f.world.syncResult = () => Promise.resolve({ filed: [], withdrawn: [] });
+      await f.runtime.earlyWithdrawal();                                            // the tick retries
+      expect(f.runtime.holdUntouchedDriftNotices(), interrupt).toBe(false);
+    } finally { f.done(); }
+  }
+});
+
+test("#2646 recovery that starts during the pre-probe cancellation starts no probe, keeps the sweep owed, and one probe runs after the release", async () => {
+  const f = earlyRuntime();
+  try {
+    f.world.probe = Promise.resolve([]) as never;
+    const release = pausedSync(f);
+    const sweep = f.runtime.sweepAgentDrift();
+    await until(() => f.world.syncs === 1, "the early cancellation is screening");
+    f.world.recovery = true;
+    release(); await sweep;
+    expect(f.world.probes).toBe(0); expect(f.runtime.agentDriftOwed).toBe(true);
+    f.world.recovery = false; f.world.syncResult = () => Promise.resolve({ filed: [], withdrawn: [] });
+    await f.runtime.sweepAgentDrift();                                              // what the tick pays after the release
+    expect(f.world.probes).toBe(1);
+  } finally { f.done(); }
+});
