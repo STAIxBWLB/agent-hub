@@ -69,7 +69,7 @@ for (const code of [4426, 4401, 4403, 4404, 4405, 4409, 4430]) test(code === 442
       expect(existsSync(scheduled)).toBe(false);
       return;
     }
-    await until(() => existsSync(scheduled), "the mismatch retry timer");
+    await until(() => existsSync(scheduled) && readFileSync(scheduled, "utf8") === "300000", "the mismatch retry timer");
     expect(readFileSync(scheduled, "utf8")).toBe("300000");
     expect(hellos).toBe(1);
     const send = () => client.callTool({ name: "hub_send", arguments: { text: "fixture" } }, undefined, { timeout: 2000 });

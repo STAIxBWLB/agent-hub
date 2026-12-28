@@ -1369,10 +1369,11 @@ test("completion checks: run where git vouches for the config, refused where it 
     await sop("hub_task_propose", { title: `fix ${id}`, class: "implement" });
     await sop("hub_task_done", { id, summary: "fixed" });
   }
-  await until(() => existsSync(join(dir, "pids")), "the first check to start");
+  const pidFile = join(dir, "pids");
+  await until(() => existsSync(pidFile) && /^[1-9]\d*\n/.test(readFileSync(pidFile, "utf8")), "the first check to start");
   await stopped.daemon.stop();
   await Bun.sleep(700); // past the drain window: the queued second check would have started by now
-  const pids = readFileSync(join(dir, "pids"), "utf8").trim().split("\n");
+  const pids = readFileSync(pidFile, "utf8").trim().split("\n");
   expect(pids).toHaveLength(1);
   expect(() => process.kill(Number(pids[0]), 0)).toThrow();
 });

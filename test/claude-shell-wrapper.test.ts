@@ -166,9 +166,9 @@ test("ticket quotas bound global and per-peer outstanding capabilities", async (
 test("abort and wrapper shutdown stop owned commands while silent output still heartbeats", async () => {
   for (const operation of ["abort", "close"] as const) {
     const f = await fixture(), controller = new AbortController(), marker = join(f.root, "pid"); let beats = 0;
-    const issued = f.wrapper.issue(f.grant(`await Bun.write(${JSON.stringify(marker)},String(process.pid));setInterval(()=>{},1000)`, { signal: controller.signal, activity: () => beats++ }))!;
+    const issued = f.wrapper.issue(f.grant(`await Bun.write(${JSON.stringify(marker)},String(process.pid)+"\\n");setInterval(()=>{},1000)`, { signal: controller.signal, activity: () => beats++ }))!;
     const child = invoke(issued.command), result = collect(child);
-    await until(() => existsSync(marker) && beats >= 2, "target started and periodic activity observed");
+    await until(() => beats >= 2 && existsSync(marker) && /^[1-9]\d*\n$/.test(readFileSync(marker, "utf8")), "target started and periodic activity observed");
     const pid = Number(readFileSync(marker, "utf8"));
     const before = await readProcessTable(); expect(before).toBeDefined(); const birth = before!.find(row => row.pid === pid); expect(birth).toBeDefined();
     if (operation === "abort") controller.abort(); else await f.wrapper.close();
@@ -190,14 +190,14 @@ test("leader exit with a background pipe holder settles and reaps the original o
 
 test("caller disconnection stops the owned target without requiring service shutdown", async () => {
   const f = await fixture(), marker = join(f.root, "disconnect-pid");
-  const issued = f.wrapper.issue(f.grant(`await Bun.write(${JSON.stringify(marker)},String(process.pid));process.stdout.write("ready");setInterval(()=>{},1000)`))!;
+  const issued = f.wrapper.issue(f.grant(`await Bun.write(${JSON.stringify(marker)},String(process.pid)+"\\n");process.stdout.write("ready");setInterval(()=>{},1000)`))!;
   const { socket, ticket } = address(issued.command), body = JSON.stringify({ ticket });
   const response = new Promise<import("node:http").IncomingMessage>((resolveResponse, reject) => {
     const call = request({ socketPath: socket, path: "/execute", method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body), connection: "close" } }, incoming => { incoming.on("error", () => {}); incoming.pause(); resolveResponse(incoming); });
     call.on("error", reject); call.end(body);
   });
   const incoming = await response;
-  await until(() => existsSync(marker), "target started before caller disconnect");
+  await until(() => existsSync(marker) && /^[1-9]\d*\n$/.test(readFileSync(marker, "utf8")), "target started before caller disconnect");
   const pid = Number(readFileSync(marker, "utf8")), rows = await readProcessTable(); expect(rows).toBeDefined();
   const birth = rows!.find(row => row.pid === pid); expect(birth).toBeDefined();
   incoming.destroy();

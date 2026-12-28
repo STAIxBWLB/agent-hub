@@ -216,12 +216,14 @@ test("native session publication errors revoke authority before result usage and
 });
 
 test("stop revokes the child token synchronously and confirms owned descendants gone before offline", async () => {
-  const r = rig("hang"); await r.peer.start(); await r.peer.deliver([message(1)], "stopped"); await until(() => existsSync(r.log + ".descendant"));
+  const r = rig("hang"); await r.peer.start(); await r.peer.deliver([message(1)], "stopped");
+  const marker = r.log + ".descendant";
+  await until(() => existsSync(marker) && /^[1-9]\d*\n$/.test(readFileSync(marker, "utf8")));
   const call = r.calls()[0], launch = r.peer.ownedTools(call.launchId)!;
   expect(launch).toBeDefined(); expect(launch.task).toBe(1);
   const stopping = r.peer.stop(); expect(r.peer.ownedTools(call.launchId)).toBeUndefined(); expect(launch.signal.aborted).toBe(true);
   await stopping; expect(r.peer.state).toBe("offline"); expect(r.receipts.at(-1)?.state).toBe("needs_review");
-  const descendant = Number(readFileSync(r.log + ".descendant", "utf8"));
+  const descendant = Number(readFileSync(marker, "utf8"));
   expect(() => process.kill(descendant, 0)).toThrow();
 });
 
