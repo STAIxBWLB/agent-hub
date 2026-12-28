@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { carrierChecks } from "../scripts/compat-publish-checks.ts";
 import { publisherState } from "../scripts/agent-compat-watch.ts";
 import { prepareCompatArtifacts, type CompatBuildContext } from "../scripts/compat-prepare.ts";
 import { GithubApiError, publicationNotes, runCompatPublisher } from "../scripts/compat-publish-run.ts";
@@ -342,5 +343,39 @@ test("#2473 control: an untouched carrier still lets the old group close", async
   const { w, ids, group } = await carrierWorld(); try {
     await publish(w, "99.0.0", ids);
     expect(w.api.pulls.find(p => p.head.ref === group)!.state).toBe("closed"); expect(w.api.comments).toHaveLength(1);
+  } finally { w.cleanup(); }
+});
+
+test("#2473 carrierOwned propagates a fatal verification exception", async () => {
+  const moved = new Error("main-moved");
+  const { unchanged, carrierOwned } = carrierChecks({
+    read: async () => ({ head: { ref: "branch", sha: "head" } }),
+    parse: () => ({ state: "open", branch: "branch", owner: { head: "head" } }),
+    verify: async () => { throw moved; },
+    fatal: error => error === moved,
+  });
+  expect(await unchanged(1, "branch", "head")).toBe(true);
+  await expect(carrierOwned(1, "branch", "head")).rejects.toBe(moved);
+});
+
+test("#2473 a carrier digest changed at the same head during the jobs read prevents the smaller PR", async () => {
+  const { w, ids, newer, group } = await carrierWorld();
+  try {
+    const carrier = w.api.pulls.find(p => p.head.ref === newer)!;
+    const original = carrier.body, send = w.api.request.bind(w.api);
+    let checks = 0;
+    w.api.request = async (method, route, body) => {
+      const reply = await send(method, route, body);
+      // Preflight succeeded. The last check before opening must use a fresh marker.
+      if (route.includes("/jobs?") && ++checks === 2)
+        carrier.body = original.replace(/[0-9a-f]{64}/, hash => (hash[0] === "0" ? "1" : "0") + hash.slice(1));
+      return reply;
+    };
+    const result = await publish(w, "99.0.0", ids);
+    expect(carrier.body).not.toBe(original);
+    expect(w.open()).toEqual([group, newer]);
+    expect(w.api.comments).toHaveLength(0);
+    expect(result.kept?.[0]?.replacement).toBe(newer);
+    expect(w.api.issues).toHaveLength(1);
   } finally { w.cleanup(); }
 });
