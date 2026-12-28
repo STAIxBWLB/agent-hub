@@ -444,7 +444,10 @@ export class BacklogDomain {
     // #2646: untouched drift cards stay pending, and never take one of the 64 places of a batch, until the early withdrawal has ended.
     const holdDrift = !!this.d.driftNoticeHeld?.();
     const held = (id: number): boolean => { if (!holdDrift) return false; const task = this.d.board.get(id); return !!task && !!driftCardOf(task) && driftCardUntouched(task); };
-    const incoming = [...this.incomingBacklog].filter(id => !held(id)).sort((a, b) => a - b).slice(0, 64);
+    const parkedIncoming = [...this.incomingBacklog].filter(held);
+    for (const id of parkedIncoming) this.incomingBacklog.delete(id);
+    const incoming = [...this.incomingBacklog].sort((a, b) => a - b).slice(0, 64);
+    for (const id of parkedIncoming) this.incomingBacklog.add(id);
     if (incoming.length) {
       for (const peer of configured) {
         const queued = this.d.bus.queuedBacklogIds(peer);
@@ -467,7 +470,10 @@ export class BacklogDomain {
       const blockedQueue = this.plannerBlockedQueue.get(peer);
       if (blockedQueue !== undefined && blockedQueue === JSON.stringify(this.d.bus.queueIds(peer))) continue;
       this.plannerBlockedQueue.delete(peer);
-      const ids = [...pending].filter(id => !held(id)).sort((a, b) => a - b).slice(0, 64);
+      const parked = [...pending].filter(held);
+      for (const id of parked) pending.delete(id);
+      const ids = [...pending].sort((a, b) => a - b).slice(0, 64);
+      for (const id of parked) pending.add(id);
       if (!ids.length) continue;
       // Remove before publish: an immediate overflow callback may put this recipient's ids back.
       for (const id of ids) pending.delete(id);
