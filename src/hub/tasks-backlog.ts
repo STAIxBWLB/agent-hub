@@ -442,7 +442,7 @@ export class BacklogDomain {
     if ((this.d.sdlc?.config().mode ?? "off") !== "off") this.groomNotices(configured, planners);
     for (const id of this.incomingBacklog) if (this.d.board.get(id)?.state !== "backlog") this.incomingBacklog.delete(id);
     // #2646: untouched drift cards stay pending, and never take one of the 64 places of a batch, until the early withdrawal has ended.
-    const holdDrift = !!this.d.driftNoticeHeld?.();
+    const holdDrift = !!this.d.holdUntouchedDriftNotices?.();
     const held = (id: number): boolean => { if (!holdDrift) return false; const task = this.d.board.get(id); return !!task && !!driftCardOf(task) && driftCardUntouched(task); };
     const parkedIncoming = [...this.incomingBacklog].filter(held);
     for (const id of parkedIncoming) this.incomingBacklog.delete(id);

@@ -10,6 +10,7 @@ import { COMPAT, assessVersion, hubPinnedVerified, trustFile, writeTrust, type C
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 import { agentOwnership, driftCardOf, driftCards, driftedAgents, driftSyncCause, driftSyncLogLine, noticeDrift, unsettledClis, withCurrentTrust, type DriftDeps } from "../src/hub/agent-drift.ts";
 import { Board } from "../src/hub/board.ts";
+import { createDaemonDriftRuntime } from "../src/hub/daemon-drift-runtime.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
 import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
 import { realPath } from "../src/hub/project.ts";
@@ -1241,4 +1242,112 @@ test("#2646 AC5 a hub that starts in recovery sends no notice for the card while
     await Bun.sleep(1300);
     expect(namesCard(notices, id)).toEqual([]);
   } finally { release(); console_.close(); planner?.close(); await daemon.stop(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+// #2646: the early withdrawal and its notice hold, judged on a runtime with a scripted Tasks, bus and probe.
+function earlyRuntime(options: { ownership?: "owner" | "other" | "unknown"; agentDrift?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ahub-drift-early-unit-"));
+  const source = (options.ownership ?? "other") === "owner";
+  if (source) { mkdirSync(join(dir, "src/adapters"), { recursive: true }); writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@staix/agent-hub" })); writeFileSync(join(dir, "src/adapters/compat.ts"), ""); }
+  if (options.ownership === "unknown") { writeFileSync(join(dir, "package.json"), "{ not json"); }
+  const world = { stopping: false, recovery: false, busRecovery: false, storage: undefined as string | undefined, probes: 0, syncs: 0, logs: [] as string[],
+    syncResult: (): Promise<{ filed: number[]; withdrawn: number[]; failure?: unknown }> => Promise.resolve({ filed: [], withdrawn: [] }),
+    probe: new Promise<never[]>(() => {}) as Promise<never[]> };
+  const board = new Board(join(dir, "hub.db"));
+  const runtime = createDaemonDriftRuntime({
+    board, bus: { get isRecoveryHeld() { return world.busRecovery; }, get storageError() { return world.storage; } } as never, config: DEFAULT_CONFIG, instanceId: "i", log: (line: string) => world.logs.push(line),
+    opts: { cwd: dir, stateDir: dir, mergeReadbackTrigger: () => () => {}, ...(options.agentDrift === false ? {} : { agentDrift: async () => { world.probes++; return world.probe; } }) } as never,
+    plannerPeers: () => [], queueRoadmapNotices: () => {}, ready: true, recoveryActive: () => world.recovery, startupCleanup: [],
+    get stopping() { return world.stopping; }, tasks: { syncAgentDriftCards: () => { world.syncs++; return world.syncResult(); } } as never, writeStatus: () => {},
+  } as never);
+  return { dir, world, runtime, done: () => { board.close(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test("#2646 the notice hold is only on while sweeps are on, the first withdrawal is owed and the project is not the source project", async () => {
+  for (const [name, options, held] of [["other", {}, true], ["owner", { ownership: "owner" as const }, false], ["unknown", { ownership: "unknown" as const }, false], ["sweeps off", { agentDrift: false }, false]] as const) {
+    const f = earlyRuntime(options);
+    try {
+      expect(f.runtime.holdUntouchedDriftNotices(), name).toBe(held);
+      await f.runtime.earlyWithdrawal();
+      expect(f.runtime.holdUntouchedDriftNotices(), name).toBe(false);              // other: released by a completed attempt; the rest were never held
+      expect(f.world.syncs, name).toBe(held ? 1 : 0);
+    } finally { f.done(); }
+  }
+});
+
+test("#2646 AC4 a real failed cancellation in a current, unheld attempt releases the notices once; the next sweep tries the card again", async () => {
+  const f = earlyRuntime();
+  try {
+    f.world.syncResult = () => Promise.resolve({ filed: [], withdrawn: [], failure: new Error("cancel failed") });
+    await f.runtime.earlyWithdrawal();
+    expect(f.runtime.holdUntouchedDriftNotices()).toBe(false);
+    expect(f.world.logs).toHaveLength(1); expect(f.world.logs[0]).not.toContain("cancel failed");
+    await f.runtime.earlyWithdrawal(); expect(f.world.syncs).toBe(1);               // released: not repeated by the tick
+  } finally { f.done(); }
+});
+
+test("#2646 AC5 AC6 each host hold before the attempt, during it, or as its failure leaves the withdrawal and the notice hold owed, and the tick retries after the release", async () => {
+  for (const hold of ["stopping", "recovery", "busRecovery", "storage"] as const) {
+    const set = (f: ReturnType<typeof earlyRuntime>, on: boolean) => { if (hold === "storage") f.world.storage = on ? "disk full" : undefined; else f.world[hold] = on; };
+    // before the attempt
+    let f = earlyRuntime();
+    try {
+      set(f, true); await f.runtime.earlyWithdrawal();
+      expect(f.world.syncs, hold).toBe(0); expect(f.runtime.holdUntouchedDriftNotices(), hold).toBe(true);
+      set(f, false); await f.runtime.earlyWithdrawal();
+      expect(f.world.syncs, hold).toBe(1); expect(f.runtime.holdUntouchedDriftNotices(), hold).toBe(false);
+    } finally { f.done(); }
+    // a hold that begins during the attempt, whether the sync returns empty or reports the hold as its failure
+    for (const asFailure of [false, true]) {
+      f = earlyRuntime();
+      try {
+        f.world.syncResult = () => { set(f, true); return Promise.resolve({ filed: [], withdrawn: [], ...(asFailure ? { failure: new PreEffectToolRefusal("held") } : {}) }); };
+        await f.runtime.earlyWithdrawal();
+        expect(f.runtime.holdUntouchedDriftNotices(), `${hold} ${asFailure}`).toBe(true);
+        set(f, false); f.world.syncResult = () => Promise.resolve({ filed: [], withdrawn: [] });
+        await f.runtime.earlyWithdrawal();
+        expect(f.runtime.holdUntouchedDriftNotices(), `${hold} ${asFailure}`).toBe(false);
+      } finally { f.done(); }
+    }
+  }
+});
+
+test("#2646 AC5 the tick retries the withdrawal while the first probe is unresolved, starts no second probe, and a newer command generation keeps it owed", async () => {
+  const f = earlyRuntime();
+  try {
+    f.world.busRecovery = true;                                                     // a hold that does not stop the sweep entry guards
+    void f.runtime.sweepAgentDrift();
+    await until(() => f.world.probes === 1, "the probe has started and has not returned");
+    expect(f.world.syncs).toBe(0); expect(f.runtime.holdUntouchedDriftNotices()).toBe(true);
+    f.world.busRecovery = false;
+    await f.runtime.earlyWithdrawal();                                              // what the main tick does
+    expect(f.world.syncs).toBe(1); expect(f.runtime.holdUntouchedDriftNotices()).toBe(false); expect(f.world.probes).toBe(1);
+  } finally { f.done(); }
+  const g = earlyRuntime();
+  try {
+    let release = () => {};
+    g.world.syncResult = () => new Promise(resolve => { release = () => resolve({ filed: [], withdrawn: [] }); });
+    const sweep = g.runtime.sweepAgentDrift();
+    await until(() => g.world.syncs === 1, "the early withdrawal is awaiting");
+    g.runtime.resweepAgentDrift([]);                                                // a command change during the await
+    release(); await sweep;
+    expect(g.runtime.holdUntouchedDriftNotices()).toBe(true);                        // the stale attempt decided nothing
+    expect(g.runtime.agentDriftOwed).toBe(true);                                      // and the sweep is still owed
+    expect(g.world.probes).toBe(0);
+  } finally { g.done(); }
+});
+
+test("#2646 AC3 seventy untouched legacy cards with lower ids cannot crowd an ordinary card out of the first batch, and none is named", async () => {
+  let legacy: number[] = [];
+  const { f, extra, finish } = await legacyRestart("other", fixture => {
+    legacy = Array.from({ length: 70 }, (_, n) => {
+      const card = driftCards(driftedAgents([row("jcode", "in-line", `1.0.${n + 1}`)]))[0]!;
+      return fixture.read(board => board.propose("hub", { title: card.title, detail: card.detail, refs: {}, class: "plan", backlog: true, signals: [] }).id);
+    });
+    return [fixture.read(board => board.propose("user", { title: "An ordinary card", class: "plan", backlog: true }).id)];
+  });
+  try {
+    await until(() => namesCard(f.notices, extra[0]!).length > 0, "the ordinary card is announced on an early tick");
+    for (const id of legacy) expect(namesCard(f.notices, id), `#${id}`).toEqual([]);
+  } finally { await finish(); }
 });

@@ -2017,9 +2017,9 @@ export async function startDaemon(opts: DaemonOptions) {
   const piRouteAdmission = createPiRouteAdmission({ now: Date.now, successMs: PI_ROUTE_SUCCESS_MS, retryMs: 5_000, onSettled: (key, result) => log(`pi route ${key}: probe ${result}`) });
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   // #2646: bound to the drift runtime once it exists; until then the same local answer.
-  let driftNoticeHeld: () => boolean = () => !!opts.agentDrift && agentOwnership(opts.cwd) === "other";
+  let holdUntouchedDriftNotices: () => boolean = () => !!opts.agentDrift && agentOwnership(opts.cwd) === "other";
   const tasks: Tasks = new Tasks({
-    driftNoticeHeld: () => driftNoticeHeld(),
+    holdUntouchedDriftNotices: () => holdUntouchedDriftNotices(),
     reviewSessionAttested: peer => {
       const adapter = bus.peers.get(peer), session = adapter?.nativeSession;
       return !!claudeLaunchProof.owner(peer)?.attached && probeSessionGeneration(adapter?.sessionGeneration)
@@ -3482,7 +3482,7 @@ export async function startDaemon(opts: DaemonOptions) {
     get tasks() { return tasks; },
     get writeStatus() { return writeStatus; },
   });
-  driftNoticeHeld = driftRuntime.noticesHeld;
+  holdUntouchedDriftNotices = driftRuntime.holdUntouchedDriftNotices;
   const { paneTick, sweepAcceptedChannelDeliveries, sweepAgentDrift, resweepAgentDrift, offerAgentDrift, paneWatch, stopMergeReadbackSchedule } = driftRuntime;
   const intervals = [
     setInterval(() => { void paneTick().catch(() => log("orca pane check failed; the item keeps its state")); }, opts.orcaPaneEveryMs ?? 30_000),
@@ -3493,6 +3493,7 @@ export async function startDaemon(opts: DaemonOptions) {
     setInterval(() => { void sweepAgentDrift(); }, opts.agentDriftEveryMs ?? 86_400_000),
     setInterval(() => {
       void refreshRunner().catch(() => {});
+      void driftRuntime.earlyWithdrawal().catch(() => { /* the next tick tries again */ });
       try { tasks.flushPlannerNotices(); } catch { /* the board remains authoritative if notice delivery fails */ }
       if (driftRuntime.agentDriftOwed && !stopping && !recoveryActive()) void sweepAgentDrift();
       if (driftRuntime.agentDrift.length && !stopping && !recoveryActive()) try { offerAgentDrift(); } catch { /* the next tick tries again */ }
