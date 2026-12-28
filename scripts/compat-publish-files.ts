@@ -1,4 +1,4 @@
-import type { PublishedReceipt } from "./compat-publish.ts";
+import type { PublishDriftCause, PublishedReceipt } from "./compat-publish.ts";
 
 /** Closed error: never include source text or artifact-controlled prose. */
 export class CompatPublishFilesError extends Error {
@@ -10,7 +10,7 @@ const RECEIPT = /^docs\/verification\/\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3
 const OPEN = "export const COMPAT = {";
 const CLOSE = "} as const satisfies Record<string, CompatPolicy>;";
 function fail(): never { throw new CompatPublishFilesError(); }
-function validVersion(value: unknown): value is string {
+export function validVersion(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 64) return false;
   const match = VERSION.exec(value);
   return !!match && match[0] === value && (!match[4] || match[4].split(".").every(part => !/^\d+$/.test(part) || part === "0" || !part.startsWith("0")));
@@ -74,6 +74,11 @@ export function readCompatVerified(source: string, id: string): string[] {
   return [...selected(source, id).versions];
 }
 
+export function readCompatReceipt(source: string, id: string): string {
+  const { receiptStart, receiptEnd } = selected(source, id);
+  return JSON.parse(source.slice(receiptStart, receiptEnd));
+}
+
 /** Change only the selected verified literal and receipt string, retaining every other byte. */
 export function patchCompatSource(source: string, id: string, version: string, receiptPath: string): string {
   if (!validVersion(version) || !validReceipt(receiptPath)) return fail();
@@ -135,3 +140,5 @@ export function renderPublishedReceipt(projection: PublishedReceipt): string {
     "| Leg | Category | Required | Status | Cause |", "| --- | --- | --- | --- | --- |", ...legs, "",
     "Only the listed observations are recorded. Account, model and TUI behavior require their own proof legs.", ""].join("\n");
 }
+
+export const DRIFT_NEXT: Record<PublishDriftCause, string> = { "missing-artifact": "Run the committed model-free procedure on its required runner.", "malformed-artifact": "Inspect the native summary schema, then rerun the committed procedure.", "proof-failed": "Repair the failed proof leg, then rerun the committed procedure.", "contract-drift": "A surface the hub only watches may have changed on the CLI (a timeout can also be a slow runner): read the failed leg and rerun it if it timed out, then decide whether the hub needs a change before any version is verified.", "not-run": "Run each required leg on its supported runner; retain manual boundaries.", policy: "Obtain the separately authorized native, account, model or human review evidence.", "newer-pr": "Review the newer bot-owned compatibility PR.", "already-published": "Keep the existing merged compatibility receipt.", "review-commit": "The source review branch has a manual commit. The publisher left it unchanged. Check the review record on the PR." };

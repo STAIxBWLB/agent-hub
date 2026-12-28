@@ -2,16 +2,17 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, readdirSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { compare, compatBranch, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
+import { compare, compatBranch, parseBranch, PROOF_CAUSES, isControl, isControlFailure, MAX_COMPAT_IDS, planCompatPublish, SOURCE_LEGS, type CompatPublishAction, type CompatPublishPlan, type CompatPullRequest, type HeldRelease, type PublishManifestEntry } from "./compat-publish.ts";
+import { checkComparisons, publishedReceipt, sourcePrefix } from "./compat-source-publish.ts";
 import { blockSiblings, carrierChecks, dryRunKept, firstUnmetCarrier, firstUnmetRow, hasNormalCheckRun, withheldBranches } from "./compat-publish-checks.ts";
 import { prerequisitesOf, rowsWaitingOn, supersedeRows, type SupersedeRow } from "./compat-publish-order.ts";
-import { patchCompatSource, renderPublishedReceipt } from "./compat-publish-files.ts";
+import { DRIFT_NEXT as NEXT, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
 import { AGENT_COMPAT_ISSUE_TITLE, selectAgentCompatIssue } from "./agent-compat-issue.ts";
 import type { PreparedCompatArtifact, PreparedBundleDescriptor, PreparedGroupDescriptor } from "./compat-prepare.ts";
 
 export interface GithubAPI { request(method: "GET" | "POST" | "PATCH", route: string, body?: unknown): Promise<unknown> }
 export interface CompatPublisherInput { preparedDir: string; repository: string; sourceBaseSha: string; dryRun: boolean; validateOnly?: boolean }
-export interface CompatPublisherResult { wrote?: boolean; dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; heldBy?: { id: string; version: string }; refusal: "manual-head" }[];
+export interface CompatPublisherResult { reviewBranches?: number[]; wrote?: boolean; dryRun: boolean; sourceBaseSha: string; actions: CompatPublishPlan["actions"]; pullRequests: { number: number; head: string; id: string; version: string }[]; skipped?: { number: number; id: string; version: string; state: "merged" | "closed" }[]; blocked?: { number: number; id: string; version: string; heldBy?: { id: string; version: string }; refusal: "manual-head" }[];
   /** #2473 E1: one write refused with its reason while every other action and the tracker update still run: the live plan wants a member set preparation did not bundle. */ refused?: { ids: string[]; version: string; refusal: "bundle-plan" }[];
   /** The prepared inventory was unknown, so every pull-request write was withheld; the tracker is still updated. */ withheld?: "pull-inventory-unknown";
   /** An old group PR kept open because a member has no replacement and no explicit cause; the smaller same-release PR was not opened either. */ held?: HeldRelease[];
@@ -122,15 +123,15 @@ function load(input: CompatPublisherInput): { index: PreparedCompatArtifact; bun
     if (readdirSync(target).sort().join("|") !== [...names, "descriptor.json"].sort().join("|")) fail("bundle-files");
     const bytes = read(join(target, "descriptor.json"), JSON_CAP);
     if (bytes.length !== row.descriptorSize || digest(bytes) !== row.descriptorSha256) fail("descriptor-hash");
-    const desc = object(parse(bytes));
+    const desc = object(parse(bytes)), sourceFields = Object.hasOwn(desc, "sources") ? ["sources"] : [];
     if (grouped) {
-      exact(desc, ["schemaVersion", "ids", "version", "sourceBaseSha", "originalSourceSha256", "receipts", "files"]);
+      exact(desc, ["schemaVersion", "ids", "version", "sourceBaseSha", "originalSourceSha256", "receipts", "files", ...sourceFields]);
       if (desc.schemaVersion !== 2 || JSON.stringify(desc.ids) !== JSON.stringify(ids) || desc.version !== row.version || desc.sourceBaseSha !== input.sourceBaseSha || !HASH.test(string(desc.originalSourceSha256, 64))) fail("descriptor");
       const list = array(desc.receipts, MAX_COMPAT_IDS, "descriptor");
       if (list.length !== ids.length) fail("descriptor");
       list.forEach((value, i) => { const item = object(value); exact(item, ["id", "receiptPath"]); if (item.id !== ids[i]) fail("descriptor"); receiptPath(item.receiptPath, ids[i]!, row.version as string); });
     } else {
-      exact(desc, ["schemaVersion", "id", "version", "sourceBaseSha", "originalSourceSha256", "receiptPath", "files"]);
+      exact(desc, ["schemaVersion", "id", "version", "sourceBaseSha", "originalSourceSha256", "receiptPath", "files", ...sourceFields]);
       if (desc.schemaVersion !== 1 || desc.id !== row.id || desc.version !== row.version || desc.sourceBaseSha !== input.sourceBaseSha || !HASH.test(string(desc.originalSourceSha256, 64))) fail("descriptor");
       receiptPath(desc.receiptPath, row.id as string, row.version as string);
     }
@@ -229,19 +230,7 @@ export function ownershipGroup(body: string, ids: readonly string[], version: st
   return { owner, prefix: body.slice(0, start), suffix: body.slice(end) };
 }
 const managedAny = (owner: Ownership | GroupOwnership): string => "ids" in owner ? managedGroup(owner) : managed(owner);
-/** Longest id first at each step, as the single-id reader did; a group is two or more ids joined by `+`. */
-export function parseBranch(branch: string, ids: readonly string[]): { ids: string[]; version: string } | undefined {
-  const order = [...ids].sort((a, b) => b.length - a.length);
-  const walk = (text: string, acc: string[]): { ids: string[]; version: string } | undefined => {
-    for (const id of order) {
-      if (!text.startsWith(id)) continue;
-      const after = text.slice(id.length);
-      if (after.startsWith("+")) { const found = walk(after.slice(1), [...acc, id]); if (found) return found; }
-      else if (after.startsWith("-")) return { ids: [...acc, id], version: after.slice(1) };
-    }
-  };
-  return walk(branch.slice("compat/".length), []);
-}
+export { parseBranch } from "./compat-publish.ts";
 interface BotPull extends CompatPullRequest { owner: Ownership | GroupOwnership; prefix: string; suffix: string }
 /** Bot PRs the publisher leaves alone: a merged or closed one whose head was changed by hand is only reported (#1966), an open one with a foreign head blocks its own branch. */
 interface BotPullNotes { skipped: { number: number; id: string; version: string; state: "merged" | "closed" }[]; /** Original branch per skipped PR number, kept apart from the reported record. */ skippedBranch: Map<number, string>; blocked: Map<string, { number: number; id: string; version: string; ids: string[] }> }
@@ -296,8 +285,6 @@ async function verifyOwned(api: GithubAPI, base: string, pull: BotPull): Promise
 }
 type Drift = Extract<CompatPublishAction, { kind: "update-drift" }>;
 const ROW_START = "<!-- agent-compat-receipt:start ", ROW_END = "<!-- agent-compat-receipt:end -->";
-const NEXT: Record<Drift["cause"], string> = { "missing-artifact": "Run the committed model-free procedure on its required runner.", "malformed-artifact": "Inspect the native summary schema, then rerun the committed procedure.", "proof-failed": "Repair the failed proof leg, then rerun the committed procedure.", "contract-drift": "A surface the hub only watches may have changed on the CLI (a timeout can also be a slow runner): read the failed leg and rerun it if it timed out, then decide whether the hub needs a change before any version is verified.", "not-run": "Run each required leg on its supported runner; retain manual boundaries.", policy: "Obtain the separately authorized native, account, model or human review evidence.", "newer-pr": "Review the newer bot-owned compatibility PR.", "already-published": "Keep the existing merged compatibility receipt." };
-const PROOF_CAUSES = new Set(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed", "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"]);
 function driftBlock(action: Drift): string {
   identity(action.id, action.version);
   if (!Object.hasOwn(NEXT, action.cause) || !Array.isArray(action.legs) || action.legs.length > 128) fail("drift");
@@ -400,13 +387,14 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
     const action = own.actions.find(row => row.kind === "create-pr" || row.kind === "create-group-pr");
     const receipts = action && action.kind === "create-group-pr" ? action.receipts : action && action.kind === "create-pr" ? [action.receipt] : undefined;
     if (!receipts || receipts.length !== members.length || receipts.some((receipt, i) => receipt.id !== members[i])) fail("bundle-plan");
+    checkComparisons(descriptor.sources, receipts!, id => readCompatVerified(source, id));
     if (descriptor.originalSourceSha256 !== digest(sourceBytes)) fail("source-patch");
     if (grouped) {
       const group = descriptor as PreparedGroupDescriptor;
       const expected = group.receipts.reduce((text, row) => patchCompatSource(text, row.id, version, row.receiptPath), source);
-      if (files["compat.ts"]!.toString("utf8") !== expected || receipts!.some(receipt => files[`receipt-${receipt.id}.md`]!.toString("utf8") !== renderPublishedReceipt(receipt))) fail("source-patch");
+      if (files["compat.ts"]!.toString("utf8") !== expected || receipts!.some((receipt, i) => files[`receipt-${receipt.id}.md`]!.toString("utf8") !== publishedReceipt(receipt, descriptor.sources?.[i]))) fail("source-patch");
     } else if (files["compat.ts"]!.toString("utf8") !== patchCompatSource(source, members[0]!, version, (descriptor as PreparedBundleDescriptor).receiptPath)
-      || files["receipt.md"]!.toString("utf8") !== renderPublishedReceipt(receipts![0]!)) fail("source-patch");
+      || files["receipt.md"]!.toString("utf8") !== publishedReceipt(receipts![0]!, descriptor.sources?.[0])) fail("source-patch");
     const plugin = object(parse(files["plugin.json"]!)); if (plugin.name !== "agent-hub" || plugin.version !== packageJson.version) fail("plugin-version");
   }
   const blocked: NonNullable<CompatPublisherResult["blocked"]> = [], refused: NonNullable<CompatPublisherResult["refused"]> = [];
@@ -451,6 +439,7 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
       fail("branch-collision");
     }
     if (pull) { await verifyOwned(api, base, pull); item.pull = pull; }
+    if (item.action.draft) sourcePrefix(pull?.prefix ?? "", item.action.branch, item.bundle.descriptor.sources);
     if (reuse) { await verifyOwned(api, base, reuse); item.reuse = reuse; }
   }
   for (const action of plan.actions) if (action.kind === "supersede-pr") {
@@ -506,14 +495,14 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
         unlisted: action.unlisted.map(row => ({ id: row.id, cause: row.cause })) }
       : { id: action.id, version: action.version, sourceBaseSha: input.sourceBaseSha, head, tree,
         receiptPath: (bundle.descriptor as PreparedBundleDescriptor).receiptPath, receiptSha256: digest(bundle.files["receipt.md"]!) };
-    const body = `${pull?.prefix ?? ""}${managedAny(owner)}${pull?.suffix ?? ""}`;
+    const body = sourcePrefix(pull?.prefix ?? "", action.branch, bundle.descriptor.sources) + managedAny(owner) + (pull?.suffix ?? "");
     await assertBase();
     if (pull) {
       const current = object(await api.request("GET", `${base}/pulls/${pull.number}`));
       if (current.state !== "open" || current.title !== groupTitle(members, action.version) || object(current.user).login !== BOT
         || current.body !== `${pull.prefix}${managedAny(pull.owner)}${pull.suffix}` || object(current.head).sha !== head) fail("pull-moved");
     }
-    const pr = object(await write(pull ? "PATCH" : "POST", pull ? `${base}/pulls/${pull.number}` : `${base}/pulls`, { title: groupTitle(members, action.version), body, ...(pull ? {} : { head: action.branch, base: "main" }) }));
+    const pr = object(await write(pull ? "PATCH" : "POST", pull ? `${base}/pulls/${pull.number}` : `${base}/pulls`, { title: groupTitle(members, action.version), body, ...(pull ? {} : { head: action.branch, base: "main", ...(action.draft ? { draft: true } : {}) }) }));
     if (!Number.isSafeInteger(pr.number) || Number(pr.number) <= 0) fail("pull-response");
     published.push(pr.number as number);
     await write("POST", `${base}/actions/workflows/check.yml/dispatches`, { ref: action.branch });
@@ -558,6 +547,12 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
   const changes = new Map<string, string | undefined>(verified.map(id => [id, undefined]));
   for (const action of plan.actions) if (action.kind === "update-drift") changes.set(action.id, driftBlock(action));
   for (const pull of result.pullRequests) changes.set(pull.id, undefined);
+  for (const row of notes.blocked.values()) {
+    if (!row.ids.some(id => manifest[id]!.legs.some(leg => leg.requiredForAdmission && SOURCE_LEGS.has(leg.id)))) continue;
+    (result.reviewBranches ??= []).push(row.number);
+    for (const id of row.ids) if (!verified.includes(id) && !changes.has(id))
+      changes.set(id, driftBlock({ kind: "update-drift", id, version: row.version, cause: "review-commit", legs: [] }));
+  }
   if (changes.size) {
     const current = await issue(api, base);
     if (current?.number !== beforeIssue?.number || current?.body !== beforeIssue?.body) fail("issue-moved");
@@ -570,8 +565,9 @@ export async function runCompatPublisher(input: CompatPublisherInput, api: Githu
 }
 
 /** One line per withheld or refused write, for the tracker. A clean run returns the empty string, so its tracker body is unchanged. */
-export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused" | "held" | "kept">): string {
+export function publicationNotes(result: Pick<CompatPublisherResult, "withheld" | "refused" | "held" | "kept" | "reviewBranches">): string {
   const lines = [
+    ...(result.reviewBranches ?? []).map(number => `Source review PR #${number} has a manual commit. The publisher left the branch unchanged.`),
     ...(result.withheld ? ["Pull-request writes were withheld because the pull request inventory could not be read in full (pull-inventory-unknown); any rows below are the last available evidence, so check the pull inventory before rerunning."] : []),
     ...(result.refused ?? []).map(row => `Pull-request write refused for ${row.ids.join("+")} ${row.version} (${row.refusal}): the live state changed since preparation; the next run prepares it.`),
     ...(result.held ?? []).map(row => `Old PR #${row.number} (${row.version}) kept open and no smaller same-release PR opened: ${row.members.join(", ")} has no replacement and no explicit cause in this run (candidate row absent).`),
