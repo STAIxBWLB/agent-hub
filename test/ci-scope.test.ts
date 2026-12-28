@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { hubGitSync } from "../src/hub/git.ts";
 import { gitProject } from "./fakes/git-project.ts";
 
@@ -187,7 +188,7 @@ test("local PR summary binds the checkout and unique merge base and never writes
   }
 }, 20_000);
 
-// #1838: one case per guard that no earlier test pinned. Each was proved by removing the guard and watching its case fail.
+// Hub task 1838 (follow-up of #2624): one case per guard that no earlier test pinned. Each was proved by removing the guard and watching its case fail.
 function scratch(body: (ctx: { cwd: string; git: (...args: string[]) => string; observe: (base: string, head: string, dir?: string) => { files: number; docs: string } }) => void) {
   const cwd = mkdtempSync(join(tmpdir(), "scope-guard-"));
   try {
@@ -229,14 +230,14 @@ test("a shallow checkout never gives a candidate even when both commits are pres
   writeFileSync(join(cwd, plan), "fixture");
   git("add", plan);
   git("commit", "-qm", "plan");
-  const doc = git("rev-parse", "HEAD"), shallow = cwd + "-shallow";
+  const doc = git("rev-parse", "HEAD"), shallowRoot = mkdtempSync(join(tmpdir(), "scope-shallow-")), shallow = join(shallowRoot, "clone");
   try {
-    git("clone", "-q", "--depth", "2", "file://" + cwd, shallow);
+    git("clone", "-q", "--depth", "2", pathToFileURL(cwd).href, shallow);
     expect(hubGitSync(["-C", shallow, "rev-parse", "--is-shallow-repository"], { encoding: "utf8" }).stdout.trim()).toBe("true");
     expect(observe(initial, doc)).toMatchObject({ files: 1, docs: "candidate" });
     expect(observe(initial, doc, shallow)).toMatchObject({ files: 0, docs: "unknown" });
   } finally {
-    rmSync(shallow, { recursive: true, force: true });
+    rmSync(shallowRoot, { recursive: true, force: true });
   }
 }), 20_000);
 
