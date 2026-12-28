@@ -13,7 +13,8 @@ export interface PublishManifestEntry {
   legs: readonly { id: string; category: string; runnerOS: readonly string[]; requiredForAdmission: boolean }[];
 }
 export interface PublishCandidate { id: string; version: string }
-export interface CompatPullRequest extends PublishCandidate { number: number; branch: string; state: "open" | "closed" | "merged" }
+/** #2473 E1: `ids` is set only on a grouped PR (two or more ids of one upstream release, sorted); `id` is then the first of them. */
+export interface CompatPullRequest extends PublishCandidate { number: number; branch: string; state: "open" | "closed" | "merged"; ids?: readonly string[] }
 export interface PublishedLeg { id: string; category: string; requiredForAdmission: boolean; status: PublishStatus; cause: PublishCause }
 export interface PublishedReceipt extends PublishCandidate {
   schemaVersion: 1; procedureReceipt: string; runnerOS: string; architecture: string;
@@ -26,18 +27,35 @@ export type PublishDriftCause = "missing-artifact" | "malformed-artifact" | "pro
 export type CompatPublishAction =
   | (PublishCandidate & { kind: "create-pr"; branch: string; receipt: PublishedReceipt })
   | (PublishCandidate & { kind: "update-pr"; branch: string; number: number; receipt: PublishedReceipt })
-  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string })
+  | (PublishCandidate & { kind: "supersede-pr"; branch: string; number: number; replacementVersion: string; replacementBranch: string; /** Set only when the old PR is replaced by more than one PR (split versions or member sets): every one must be published first. */ replacementBranches?: string[]; /** Open newer PRs that carry omitted members (an explicit newer-pr cause): re-read, like a replacement, right before the note and the close. */ carriedBy?: { number: number; branch: string }[] })
+  | (PublishCandidate & { kind: "create-group-pr" | "update-group-pr"; ids: string[]; upstream: string; branch: string; number?: number; receipts: PublishedReceipt[]; unlisted: { id: string; cause: PublishDriftCause }[] })
   | (PublishCandidate & { kind: "update-drift"; control?: ControlOutcome; cause: PublishDriftCause; legs: PublishedLeg[]; processCleanup?: "proven" | "unproven"; ownedStopConfirmed?: boolean });
 export interface CompatPublishInput {
   manifest: Readonly<Record<string, PublishManifestEntry>>; candidates: readonly PublishCandidate[];
   artifacts: readonly unknown[]; existingPullRequests: readonly CompatPullRequest[]; dryRun: boolean;
+  /** #2473 E1: id to upstream identity (an npm package or GitHub repository). An id without one is never grouped. Ids of one upstream and version that all qualify share one PR. */
+  upstreams?: Readonly<Record<string, string>>;
 }
-export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishAction[] }
+/** An old open group PR kept open, and the same-release PR that would have replaced it left unopened: these members have no replacement and no explicit cause in this run. */
+export interface HeldRelease { number: number; version: string; branch: string; members: string[] }
+export interface CompatPublishPlan { dryRun: boolean; actions: CompatPublishAction[]; held?: HeldRelease[] }
+/** #2473 E1: id to upstream identity, from the watcher's source table. A source of kind `none` has no identity and is never grouped. */
+export function upstreamIdentities(sources: Readonly<Record<string, { kind: string; pkg?: string; repo?: string }>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [id, source] of Object.entries(sources)) {
+    if (source.kind === "npm" && source.pkg) out[id] = `npm:${source.pkg}`;
+    else if (source.kind === "github" && source.repo) out[id] = `github:${source.repo}`;
+  }
+  return out;
+}
+/** #2473 E1: the one branch name of a PR. A single id keeps `compat/<id>-<version>`; a group joins its sorted ids with `+`. */
+export function compatBranch(ids: readonly string[], version: string): string { return `compat/${[...ids].sort().join("+")}-${version}`; }
 export class CompatPublishInputError extends Error { constructor() { super("compat publish input invalid; no actions planned"); this.name = "CompatPublishInputError"; } }
 
 const CAUSES = new Set<PublishCause>(["ok", "proof-failed", "timeout", "cancelled", "platform", "model-required", "tui-required", "producer-not-committed",
   "producer-not-importable", "not-applicable", "disposable-required", "process-cleanup-unproven", "source-review-required", "install-unavailable", "integrity", "input", "cleanup", "organization-prompt"]);
-const SOURCE_LEGS = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
+/** #2473: the one list of legs that need a person's scoped source review (receipt, prepare and publish all read it). */
+export const SOURCE_LEGS: ReadonlySet<string> = new Set(["source-impact", "source-review", "source-comparison", "upstream-impact-review", "tag-binding", "reviewed-optional-lifecycle-replay"]);
 const CATEGORIES = new Set(["linux-ci", "macos-runner", "account-or-model", "tui-desktop"]);
 const ID = /^[a-z][a-z0-9-]{0,63}$/;
 const LEG_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -47,7 +65,7 @@ function version(value: unknown): value is string {
   const parts = VERSION.exec(value);
   return !!parts && (!parts[4] || parts[4].split(".").every(part => !/^[0-9]+$/.test(part) || part === "0" || !part.startsWith("0")));
 }
-function compare(a: string, b: string): number {
+export function compare(a: string, b: string): number {
   const aa = VERSION.exec(a)!, bb = VERSION.exec(b)!;
   for (const i of [1, 2, 3]) { const x = BigInt(aa[i]!), y = BigInt(bb[i]!); if (x !== y) return x > y ? 1 : -1; }
   if (aa[4] === bb[4]) return 0;
@@ -200,9 +218,14 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
   const numbers = new Set<number>(), opens = new Set<string>();
   for (const pr of input.existingPullRequests) {
     if (!validIdentity(pr) || !Number.isSafeInteger(pr.number) || pr.number <= 0 || numbers.has(pr.number)
-      || pr.branch !== `compat/${pr.id}-${pr.version}` || !["open", "closed", "merged"].includes(pr.state)) throw new CompatPublishInputError();
+      || !["open", "closed", "merged"].includes(pr.state)) throw new CompatPublishInputError();
+    const members = pr.ids ?? [pr.id];
+    if (pr.ids !== undefined && (!Array.isArray(pr.ids) || !pr.ids.length || pr.ids.length > MAX_COMPAT_IDS || pr.ids[0] !== pr.id
+      || pr.ids.some((id: string, i: number) => typeof id !== "string" || !ID.test(id) || !Object.hasOwn(input.manifest, id) || i > 0 && pr.ids![i - 1]! >= id))
+      || pr.branch !== compatBranch(members, pr.version)) throw new CompatPublishInputError();
     numbers.add(pr.number);
-    if (pr.state === "open") { const key = `${pr.id}/${pr.version}`; if (opens.has(key)) throw new CompatPublishInputError(); opens.add(key); }
+    // #2473 E1: two open PRs of one id and version are legal while a replacement is pending on its own branch; two on one branch are not.
+    if (pr.state === "open") { if (opens.has(pr.branch)) throw new CompatPublishInputError(); opens.add(pr.branch); }
   }
   const inventory = new Map<string, PublishedReceipt>(); let malformed = false;
   for (const value of input.artifacts) {
@@ -219,6 +242,7 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
       ...(summary?.control ? { control: summary.control } : {}),
       ...(summary ? { processCleanup: summary.processCleanup, ownedStopConfirmed: summary.ownedStopConfirmed } : {}) });
   };
+  const ready = new Map<string, { candidate: PublishCandidate; summary: PublishedReceipt; previous: CompatPullRequest[] }>(), placeholders = new Map<string, number>();
   for (const candidate of input.candidates) {
     if (malformed) { drift(candidate, "malformed-artifact"); continue; }
     if (!inventory.has(candidate.id)) {
@@ -239,16 +263,88 @@ export function planCompatPublish(input: CompatPublishInput): CompatPublishPlan 
     }
     if (summary.outcome !== "pass") { drift(candidate, "not-run", summary); continue; }
     if (!summary.autoAdmit) { drift(candidate, "policy", summary); continue; }
-    const previous = input.existingPullRequests.filter(pr => pr.id === candidate.id);
+    const previous = input.existingPullRequests.filter(pr => (pr.ids ?? [pr.id]).includes(candidate.id));
     if (previous.some(pr => pr.state === "merged" && compare(pr.version, candidate.version) >= 0)) { drift(candidate, "already-published", summary); continue; }
     if (previous.some(pr => pr.state === "open" && compare(pr.version, candidate.version) > 0)) { drift(candidate, "newer-pr", summary); continue; }
-    const branch = `compat/${candidate.id}-${candidate.version}`, current = previous.find(pr => pr.state === "open" && pr.version === candidate.version);
-    if (current) actions.push({ kind: "update-pr", id: candidate.id, version: candidate.version, branch, number: current.number, receipt: summary });
-    else actions.push({ kind: "create-pr", id: candidate.id, version: candidate.version, branch, receipt: summary });
-    for (const pr of previous.filter(pr => pr.state === "open" && compare(pr.version, candidate.version) < 0).sort((a, b) => a.number - b.number)) {
-      actions.push({ kind: "supersede-pr", id: pr.id, version: pr.version, branch: pr.branch, number: pr.number,
-        replacementVersion: candidate.version, replacementBranch: branch });
-    }
+    ready.set(candidate.id, { candidate, summary, previous });
+    actions.push({ kind: "update-drift", id: candidate.id, version: candidate.version, cause: "not-run", legs: [] }); // placeholder, replaced below
+    placeholders.set(candidate.id, actions.length - 1);
   }
-  return { dryRun: input.dryRun, actions };
+  // #2473 E1: ready ids of one upstream and version share one branch, one PR and one commit. A lone qualifier whose same-release peers
+  // were not published also takes the group form (one id), so the PR lists them. Otherwise a single id keeps its own branch and actions.
+  const upstreamOf = (id: string) => input.upstreams?.[id];
+  const groups = new Map<string, string[]>();
+  for (const [id, row] of ready) { const key = upstreamOf(id) ? `${upstreamOf(id)}\0${row.candidate.version}` : `${id}\0${row.candidate.version}`; groups.set(key, [...(groups.get(key) ?? []), id]); }
+  const expanded = new Map<number, CompatPublishAction>(), dropped = new Set<number>();
+  const planned: { members: string[]; version: string; branch: string; at: number }[] = [];
+  for (const members of groups.values()) {
+    const ids = [...members].sort(), first = ready.get(ids[0]!)!, version = first.candidate.version, up = upstreamOf(ids[0]!), branch = compatBranch(ids, version);
+    const peers = up ? input.candidates.filter(c => c.version === version && upstreamOf(c.id) === up && !ids.includes(c.id)) : [];
+    const at = Math.min(...ids.map(id => placeholders.get(id)!));
+    for (const id of ids) if (placeholders.get(id) !== at) dropped.add(placeholders.get(id)!);
+    const current = input.existingPullRequests.find(pr => pr.state === "open" && pr.branch === branch);
+    if (ids.length > 1 || peers.length) {
+      const unlisted = peers.map(c => { const row = actions.find(a => a.kind === "update-drift" && a.id === c.id && !placeholders.has(c.id)) as Extract<CompatPublishAction, { kind: "update-drift" }> | undefined; return { id: c.id, cause: row?.cause ?? "missing-artifact" as PublishDriftCause }; }).sort((a, b) => a.id < b.id ? -1 : 1);
+      const head = { id: ids[0]!, version, ids, upstream: up ?? "", branch, receipts: ids.map(id => ready.get(id)!.summary), unlisted };
+      expanded.set(at, current ? { kind: "update-group-pr", ...head, number: current.number } : { kind: "create-group-pr", ...head });
+    } else {
+      const id = ids[0]!, summary = first.summary;
+      expanded.set(at, current ? { kind: "update-pr", id, version, branch, number: current.number, receipt: summary } : { kind: "create-pr", id, version, branch, receipt: summary });
+    }
+    planned.push({ members: ids, version, branch, at });
+  }
+  // One close per old open PR across the whole plan. Same release: replaced as a whole by the one PR planned for it, whatever its member set.
+  // Newer release: closed only when the PRs planned for newer versions together cover every member of the old PR.
+  const releaseOf = (members: readonly string[], v: string) => members.map(id => upstreamOf(id) ? `${upstreamOf(id)}\0${v}` : `${id}\0${v}`);
+  const supersedes = new Map<number, CompatPublishAction[]>(), held: HeldRelease[] = [];
+  const openPrs = input.existingPullRequests.filter(pr => pr.state === "open").sort((a, b) => a.number - b.number);
+  // Holds settle first: removing a planned PR can take the replacement away from an earlier old PR, so the pass repeats until no new hold appears and supersedes are rebuilt from the PRs still planned.
+  for (let again = true; again;) {
+  again = false; supersedes.clear();
+  for (const old of openPrs) {
+    if (held.some(row => row.number === old.number)) continue;
+    const oldMembers: readonly string[] = old.ids ?? [old.id], oldKeys = releaseOf(oldMembers, old.version);
+    const touching = planned.filter(p => p.branch !== old.branch);
+    const same = touching.filter(p => p.version === old.version && releaseOf(p.members, p.version).some(key => oldKeys.includes(key)));
+    const newer = touching.filter(p => compare(old.version, p.version) < 0 && p.members.some(id => oldMembers.includes(id)));
+    const covered = new Set(newer.flatMap(p => p.members));
+    // A member already merged at a newer version is covered too: no planned PR carries it, and the old PR must still close once the rest is replaced.
+    const mergedNewer = (id: string) => input.existingPullRequests.some(pr => pr.state === "merged" && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) >= 0);
+    // #2473 E1: a same-release PR replaces an old group only when every omitted member is accounted for by this run: it is in a same-release PR, it has an explicit
+    // cause row (failed, not run, policy, already published or covered by a newer open PR), or a newer PR planned in this run carries it. An absent candidate (lookup unknown)
+    // accounts for nothing: the old PR stays open and the smaller same-release PR is not opened either, so one release never has two open PRs (AC1).
+    let replacements: typeof planned = [], carriedBy: { number: number; branch: string }[] = [];
+    if (same.length) {
+      const inSame = new Set(same.flatMap(p => p.members)), explicit = (id: string) => actions.some(a => a.kind === "update-drift" && a.id === id && a.version === old.version && !placeholders.has(id));
+      const missing = oldMembers.filter((id: string) => !inSame.has(id) && !covered.has(id) && !mergedNewer(id) && !explicit(id));
+      if (missing.length) {
+        held.push({ number: old.number, version: old.version, branch: old.branch, members: [...missing].sort() }); again = true;
+        // The held members keep a tracker row that carries their own measured legs (the preparer reads it back), under the cause not-run; the held note says why no PR opened.
+        for (const p of same) {
+          expanded.delete(p.at); planned.splice(planned.indexOf(p), 1);
+          for (const id of p.members) {
+            const row = ready.get(id)!, index = placeholders.get(id)!; dropped.delete(index);
+            actions[index] = { kind: "update-drift", id, version: row.candidate.version, cause: "not-run", legs: row.summary.legs, ...(row.summary.control ? { control: row.summary.control } : {}),
+              processCleanup: row.summary.processCleanup, ownedStopConfirmed: row.summary.ownedStopConfirmed };
+          }
+        }
+        continue;
+      }
+      replacements = [...same, ...newer.filter(p => p.members.some(id => oldMembers.includes(id) && !inSame.has(id) && !explicit(id)))];
+      const carriers = new Map<number, string>();
+      for (const id of oldMembers) if (!inSame.has(id) && !covered.has(id) && !mergedNewer(id) && actions.some(a => a.kind === "update-drift" && a.id === id && a.cause === "newer-pr" && !placeholders.has(id)))
+        for (const pr of input.existingPullRequests) if (pr.state === "open" && pr.number !== old.number && (pr.ids ?? [pr.id]).includes(id) && compare(pr.version, old.version) > 0) carriers.set(pr.number, pr.branch);
+      carriedBy = [...carriers].map(([number, branch]) => ({ number, branch })).sort((a, b) => a.number - b.number);
+    } else if (newer.length && oldMembers.every((id: string) => covered.has(id) || mergedNewer(id))) replacements = newer;
+    if (!replacements.length) continue;
+    const last = Math.max(...replacements.map(p => p.at)), branches = [...new Set(replacements.map(p => p.branch))];
+    const first = [...replacements].sort((a, b) => compare(a.version, b.version) || (a.branch < b.branch ? -1 : 1))[0]!;
+    supersedes.set(last, [...(supersedes.get(last) ?? []), { kind: "supersede-pr", id: old.id, version: old.version, branch: old.branch, number: old.number,
+      replacementVersion: first.version, replacementBranch: first.branch, ...(branches.length > 1 ? { replacementBranches: branches } : {}), ...(carriedBy.length ? { carriedBy } : {}) }]);
+  }
+  }
+  const finalActions: CompatPublishAction[] = [];
+  actions.forEach((action, index) => { if (dropped.has(index)) return; finalActions.push(expanded.get(index) ?? action); finalActions.push(...supersedes.get(index) ?? []); });
+  actions.length = 0; actions.push(...finalActions);
+  return { dryRun: input.dryRun, actions, ...(held.length ? { held } : {}) };
 }

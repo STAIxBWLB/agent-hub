@@ -4875,10 +4875,48 @@ It executes first-party Node code and `gh` REST calls, with no package install,
 build or candidate execution. All required legs must pass and trusted `autoAdmit`
 must allow the ID; artifact `eligible` alone is not evidence. It changes only the
 exact COMPAT row, its receipt and prepared plugin assets on `compat/<id>-<version>`.
+Ids that share an upstream package or repository and a version (`SOURCES` in
+`scripts/agent-compat-watch.ts`) and all qualify share one branch
+`compat/<id1>+<id2>-<version>` (ids sorted), one commit and one PR. It changes one
+COMPAT row and adds one receipt per qualifying id. An id that failed or did not run
+keeps its row and is listed in the PR body and in #888 with its cause. The group PR
+carries a v2 ownership marker with every id, receipt path and digest; v1 markers
+and single-id branches are still read, verified and superseded. Planned PRs never
+share an upstream release, so the #1808 rule holds on the plan, and `autoAdmit`
+stays pinned per id (#2473 E1).
 Existing bot branches are checked for manual drift; unknown collisions refuse,
 updates append without force, and verification PRs are never auto-merged. A newer
 same-ID PR supersedes an older one only after the replacement and its check
 dispatch succeed.
+
+The watch job writes the open and newest merged bot PRs it read (`openPulls` in `watch.json`) so preparation plans against what publication will plan against. The
+pull inventory and the last-publish health are separate reads: an incomplete health
+read only shows as unknown health. If the inventory itself cannot be read in full,
+preparation records `pullsUnknown`, makes no bundle, and the publisher withholds every
+pull-request write with the reason `pull-inventory-unknown` while still updating #888.
+If the live plan wants a member set that was not bundled, that one write is refused
+with `bundle-plan` and the rest of the run, tracker included, still runs.
+An old PR is closed only after every replacement PR was published in this run and is re-read once
+just before the note and close: it must still be open, bot-owned, on its planned branch and at the head
+the run published. If not, the old PR stays open with no note and the run reports it (`kept`). A
+same-release PR replaces an old group only when every omitted member is accounted for in this run (in a
+same-release PR, an explicit cause row at that release such as failed, not run or policy, already published or covered by a
+newer open PR, or carried by a newer PR the run really publishes). A member absent from the watch, or whose
+newer PR is blocked by a hand-edited head, is not accounted for: the old PR stays open, the smaller
+same-release PR is not opened either, and the run reports the held release and member (`held`).
+Holds settle before supersedes: removing a planned PR can take the replacement from another old PR, so the
+planner repeats the hold pass until no new hold appears and only then builds supersedes from the PRs still
+planned. A member merged at the same release counts as covered. Newer-version replacements publish first and are
+re-read before the smaller same-release PR opens, and an open newer PR that carries an omitted member is re-read
+right before the note and close like a planned replacement, and counts only when a check run was dispatched for its exact head (its ownership marker is written before the dispatch, so the marker alone is not evidence); if that cannot be confirmed the old PR stays and nothing is written for it. If any of them moved, the old PR stays open with no
+note and the run reports it (`kept`), and the tracker rows are still written. A replacement that changes after
+that last read cannot be prevented, so one run can leave the smaller PR and the old PR both open.
+Writes run newest version first, and a PR waits for every newer replacement of the same old PRs: one that was never
+published (blocked, skipped, closed) or that moved leaves the PR unopened, and so on for whatever waits on it.
+A refused or blocked write never stops the run, and the old PR it would have replaced is
+not checked. The tracker is updated only when the run reaches that step: a write that can
+proceed and whose branch collides, or whose owned PR no longer verifies, still stops the run
+before #888 is touched, so the tracker can lag until that PR is fixed by hand.
 
 If main advances before the first write, the workflow prepares a new bundle from
 the latest main and the same watch and receipt artifacts. It retries at most

@@ -7,33 +7,13 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { assessVersion, COMPAT, describe, isCompatId, type CompatId, type CompatPolicy } from "../src/adapters/compat.ts";
 import { readLatestTable } from "../src/cli/agents-latest-table.ts";
 import { piInstallReport } from "../src/cli/agents.ts";
-import { CompatDispatchError, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
-import { ownership } from "./compat-publish-run.ts";
+import { CompatDispatchError, compare, dispatchCandidate, MAX_COMPAT_IDS } from "./compat-publish.ts";
+import { groupTitle, ownedBotPull, ownership, ownershipGroup, parseBranch } from "./compat-publish-run.ts";
 
-export type WatchSource = { kind: "npm"; pkg: string } | { kind: "github"; repo: string } | { kind: "none" };
-
-// The public source of each id, kept beside COMPAT, which stays the one version policy (#691). `pi` is a hook: it is
-// watched only once COMPAT carries the entry, which #843 AC2 adds in another PR.
-export const SOURCES: Record<CompatId, WatchSource> & Record<string, WatchSource> = {
-  "claude-implementer": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
-  "codex-review": { kind: "npm", pkg: "@openai/codex" },
-  "kimi-review": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  "kimi-tui": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  jcode: { kind: "github", repo: "1jehuang/jcode" },
-  agy: { kind: "none" },
-  qwen: { kind: "npm", pkg: "@qwen-code/qwen-code" },
-  "qwen-dual": { kind: "npm", pkg: "@qwen-code/qwen-code" },
-  pi: { kind: "npm", pkg: "@earendil-works/pi-coding-agent" },
-  // #1808: the capability listings follow the published CLIs of kimi-review, qwen and codex-review; the id limit is sixteen now, so they are watched.
-  "kimi-capabilities": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  "qwen-capabilities": { kind: "npm", pkg: "@qwen-code/qwen-code" },
-  "codex-capabilities": { kind: "npm", pkg: "@openai/codex" },
-  "codex-appserver": { kind: "npm", pkg: "@openai/codex" },
-  "kimi-acp": { kind: "npm", pkg: "@moonshot-ai/kimi-code" },
-  "claude-channel": { kind: "npm", pkg: "@anthropic-ai/claude-code" },
-  // #1808 T4: the Orca desktop app publishes GitHub releases, not an npm package; its CLI ships inside the app.
-  "orca-cli": { kind: "github", repo: "stablyai/orca" },
-};
+export type { WatchSource } from "./compat-sources.ts";
+import { SOURCES as SOURCE_TABLE, type WatchSource } from "./compat-sources.ts";
+// The table lives in compat-sources.ts (data only); it is typed here by the ids COMPAT knows.
+export const SOURCES = SOURCE_TABLE as Record<CompatId, WatchSource> & Record<string, WatchSource>;
 
 const sourceLabel = (source: WatchSource): string =>
   source.kind === "npm" ? `npm ${source.pkg}` : source.kind === "github" ? `GitHub releases ${source.repo}` : "no public source";
@@ -57,17 +37,20 @@ export async function latestVersion(source: WatchSource, fetchImpl: FetchLike = 
 }
 
 /** #1966: what the daily report says about the publisher itself, so a refusal that blocks it for days is visible in the report, not only in a red job. */
+export interface OpenCompatPull { number: number; branch: string; id: string; ids?: string[]; version: string; state?: "open" | "merged" }
 export interface PublisherHealth { lastPublish?: string; blocking: { number: number; branch: string; id: string; version: string; wide?: "bot-provenance" | "bot-marker" }[]; unknown?: true }
 // #1968 advisory 4: the publisher names a bot branch `compat/<id>-<version>` and titles its PR from the same pair, so the
 // report can say which version a blocked PR holds back instead of implying the whole publisher is stopped.
 const COMPAT_BRANCH = /^compat\/([a-z][a-z0-9-]{0,63})-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
 const HEALTH_PAGES = 25;
+// Preparation reads the same bounded pull inventory as the publisher (100 pages of 100). Past it the read is unknown and nothing is prepared.
+const HISTORY_PAGES = 100, MAX_FORWARDED_PULLS = 64;
 // ponytail: the newest bot compat PR and the open list are found within 25 pages (2,500 pull requests, newest first).
 // Past that the report says unknown, never a partial read (#1968 advisory 3). Upgrade: filter by head branch prefix once
 // GitHub offers it on the list route.
-async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean): Promise<any[] | undefined> {
+async function pullPages(repo: string, state: "open" | "closed" | "all", fetchImpl: FetchLike, headers: Record<string, string>, stop: (rows: any[]) => boolean, pages = HEALTH_PAGES): Promise<any[] | undefined> {
   const all: any[] = [];
-  for (let page = 1; page <= HEALTH_PAGES; page++) {
+  for (let page = 1; page <= pages; page++) {
     const rows = await (await fetchImpl(`https://api.github.com/repos/${repo}/pulls?state=${state}&sort=created&direction=desc&per_page=100&page=${page}`, { signal: AbortSignal.timeout(15_000), headers })).json();
     if (!Array.isArray(rows)) return undefined;
     all.push(...rows);
@@ -80,28 +63,54 @@ async function pullPages(repo: string, state: "open" | "all", fetchImpl: FetchLi
 const isBotCompat = (row: any): boolean => row?.user?.login === "github-actions[bot]" && typeof row?.head?.ref === "string" && row.head.ref.startsWith("compat/");
 /** #1968 advisory 4: the publisher blocks only a bot compat PR it owns — same repository, the exact title its branch names, based on main, and a v1 marker whose head no longer matches. A fork head, a person's branch or another title is not that class. */
 function blockedOwner(repo: string, row: any): PublisherHealth["blocking"][number] | undefined {
-  const branch = String(row?.head?.ref ?? ""), match = COMPAT_BRANCH.exec(branch);
+  const branch = String(row?.head?.ref ?? "");
+  // #2473 E1: a group branch (`compat/a+b-1.2.3`) and a one-id group PR (a v2 marker on the single-id branch) are the publisher's own too; the same parser reads them.
+  const parsed = branch.startsWith("compat/") ? parseBranch(branch, Object.keys(SOURCES)) : undefined, match = parsed && COMPAT_BRANCH.test(`compat/${parsed.ids[0]}-${parsed.version}`) ? parsed : undefined;
   if (!match || !isBotCompat(row) || row.user?.type !== "Bot" || row.head?.repo?.full_name !== repo) return;
-  const number = Number(row.number);
+  const number = Number(row.number), id = match.ids[0]!, version = match.version;
   if (!Number.isSafeInteger(number) || number <= 0) return;
   // botPull fails the whole run with bot-provenance for a same-repo bot compat PR whose title or base is not the publisher's own, before it looks at the head: that stops every id and version.
   // ponytail: only open rows are read here; a settled one with a changed title stops the publisher too and shows only as the red job. Upgrade: read the publisher's own pull inventory.
-  if (row.title !== `chore(compat): verify ${match[1]} ${match[2]}` || row?.base?.ref !== "main") return { number, branch, id: match[1]!, version: match[2]!, wide: "bot-provenance" };
-  // The publisher's own parser decides: a body that fails ownership() throws bot-marker before planning and stops every candidate.
-  let head: string;
-  try { head = ownership(String(row.body ?? ""), match[1]!, match[2]!).owner.head; } catch { return { number, branch, id: match[1]!, version: match[2]!, wide: "bot-marker" }; }
+  if (row.title !== groupTitle(match.ids, version) || row?.base?.ref !== "main") return { number, branch, id, version, wide: "bot-provenance" };
+  // The publisher's own parser decides: a body that fails its ownership parser throws bot-marker before planning and stops every candidate.
+  let head: string; const body = String(row.body ?? "");
+  try { head = (match.ids.length > 1 || body.includes("<!-- agent-compat-publisher:v2 ") ? ownershipGroup(body, match.ids, version) : ownership(body, id, version)).owner.head; } catch { return { number, branch, id, version, wide: "bot-marker" }; }
   if (head === row.head.sha) return;
-  return { number, branch, id: match[1]!, version: match[2]! };
+  return { number, branch, id, version };
 }
 export async function publisherHealth(repo: string, fetchImpl: FetchLike = fetch, token?: string): Promise<PublisherHealth> {
+  return (await publisherState(repo, fetchImpl, token, false)).health;
+}
+/** #2473 E1: the health plus the open bot compat PRs by branch, so preparation can plan against them. Data only, never verified here: the publisher verifies ownership. */
+export async function publisherState(repo: string, fetchImpl: FetchLike = fetch, token?: string, inventory = true): Promise<{ health: PublisherHealth; open: OpenCompatPull[]; complete: boolean }> {
+  const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+  // Two separate reads with separate outcomes. The health read (the newest bot PR, within 25 pages) only ever decides the report's health line. The planning inventory (the open list and the closed history to the publisher's bound) decides what preparation plans against.
+  // An unreadable or incomplete health read is reported as unknown health and never touches the plan or a bundle.
+  const read = (state: "open" | "closed" | "all", stop: (rows: any[]) => boolean, pages?: number) => pullPages(repo, state, fetchImpl, headers, stop, pages).catch(() => undefined);
+  // The planning inventory is the publisher's own query (state=all to the same 100-page bound), so the two sides cannot disagree about whether the list can be read in full. The open list (25 pages) and the recent list serve only the health line.
+  const open = await read("open", () => false), recent = await read("all", rows => rows.some(isBotCompat));
+  const history = inventory ? await read("all", () => false, HISTORY_PAGES) : undefined;
+  let health: PublisherHealth = { blocking: [], unknown: true };
+  if (open && recent) {
+    try {
+      const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
+      health = { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking: open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row) };
+    } catch { health = { blocking: [], unknown: true }; }
+  }
+  if (!history) return { health, open: [], complete: false };
   try {
-    const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
-    const open = await pullPages(repo, "open", fetchImpl, headers, () => false), recent = await pullPages(repo, "all", fetchImpl, headers, rows => rows.some(isBotCompat));
-    if (!open || !recent) return { blocking: [], unknown: true };
-    const dates = recent.filter(isBotCompat).map((row: any) => String(row.created_at ?? "").slice(0, 10)).filter(date => /^\d{4}-\d{2}-\d{2}$/.test(date)).sort();
-    const blocking = open.map((row: any) => blockedOwner(repo, row)).filter((row): row is PublisherHealth["blocking"][number] => !!row);
-    return { ...(dates.length ? { lastPublish: dates.at(-1)! } : {}), blocking };
-  } catch { return { blocking: [], unknown: true }; }
+    // Preparation plans against the rows publication plans against: the publisher's own decision (ownedBotPull) over the publisher's own state=all list.
+    // Only the highest merged version of each member matters to planning (already-published), so the merged rows are reduced to those; every open row is kept. Past a bound the inventory is incomplete.
+    const seen = new Set<number>(), owned = history.flatMap((row: any): OpenCompatPull[] => {
+      const pull = ownedBotPull(row, repo, Object.keys(SOURCES));
+      if (!pull || seen.has(pull.number)) return [];
+      seen.add(pull.number); return [pull];
+    });
+    const newest = new Map<string, OpenCompatPull>();
+    for (const pull of owned) if (pull.state === "merged") for (const id of pull.ids ?? [pull.id]) { const held = newest.get(id); if (!held || compare(pull.version, held.version) > 0) newest.set(id, pull); }
+    const keep = new Set([...newest.values()].map(pull => pull.number)), openPulls = owned.filter(pull => pull.state !== "merged" || keep.has(pull.number));
+    return { health, open: openPulls, complete: openPulls.length <= MAX_FORWARDED_PULLS };
+  } catch { return { health, open: [], complete: false }; }
 }
 export function renderPublisherHealth(health: PublisherHealth): string[] {
   if (health.unknown) return ["", "Publisher health: unknown (the pull request list could not be read, or the newest bot compat PR is past the 2,500-PR list bound)."];
@@ -110,7 +119,7 @@ export function renderPublisherHealth(health: PublisherHealth): string[] {
   const parts = [
     ...(wide.some(row => row.wide === "bot-provenance") ? [`publish refused for every id and version by ${wide.filter(row => row.wide === "bot-provenance").map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose title or base differs from the publisher's own (bot-provenance)`] : []),
     ...(wide.some(row => row.wide === "bot-marker") ? [`publish refused for every id and version by ${wide.filter(row => row.wide === "bot-marker").map(row => `#${row.number} (${row.branch})`).join(", ")}, an open bot PR whose body no longer holds the publisher's own marker (bot-marker)`] : []),
-    ...(own.length ? [`publish refused for ${named}, an open bot PR whose head was changed by hand${wide.length ? "" : "; other ids and versions still publish"}`] : []),
+    ...(own.length ? [`publish refused for ${named}, an open bot PR whose head was changed by hand${wide.length ? "" : "; every id of its upstream release at that version is held with it, other ids and versions still publish"}`] : []),
   ];
   return ["", `Publisher health: last bot compat PR ${health.lastPublish ?? "never"}; ${parts.length ? parts.join("; ") : "no blocking PR"}.`];
 }
@@ -217,24 +226,25 @@ export async function runWatchCli(args: string[], fetchImpl: FetchLike = fetch, 
     for (let index = 0; index < args.length; index++) {
       const arg = args[index]!;
       if (arg === "--json") { json = true; continue; }
-      if (!["--report", "--output", "--github-output"].includes(arg) || options[arg] !== undefined || !args[index + 1]) throw Error("arguments");
+      if (!["--report", "--output", "--github-output"].includes(arg) || options[arg] !== undefined || !args[index + 1] || args[index + 1]!.startsWith("--")) throw Error("arguments");
       options[arg] = args[++index]!;
     }
     const manifest = JSON.parse(readFileSync(new URL("./compat-receipts/manifest.json", import.meta.url), "utf8"));
     const selected = pair && dispatchCandidate(pair.id, pair.version, manifest.entries);
-    let verdict: WatchVerdict, report: string;
+    let verdict: WatchVerdict, report: string, openPulls: OpenCompatPull[] = [], pullsComplete = true;
     if (selected) {
       if (!isCompatId(selected.id)) throw Error("unknown id");
       report = "Single receipt only. Publication disabled.";
       verdict = { code: 0, report, ahead: [{ id: selected.id, version: selected.version }], verified: [] };
     } else {
-      const repo = process.env.GITHUB_REPOSITORY, health = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherHealth(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined;
+      const repo = process.env.GITHUB_REPOSITORY, state = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? await publisherState(repo, fetchImpl, process.env.GITHUB_TOKEN) : undefined, health = state?.health;
       verdict = await watch(fetchImpl, new Date(), health);
+      openPulls = state?.complete === false ? [] : state?.open ?? []; pullsComplete = state?.complete !== false;
       // A hosted watch has no person's PATH Pi to check. Keep the credential-bearing step data-only.
       const pi = piInstallReport(!options["--github-output"]);
       report = [verdict.report, `Pi install: ${pi.detail}`, pi.command].filter(Boolean).join("\n\n");
     }
-    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix };
+    const matrix = harnessMatrix(verdict.ahead, manifest), result = { schemaVersion: 1, ...verdict, report, matrix, ...(openPulls.length ? { openPulls } : {}), ...(pullsComplete ? {} : { openPullsUnknown: true }) };
     if (options["--report"]) writeFileSync(options["--report"], `${report}\n`);
     if (options["--output"]) writeFileSync(options["--output"], `${JSON.stringify(result)}\n`);
     if (options["--github-output"]) appendFileSync(options["--github-output"], `ahead=${verdict.code === 3}\nahead_json=${JSON.stringify(verdict.ahead)}\nverified_json=${JSON.stringify(verdict.verified)}\nmatrix=${JSON.stringify(matrix)}\nhas_runners=${matrix.include.length > 0}\n`);
