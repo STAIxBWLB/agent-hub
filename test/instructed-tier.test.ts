@@ -136,6 +136,10 @@ test("a newer unconfirmed or closed intent never revives an older receipt", asyn
 
 test("intent command policy closes spending, identity, release and unknown forms", async () => {
   const { intentForm } = await import("../src/hub/instructed-intent.ts");
+  const head = "a".repeat(40);
+  expect(intentForm(["review", "1055", "approved", "--head", head])?.review)
+    .toEqual({ op: "review", taskId: 1055, verdict: "approved", head });
+  expect(intentForm(["review", "1055", "changes_requested", "--head", "short"])).toBeUndefined();
   for (const args of [["task", "assign", "1055", "claude"], ["task", "claim", "1055", "2", "supported"], ["backlog", "pull", "1055"], ["backlog", "return", "1055"], ["stop", "claude"], ["model", "clear", "claude"], ["results"], ["capabilities"], ["learn", "list"], ["learn", "accept", "1055"], ["review", "1055", "approved"], ["roadmap", "state", "1055", "done"], ["roadmap", "state", "1055", "dropped"]]) expect(intentForm(args), args.join(" ")).toBeDefined();
   for (const args of [["settings", "set", "tasks.auto_pull", "true"], ["agents", "trust", "claude", "1"], ["permission", "claude", "never-ask"], ["reset"], ["sdlc", "merge", "1"], ["task", "assign", "1", "claude", "--as-user"], ["results", "--read-all"], ["role", "assign", "claude", "planner"], ["title", "claude", "private text"], ["backlog", "add", "implement", "title"], ["backlog", "pin", "1", "0", "true", "reason"], ["backlog", "split", "1", "0", "[]", "reason"], ["study", "approve", "rc-0123456789ab", "1"], ["roadmap", "state", "1", "active"], ["task", "claim", "1", "1", "supported", "--manifest", "file"], ["task", "handoff", "--project", "elsewhere", "title"], ["review", "1", "approved", "some note"], ["unknown"]]) expect(intentForm(args), args.join(" ")).toBeUndefined();
 });

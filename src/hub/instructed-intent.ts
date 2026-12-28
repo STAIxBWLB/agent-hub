@@ -1,6 +1,6 @@
-import { exactForm } from "./instructed-exact.ts";
+import { exactForm, type InstructedTaskOperation } from "./instructed-exact.ts";
 
-interface IntentForm { argv: string[]; taskId?: number; targetPeer?: string; verdictIds?: string[]; review?: true }
+interface IntentForm { argv: string[]; taskId?: number; targetPeer?: string; verdictIds?: string[]; review?: Extract<InstructedTaskOperation, { op: "review" }> }
 
 /** Each id must occur as its own literal token; repeated ids need separate occurrences. */
 export function literalInstructionIds(prompt: string, ids: readonly string[]): boolean {
@@ -44,7 +44,10 @@ export function intentForm(argv: readonly string[]): IntentForm | undefined {
   if (command === "learn" && ["accept", "reject"].includes(sub ?? "") && tail.length === 1 && integer(tail[0])) return { argv: [...argv], taskId: Number(tail[0]), verdictIds: [tail[0]!] };
   if (command === "review" && integer(sub)) {
     const [verdict, flag, head, ...extra] = tail;
-    if (["approved", "changes_requested"].includes(verdict ?? "") && !extra.length && (flag === undefined && head === undefined || flag === "--head" && !!head && /^[a-f0-9]{40}$/.test(head))) return { argv: [...argv], taskId: Number(sub), verdictIds: [sub!], review: true };
+    if ((verdict === "approved" || verdict === "changes_requested") && !extra.length
+      && (flag === undefined && head === undefined || flag === "--head" && !!head && /^[a-f0-9]{40}$/.test(head))) {
+      return { argv: [...argv], taskId: Number(sub), verdictIds: [sub!], review: { op: "review", taskId: Number(sub), verdict, head } };
+    }
   }
   return;
 }

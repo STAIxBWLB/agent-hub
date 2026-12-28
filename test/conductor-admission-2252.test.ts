@@ -20,6 +20,7 @@ import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { activeReviewStop, HOST_REVIEW_CONTROL } from "../src/hub/review-stop.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import type { TasksDeps } from "../src/hub/tasks-types.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { BacklogReadyPeer } from "./helpers/backlog-ready.ts";
 import { restoreOnTestEnd, useEnvironmentScope } from "./helpers/env-scope.ts";
@@ -28,7 +29,8 @@ useEnvironmentScope();
 
 // A managed tools socket and synthetic human transcript, with the real receipt, admission, Tasks and board.
 // There is no CLI in the scratch runtime. A successful write must not use the console child.
-function fixture(options: { mode?: "exact" | "intent"; owner?: string; ownerlessEnforce?: boolean; private?: boolean; command?: string } = {}) {
+function fixture(options: { mode?: "exact" | "intent"; owner?: string; ownerlessEnforce?: boolean; private?: boolean; command?: string;
+  review?: Pick<TasksDeps, "sdlc" | "reviewBrief"> } = {}) {
   const root = realPath(mkdtempSync(join(tmpdir(), "claim-2252-")));
   const previous = process.env.AGENTHUB_HOME;
   process.env.AGENTHUB_HOME = join(root, "hub");
@@ -66,6 +68,7 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; ownerless
   routing.signals.pii_screen = "local";
   routing.constraints.pii = "local_only";
   const tasks = new Tasks({ board, bus, cwd, project, roles: state.roles,
+    ...options.review,
     ...(options.ownerlessEnforce ? { sdlc: { config: () => sdlcConfig({ mode: "enforce" }) } } : {}),
     piiScreen: async () => { state.onNote(); return { label: state.privateNote ? "pii" : "clear", ms: 0 }; },
     routing: () => routing, notify: () => {} });
@@ -104,6 +107,119 @@ function fixture(options: { mode?: "exact" | "intent"; owner?: string; ownerless
   });
   const verdicts = () => board.get(id)!.history.filter(h => h.event === "claim verdict");
   return { board, bus, claims, close, execute, id, owner, receipts, scope, session, state, tasks, verdicts, project, root };
+}
+
+const reviewHead = "a".repeat(40);
+function reviewFixture(owner = "codex", reviewer: string = USER, verdict = "approved", review?: Pick<TasksDeps, "sdlc" | "reviewBrief">) {
+  const f = fixture({ mode: "intent", owner, review, command: "record " + verdict + " for task 1 at " + reviewHead });
+  f.board.update(f.id, USER, "fixture accepted", { state: "in_progress", reviewer });
+  f.board.update(f.id, owner, "done", { state: "in_review", refs: { commit: reviewHead } });
+  const argv = ["review", String(f.id), verdict, "--head", reviewHead];
+  return { ...f, argv };
+}
+
+for (const verdict of ["approved", "changes_requested"]) {
+  test("#2252 conductor review records the independent actor once at the filed head: " + verdict, async () => {
+    const f = reviewFixture("codex", USER, verdict);
+    try {
+      const child = f.board.propose(USER, { title: "Waiting for review", class: "implement", deps: [f.id] });
+      expect(f.tasks.waitsFor(child)).toEqual([f.id]);
+      expect(exactForm(f.argv)).toBeUndefined();
+      await expect(f.tasks.review("claude", f.id, verdict, undefined, undefined, reviewHead)).rejects.toThrow();
+      const result = await f.execute({ argv: f.argv });
+      expect(result.ok, result.error).toBe(true);
+      expect(result.output).toContain("claude");
+      const saved = f.board.get(f.id)!;
+      expect(saved.reviewer).toBe(USER);
+      expect(saved.state).toBe(verdict === "approved" ? "approved" : "in_progress");
+      expect(f.tasks.waitsFor(child)).toEqual(verdict === "approved" ? [] : [f.id]);
+      if (verdict === "changes_requested") {
+        expect(saved.history.at(-1)).toMatchObject({ event: "reopened", by: "hub" });
+        expect(saved.history.at(-1)!.instructed).toBeUndefined();
+      }
+      const entries = saved.history.filter(h => h.event === verdict);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ by: "claude", instructed: true, instructedPeer: "claude",
+        instructionReceipt: expect.any(String), instructionUse: expect.any(String), reviewedHead: reviewHead });
+      expect(f.state.events).toMatchObject([{ command: "review", peer: "claude", instructionReceipt: entries[0]!.instructionReceipt }]);
+      if (verdict === "changes_requested") f.board.update(f.id, "codex", "done", { state: "in_review" });
+      const beforeReplay = f.board.get(f.id)!.history;
+      expect((await f.execute({ argv: f.argv })).ok).toBe(false);
+      expect(f.board.get(f.id)!.history).toEqual(beforeReplay);
+    } finally { f.close(); }
+  });
+}
+
+for (const reason of ["own", "reviewer", "head", "missing head", "wrong verdict", "stale", "private", "revoked", "moved", "stopped", "audit", "other conductor"]) {
+  test("#2252 conductor review refuses before the verdict: " + reason, async () => {
+    const f = reviewFixture(reason === "own" ? "claude" : "codex", reason === "reviewer" ? "kimi" : USER);
+    try {
+      if (reason === "head") f.argv[4] = "b".repeat(40);
+      if (reason === "missing head") f.argv.splice(3);
+      if (reason === "wrong verdict") f.argv[2] = "changes_requested";
+      if (reason === "stale") f.board.update(f.id, USER, "changed", { refs: { commit: "b".repeat(40) } });
+      if (reason === "private") f.board.update(f.id, USER, "private", { signals: ["pii"] });
+      if (reason === "revoked") f.state.onAdmit = () => { f.state.roles.claude.length = 0; };
+      if (reason === "moved") f.state.onRead = () => { f.board.update(f.id, USER, "changed", { refs: { commit: "b".repeat(40) } }); };
+      if (reason === "stopped") f.state.onAdmit = () => f.receipts.stop(f.session);
+      if (reason === "audit") f.state.audit = false;
+      if (reason === "other conductor") { f.state.roles.claude.length = 0; f.state.roles.codex.push("conductor"); }
+      expect((await f.execute({ argv: f.argv })).ok).toBe(false);
+      if (reason === "stale") {
+        f.board.update(f.id, USER, "restored", { refs: { commit: reviewHead } });
+        expect((await f.execute({ argv: f.argv })).ok).toBe(false);
+      }
+      expect(f.board.get(f.id)!.state).toBe("in_review");
+      expect(f.board.get(f.id)!.history.some(h => h.event === "approved" || h.event === "changes_requested")).toBe(false);
+    } finally { f.close(); }
+  });
+}
+
+for (const verdict of ["approved", "changes_requested"]) {
+  for (const outcome of ["current", "moved", "unknown", "revoked", "stopped", "refiled"]) {
+    test("#2252 conductor review rechecks authority and PR head before " + verdict + ": " + outcome, async () => {
+      let reads = 0, onRead = () => {};
+      const f = reviewFixture("codex", USER, verdict, { sdlc: {
+        config: () => sdlcConfig({ mode: "off" }),
+        gh: async args => {
+          if (!args.includes("headRefOid")) return { code: 1, stdout: "" };
+          reads++;
+          onRead();
+          return { code: outcome === "unknown" ? 1 : 0, stdout: JSON.stringify({ headRefOid: outcome === "moved" ? "b".repeat(40) : reviewHead }) };
+        },
+      } });
+      try {
+        f.board.update(f.id, USER, "lifecycle", { sdlc: { stage: "review", repo: "fixture/project", pr: 9 } });
+        if (outcome === "revoked") onRead = () => { f.state.roles.claude.length = 0; };
+        if (outcome === "stopped") onRead = () => f.receipts.stop(f.session);
+        if (outcome === "refiled") onRead = () => { f.board.update(f.id, "codex", "done", { refs: { commit: reviewHead } }); };
+        const result = await f.execute({ argv: f.argv });
+        expect(reads).toBe(1);
+        expect(result.ok, result.error).toBe(outcome === "current");
+        expect(f.board.get(f.id)!.history.filter(h => h.event === verdict)).toHaveLength(outcome === "current" ? 1 : 0);
+      } finally { f.close(); }
+    });
+  }
+
+  for (const mode of ["advise", "enforce"] as const) test("#2252 conductor review still requires the review brief's coverage for " + verdict + " in " + mode, async () => {
+    const f = reviewFixture("codex", USER, verdict, { sdlc: { config: () => sdlcConfig({ mode }) },
+      reviewBrief: () => ({ head: reviewHead, base: "b".repeat(40), mergeBase: "b".repeat(40), withheld: 0,
+        reviewable: [{ path: "src/example.ts", status: "M" }], excluded: [], rules: [], rulesMissing: [], ruleGroups: [], unlisted: [] }) });
+    try {
+      const result = await f.execute({ argv: f.argv });
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("coverage");
+      expect(result.error).toContain("person");
+      expect(result.error).toContain("terminal");
+      expect(result.error).toContain(`cd ${shellQuote(f.scope.opts.cwd)} && ahub review ${f.id} ${verdict} --head ${reviewHead}`);
+      expect(result.error).not.toContain("Pass coverage");
+      expect(result.error).not.toContain("src/example.ts");
+      expect(result.error).toContain("spent");
+      expect((await f.execute({ argv: f.argv })).ok).toBe(false);
+      expect(f.state.events).toHaveLength(1);
+      expect(f.board.get(f.id)!.state).toBe("in_review");
+    } finally { f.close(); }
+  });
 }
 
 function approval(f: ReturnType<typeof fixture>, offset = 0) {
