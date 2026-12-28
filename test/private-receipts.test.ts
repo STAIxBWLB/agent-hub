@@ -401,17 +401,25 @@ test("a read-back failure after the commit still answers once, with the lookup a
 });
 
 // #2597 follow-up: the byte limit must admit the 8000 character detail in any script.
-test("a detail of 8000 Korean characters, or 8000 characters that JSON escapes, is accepted and 8001 gets the daemon's own refusal", async () => {
+test("a detail of 8000 Korean characters is accepted and 8001 gets the daemon's own refusal", async () => {
   const f = await rig();
   const korean = "가".repeat(8000);
   expect(Buffer.byteLength(JSON.stringify({ commitment: COMMIT, class: "implement", title: "t", detail: korean }))).toBeGreaterThan(16 * 1024);
   expect(await f.propose(COMMIT, "t", korean)).toMatchObject({ ok: true, status: "receipt" });
-  const escaped = "\u0001".repeat(8000), title = "\u0001".repeat(300);                  // six bytes a character once escaped
-  const request = JSON.stringify({ commitment: COMMIT2, class: "implement", title, detail: escaped });
-  expect(Buffer.byteLength(request)).toBeLessThanOrEqual(RECEIPT_REQUEST_LIMIT);
   expect(f.board.list().find(task => task.detail === korean)).toBeDefined();
   const over = await f.propose("12".repeat(32), "t", "가".repeat(8001));
   expect(over).toMatchObject({ ok: false, definite: true }); expect(String(over.error)).toContain("8000"); expect(String(over.error)).not.toContain("가");
+});
+
+test("#2645 the receipt handler creates a task with 8000 JSON-escaped characters", async () => {
+  const f = await rig();
+  const escaped = "\u0001".repeat(8000), title = "\u0001".repeat(300);                  // six bytes a character once escaped
+  const body = { commitment: COMMIT2, class: "implement", title, detail: escaped };
+  const request = JSON.stringify(body);
+  const made = await f.call("receipt-propose", body, { bytes: request });
+  expect(made).toMatchObject({ ok: true, status: "receipt" });
+  expect(f.board.get(made.task as number)).toMatchObject({ title, detail: escaped });
+  expect(Buffer.byteLength(request)).toBeLessThanOrEqual(RECEIPT_REQUEST_LIMIT);
 });
 
 test("an oversized request gets its own message, names the limit, echoes nothing and sends nothing", async () => {

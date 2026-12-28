@@ -78,7 +78,7 @@ export function inReview(board: Board, head: string, extra: Record<string, unkno
 }
 
 // Contract 4 refuses to create a historical approval that omitted a carried blocker.
-// Bind only the fixture writers to the last contract 3 release. Readers always use the installed core.
+// Only fixture writers use agent-review 0.25.0 (core contract 2.0.0), which predates contract 4. Readers use the installed core.
 // The package has its own fixture because release N-1 moves with every minor and its agent-review now writes contract 4.
 export function legacyReviewWriter(): Pick<typeof import("@staix/agent-review/core"), "recordReview" | "resolveFinding"> {
   const root = realPath(join(import.meta.dir, "../fixtures/review-contract-3"));
@@ -87,7 +87,7 @@ export function legacyReviewWriter(): Pick<typeof import("@staix/agent-review/co
     if (entry.startsWith(join(root, "node_modules") + "/") && require(join(entry, "../../package.json")).version === "0.25.0")
       return require(entry);
   } catch (cause) {
-    throw new Error("Missing contract 3 review writer. Run cd test/fixtures/review-contract-3 && bun install --frozen-lockfile", { cause });
+    throw new Error("Missing agent-review 0.25.0, the fixture writer from before contract 4. Run cd test/fixtures/review-contract-3 && bun install --frozen-lockfile", { cause });
   }
   throw new Error("Expected agent-review 0.25.0 inside test/fixtures/review-contract-3. Install its frozen lockfile.");
 }
