@@ -7824,9 +7824,12 @@ export class Tasks {
     let covered: { commit: string | undefined; receipt: string; target?: string; head: string } | undefined;
     let ledgerCoverageGap: string[] | undefined;
     const list = (paths: string[]) => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", ..." : ""}`;
+    const refuseInstructedReview = (reason: string, review: NonNullable<typeof directed>): never => {
+      throw new PreEffectToolRefusal(
+        `${reason} The receipt is spent and no verdict was recorded. After checking the head, the person can run this in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(this.d.cwd)} && ahub review ${review.taskId} ${review.verdict} --head ${review.head}\n\`\`\``);
+    };
     const refuseCoverageGap = (gap: string[]): never => {
-      if (directed) throw new PreEffectToolRefusal(
-        `This review requires coverage that an instructed verdict cannot supply. The receipt is spent and no verdict was recorded. After checking the head, the person can run this in a terminal:\n\n\`\`\`sh\ncd ${shellQuote(this.d.cwd)} && ahub review ${directed.taskId} ${directed.verdict} --head ${directed.head}\n\`\`\``);
+      if (directed) refuseInstructedReview("This review requires coverage that an instructed verdict cannot supply.", directed);
       throw new PreEffectToolRefusal(`coverage: ${gap.length} reviewable path(s) of the review brief are not accounted for: ${list(gap)}. Pass coverage {reviewed, skipped: [{path, reason}]}.`);
     };
     // #1646: the reviewer's checkout at this verdict, read from the brief's own files; absent when it could not be read.
@@ -7940,6 +7943,7 @@ export class Tasks {
         : this.d.reviewBrief({ ...t, refs: { ...t.refs, commit } }) ?? { unavailable: "the review brief could not be built" };
       if (brief && "unavailable" in brief) {
         // An unknown inventory is never an empty one.
+        if (enforce && directed) refuseInstructedReview(`The review brief is unavailable (${brief.unavailable}).`, directed);
         if (enforce) throw new PreEffectToolRefusal(`coverage: the review brief is unavailable (${brief.unavailable}); an approval needs a complete brief of the task's commit`);
         note = `${note ?? ""}\nCoverage unknown: the review brief is unavailable (${brief.unavailable})`.trim();
         coverageUnknown = true; // #2020: no AREV record is written with coverage the hub could not check
