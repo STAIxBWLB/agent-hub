@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- Agent CLI drift cards are filed only in the agent-hub source project. Other projects get none, and the untouched ones they already have are withdrawn on the next daily check (#2633).
 - Release authorization checks document paths in batches and reports whether the checker timed out, crashed or returned unreadable evidence. A second consent check now shows the guard's reason when the hub cannot be reached (Refs #2570).
 
 - Optional private creation receipts for an explicit-class proposal: `ahub task receipt-propose` creates the task and prints a receipt bound to your commitment, and `ahub task receipt-show` looks it up. It is off unless the project has an owner-only `receipt-scope.key`, needs the PII screen on and the built-in development profile, and is confirmed on your terminal (Refs #2597).

@@ -113,7 +113,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
-import { driftCardOf, driftCardUntouched, driftCards, type DriftedAgent } from "./agent-drift.ts";
+import { driftCardOf, driftCardUntouched, driftCards, withdrawUntouchedDriftCards, type AgentOwnership, type DriftedAgent } from "./agent-drift.ts";
 import { cancellationRemainder, personCancellation, plannerCancellationHint, requireCancellationRevision, requirePersonOwnerDecision } from "./tasks-cancel.ts";
 import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
@@ -1659,13 +1659,16 @@ export class Tasks {
    * (the board has no text edit, so the old card is withdrawn and the new one names the new versions); a started card is left alone and blocks a second one. A version that became verified, or a CLI
    * that is no longer installed, withdraws only an untouched card. Nothing is filed without a rostered planner, and the card never starts, assigns, accepts or trusts anything.
    */
-  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean, unsettled: ReadonlySet<string> = new Set()): Promise<{ filed: number[]; withdrawn: number[]; failure?: unknown }> {
+  async syncAgentDriftCards(drift: readonly DriftedAgent[], plannerReady: boolean, unsettled: ReadonlySet<string> = new Set(), ownership: AgentOwnership = "owner"): Promise<{ filed: number[]; withdrawn: number[]; failure?: unknown }> {
     const filed: number[] = [], withdrawn: number[] = [];
     // The first withdrawal that failed, for the caller to log as a closed cause. The other cards are still tried; the next sweep tries this one again.
     let failure: unknown;
     // The same host holds every other hub board write respects: recovery, shutdown, a storage fault and the sweep hold.
     const held = () => !!this.d.sweepHeld?.() || !!this.d.cancellationHeld?.() || this.d.bus.isRecoveryHeld || !!this.d.bus.storageError;
     if (held()) return { filed, withdrawn };
+    // #2633: outside the agent-hub source project no card is filed and every untouched one goes; when ownership cannot be read nothing is filed or withdrawn.
+    if (ownership === "unknown") return { filed, withdrawn };
+    if (ownership === "other") return withdrawUntouchedDriftCards({ held, list: () => this.d.board.list(), cancel: (id, reason) => this.cancel(id, HUB, { reason }) }, isClosedTaskState);
     const wanted = new Map(driftCards(drift).map(card => [card.cli, card]));
     // Read afresh: a cancel below awaits the privacy screen, and a planner may start or reserve another CLI's card meanwhile (#2466).
     const readCards = () => this.d.board.list().flatMap(row => { const card = driftCardOf(row); return card ? [{ row, card }] : []; });
