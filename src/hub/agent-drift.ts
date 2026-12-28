@@ -163,8 +163,8 @@ export function driftSyncLogLine(cause: ReturnType<typeof driftSyncCause>): stri
 export type AgentOwnership = "owner" | "other" | "unknown";
 /** The package name of the source checkout. */
 const SOURCE_PACKAGE = "@staix/agent-hub";
-/** A package.json larger than this is not read: it reads as unknown. */
-const MANIFEST_MAX_BYTES = 64 * 1024;
+/** A package.json larger than this is not read: it reads as unknown, so nothing is filed or withdrawn. A valid manifest up to it answers by its name. */
+const MANIFEST_MAX_BYTES = 1024 * 1024;
 const GONE = new Set(["ENOENT", "ENOTDIR"]);
 
 /** Open without blocking, so a FIFO cannot hang the daemon. Absent is `undefined`; anything else that is not a regular file is `null`. */
@@ -183,7 +183,7 @@ function openRegular(file: string): { fd: number; size: number } | undefined | n
 
 /**
  * Sync, bounded, local reads in a fixed order: a missing package.json is `other`; a present one that cannot be read or parsed is `unknown` (before the compat file is
- * looked at); a name other than the source package is `other`; then a missing compat file is `other`, an unreadable one `unknown`, and an empty one counts.
+ * looked at); a root that is not an object is `unknown`, a name other than the source package (or a missing or non-string one) is `other`; then a missing compat file is `other`, an unreadable one `unknown`, and an empty one counts.
  * Never throws and never carries a path or file text out.
  */
 export function agentOwnership(root: string): AgentOwnership {
@@ -196,8 +196,10 @@ export function agentOwnership(root: string): AgentOwnership {
     const buffer = Buffer.alloc(manifest.size);
     let at = 0;
     while (at < buffer.length) { const read = readSync(manifest.fd, buffer, at, buffer.length - at, at); if (!read) break; at += read; }
-    const parsed: unknown = JSON.parse(buffer.subarray(0, at).toString("utf8"));
-    name = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as { name?: unknown }).name : undefined;
+    // Strict decoding: invalid UTF-8 must not become replacement characters that still parse.
+    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, at)));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "unknown";      // a root that is not an object cannot decide ownership
+    name = (parsed as { name?: unknown }).name;
   } catch { return "unknown"; } finally { try { closeSync(manifest.fd); } catch { /* read already */ } }
   if (name !== SOURCE_PACKAGE) return "other";
   const compat = openRegular(join(root, "src", "adapters", "compat.ts"));
