@@ -87,6 +87,28 @@ test("one passing negative test cannot satisfy a declared matrix", () => {
   expect(project({ expected: plain, matrix: undefined, verifier: { toolPresent: true, observation: { key: plain, executed: 1, passed: 1, failed: 0 } } }).execution.state).toBe("passed");
 });
 
+test("a join field unbound on either side is unknown, never a pass: two blanks are not agreement", () => {
+  const fields = Object.keys(keyFor(fact())).filter(name => name !== "verifier") as (keyof CriterionKey)[];
+  const counts = ["task", "goalRevision", "ownerGeneration", "attempt"];
+  const blank = (field: keyof CriterionKey) => counts.includes(field) ? [undefined, -1, 1.5, "1"] : [undefined, "", "   ", 7];
+  const full = keyFor(fact());
+  const run = (expected: CriterionKey, key: CriterionKey) => project({ expected, verifier: { toolPresent: true, observation: { ...runGrid(equality, key), key } } }).execution;
+  for (const field of fields) for (const value of blank(field)) {
+    const broken = { ...full, [field]: value } as CriterionKey;
+    for (const [where, result] of [["expected only", run(broken, full)], ["observed only", run(full, broken)], ["both", run(broken, broken)]] as const) {
+      expect(result.state, `${field}=${String(value)} ${where}`).toBe("unknown");
+      expect(result.reason, `${field} ${where}`).toBe("missing-binding");
+    }
+  }
+  // an absent observed key is unbound too, a bound difference stays stale, and an empty verifier stays unlinked
+  expect(project({ verifier: { toolPresent: true, observation: { ...runGrid(equality, full), key: undefined as never } } }).execution.reason).toBe("missing-binding");
+  expect(run(full, { ...full, head: HEAD2 }).state).toBe("stale");
+  expect(project({ expected: keyFor(fact(), { verifier: "" }), verifier: undefined }).execution.state).toBe("unlinked");
+  // the finding's reproduction: head, tree and environment blank in both keys with one passing test
+  const blanks = keyFor(fact(), { verifier: "bun-test", head: "", tree: "", environment: "" });
+  expect(project({ expected: blanks, matrix: undefined, verifier: { toolPresent: true, observation: { key: blanks, executed: 1, passed: 1, failed: 0 } } }).execution.state).toBe("unknown");
+});
+
 test("a case map that contradicts the counts is an inconsistent observation, never a pass or a failure", () => {
   const key = keyFor(fact());
   const run = (observation: VerifierObservation, matrix?: readonly string[]) => project({ matrix, verifier: { toolPresent: true, observation } }).execution;

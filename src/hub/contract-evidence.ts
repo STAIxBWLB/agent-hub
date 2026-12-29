@@ -46,6 +46,12 @@ interface CriterionEvidence {
   execution: { state: ExecutionState; executed: number; passed: number; failed: number; mismatched?: (keyof CriterionKey)[]; reason?: string };
   review: ReviewEvidence;
 }
+const COUNT_FIELDS: readonly (keyof CriterionKey)[] = ["task", "goalRevision", "ownerGeneration", "attempt"];
+/** The join fields a key does not bind: a blank or non-string text field, or a count that is not a non-negative safe integer. */
+const unbound = (key: Partial<CriterionKey> | undefined): (keyof CriterionKey)[] => JOIN_FIELDS.filter(field => {
+  const value = key?.[field];
+  return COUNT_FIELDS.includes(field) ? typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 : typeof value !== "string" || !value.trim();
+});
 const counts = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /**
@@ -70,8 +76,11 @@ export function criterionEvidence(input: CriterionEvidenceInput): CriterionEvide
     if (!expected.verifier) return result("unlinked");
     if (!Object.hasOwn(VERIFIERS, expected.verifier)) return result("unknown", { reason: "verifier-not-allowlisted" });
     if (!input.verifier?.toolPresent) return result("unknown", { reason: "tool-absent" });
+    // a join field that is unbound on either side cannot match anything: two blanks are not agreement
+    if (unbound(expected).length) return result("unknown", { reason: "missing-binding" });
     const observed = input.verifier.observation;
     if (!observed) return result("unrun");
+    if (unbound(observed.key).length) return result("unknown", { reason: "missing-binding" });
     const mismatched = JOIN_FIELDS.filter(field => observed.key?.[field] !== expected[field]);
     if (mismatched.length) return result("stale", { mismatched });
     const { executed, passed, failed } = observed;
