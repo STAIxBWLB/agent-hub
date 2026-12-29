@@ -1,3 +1,4 @@
+import { parseArevArgs } from "./arev-command.ts";
 import type { SettingDef } from "./settings.ts";
 import type { InstructedTaskOperation } from "./instructed-exact.ts";
 
@@ -89,7 +90,7 @@ const conductorBacklogForm = (value:unknown): value is typeof CONDUCTOR_BACKLOG_
 export function conductorOperation(command:string,args:readonly string[]): ConductorOperation | undefined {
   const words=args.filter(arg=>!arg.startsWith("--"));
   const sub=words[0];
-  if (command === "arev") return "arev";
+  if (command === "arev" && parseArevArgs(args)) return "arev";
   if (command === "release" && sub === "list" && words.length === 1 && args.every(a => a === "list" || a === "--json" || a === "--ascii" || /^--color=(auto|always|never)$/.test(a))) return "release list";
   if (command === "roadmap" && args.includes("--apply") && (sub === "sync" || sub === "export")) return `roadmap ${sub}`;
   if (command === "sdlc" && args[0] === "survey" && (args[1] === "start" || args[1] === "show")) return `sdlc survey ${args[1]}`;

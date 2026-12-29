@@ -17,6 +17,7 @@ import { commandScreenRefusal, InstructionRefusal, screenInstruction, screenInpu
 import { isPlannerOnly } from "../instances.ts";
 import { bindHandoff, exactHandoff, handoffAuthority, instructedHandoff } from "./handoff-instruction.ts";
 import { bindGoal } from "./goal-messages.ts";
+import { arevSelectorRefusal } from "../arev-command.ts";
 import { bindRelease } from "./instructed-release.ts";
 import { executeInstructedTask, taskInstructionOrigin, TaskInstructionRefusal } from "./instructed-task.ts";
 import { checkNativeTaskInstruction, requireNativeTaskChangeConductor, retireRefusedNativeOperation, taskChangeScreenRefusal } from "./native-instructed-task-change.ts";
@@ -428,14 +429,8 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const typedExact = /^run(?:\s|$)/u.test(receipt.args);
       if (typedExact && msg.argv !== undefined) return { ok: false, error: "the person typed an exact command; run it without an agent-selected command" };
       const argv: string[] | undefined = typedExact || initialMode === "exact" ? parseExactInstruction(receipt.args) : msg.argv;
-      // A CLI selector only narrows the transcript command. It cannot supply its
-      // operands or execute a different instruction. Never echo invalid AREV words.
-      if (msg.arev !== undefined || argv?.[0] === "arev" || /^run +arev(?: |$)/.test(receipt.args)) {
-        const action = typedExact && argv ? instructedTaskOperation(argv) : undefined;
-        if (!action || action.op !== "arev" || msg.handoff !== undefined || c.claudeSessionId !== session
-          || msg.arev !== undefined && msg.arev !== action.taskId + ":" + action.input.op)
-          return { ok: false, error: "AREV requires the matching exact instruction. Check ahub help arev and confirm one current action." };
-      }
+      const refusal = arevSelectorRefusal(msg, argv, receipt.args, c.claudeSessionId);
+      if (refusal) return { ok: false, error: refusal };
       const handoff = typedExact && argv ? exactHandoff(argv, msg.handoff) : undefined;
       if (msg.handoff !== undefined && !handoff) return { ok: false, error: "handoff does not match an exact instruction, type /agent-hub:ahub run task handoff again with the intended target and operands" };
       const form = argv && (handoff ? { argv, screen: true, taskId: handoff.taskId } as ExactForm : typedExact || initialMode === "exact" ? exactForm(argv) : intentForm(argv));

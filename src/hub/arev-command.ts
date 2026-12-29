@@ -69,3 +69,14 @@ export function arevInstruction(args: readonly string[]): ArevInstruction | unde
     && (as === "redesign" || as === "split" || as === "continue" || as === "narrow"))
     return { ...pins, op, pr, record: record === "none" ? null : record, as };
 }
+
+/** A CLI selector only narrows a transcript command. Invalid words must not be echoed. */
+export function arevSelectorRefusal(msg: Record<string, unknown>, argv: readonly string[] | undefined,
+  prompt: string, session: string | undefined): string | undefined {
+  const exact = /^run +arev(?: |$)/.test(prompt);
+  if (msg.arev === undefined && argv?.[0] !== "arev" && !exact) return;
+  const action = exact && argv?.[0] === "arev" ? arevInstruction(argv.slice(1)) : undefined;
+  if (!action || msg.handoff !== undefined || !session || msg.session !== session
+    || msg.arev !== undefined && msg.arev !== action.id + ":" + action.op)
+    return "AREV requires the matching exact instruction. Check ahub help arev and confirm one current action.";
+}
