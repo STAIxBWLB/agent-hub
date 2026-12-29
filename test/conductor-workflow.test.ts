@@ -20,7 +20,7 @@ import { activeReviewStop, stopDecision } from "../src/hub/review-stop.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { FakeMemoryClient, startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { reviewGit } from "./helpers/review-fixture.ts";
-import { until5000MsAt10Ms as untilIdle, until8000MsAt20MsWithLabel as untilSettled } from "./helpers/until.ts";
+import { until8000MsAt20MsWithLabel as untilSettled, untilReturnDeadlineMsSleep5P1 as untilOrDeadline } from "./helpers/until.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CORE = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
@@ -130,7 +130,8 @@ async function workflow() {
     const connect = async (options: Parameters<typeof ControlClient.connect>[1]) => { const c = await ControlClient.connect(stateDir, options); undo.push(() => c.close()); return c; };
     await connect({ role: "peer", peer: "claude", launchId });
     const conductor = await connect({ role: "tools", peer: "claude" }), planner = await connect({ role: "tools", peer: "codex" }), person = await connect({ role: "console" });
-    await untilIdle(() => daemon.bus.stateOf("claude") === "idle");
+    await untilOrDeadline(() => daemon.bus.stateOf("claude") === "idle", 5000);
+    expect(daemon.bus.stateOf("claude")).toBe("idle");
     const folder = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(folder, { recursive: true });
     const transcript = join(folder, `${session}.jsonl`); writeFileSync(transcript, "");
     const { instanceId } = JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8"));

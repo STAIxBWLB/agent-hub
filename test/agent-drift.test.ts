@@ -626,14 +626,13 @@ test("#2466 two or four ids of one CLI are one card naming each id, version, sta
 async function cardDaemon(initial: AgentVersionRow[], options: { planner?: boolean; source?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ahub-drift-card-"));
   const stateDir = join(dir, ".agenthub/state");
-  mkdirSync(stateDir, { recursive: true });
   // #2633: cards are filed only in the agent-hub source project, so the default fixture is one: the package name and an empty compat file.
   const makeSource = (source: boolean) => {
     if (!source) { rmSync(join(dir, "package.json"), { force: true }); return; }
     mkdirSync(join(dir, "src/adapters"), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@staix/agent-hub" })); writeFileSync(join(dir, "src/adapters/compat.ts"), "");
   };
-  makeSource(options.source !== false);
+  try { mkdirSync(stateDir, { recursive: true }); makeSource(options.source !== false); } catch (error) { rmSync(dir, { recursive: true, force: true }); throw error; }
   const state = { rows: initial, probes: 0, gate: undefined as Promise<void> | undefined }, notices: string[] = [];
   const start = () => startDaemon({
     cwd: dir, stateDir, controlPort: 0, codexAppPort: 0, codexProxyPort: 0,
@@ -1161,10 +1160,8 @@ async function legacyRestart(mode: "other" | "owner" | "unknown", between?: (f: 
   let daemon: Awaited<ReturnType<typeof f.start>> | undefined, planner: Awaited<ReturnType<typeof f.attach>> | undefined, release = () => {};
   const stop = async () => { const running = daemon; planner?.close(); planner = daemon = undefined; await running?.stop(); };
   // Ready before the first start: a setup step that throws returns no `finish` to the test, so this function cleans up itself.
-  const finish = async () => {
-    release();
-    try { if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0o644); await stop(); } finally { f.done(); }
-  };
+  // The unreadable file of "unknown" needs no mode restored: removing it needs only its folder.
+  const finish = async () => { release(); try { await stop(); } finally { f.done(); } };
   try {
     daemon = await f.start(); planner = await f.attach();
     await until(() => f.cards("jcode").length === 1, "the card under a source project");
@@ -1176,7 +1173,7 @@ async function legacyRestart(mode: "other" | "owner" | "unknown", between?: (f: 
     f.state.gate = new Promise<void>(resolve => { release = resolve; });
     daemon = await f.start(); planner = await f.attach();
     return { f, id, extra, finish };
-  } catch (error) { await finish(); throw error; }
+  } catch (error) { await finish().catch(() => {}); throw error; }                 // the setup error is the one to report
 }
 
 test("#2646 AC2 in the source project, and with unreadable ownership, the backlog notice goes out without waiting for the probe", async () => {
