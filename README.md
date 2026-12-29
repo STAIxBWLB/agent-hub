@@ -161,7 +161,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   AREV reviews submitted tasks. The person may record an override directly with
   `hub_review`. A configured conductor first assigns a reviewer with
   `hub_task_assign` (`role: reviewer`); that task's current reviewer then records
-  the verdict. The conductor role alone does not authorize a verdict. The
+  the verdict. The conductor role alone does not authorize a verdict.
+  `ahub arev <id> show` reads a task's review, `run` asks for one and `record`
+  applies a finished one to the board
+  ([command contract](docs/specs/2026-12-17-arev-conductor-contract.md)). The
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).

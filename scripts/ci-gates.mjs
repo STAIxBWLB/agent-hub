@@ -78,7 +78,7 @@ export async function readFullGateAdmission(api, tree, { currentRunId, deadline 
     return { rows: value[key], complete: value.total_count === value[key].length };
   };
   // #2547: GitHub's list and its count are not updated together while a run starts or ends, so a 200 page can be incomplete for a moment. Read it again, at most twice with the
-  // #872 backoff, inside the same deadline and request budget. The rows of an incomplete page are never used. A page of 100 rows means more runs exist than it shows, so it refuses at once.
+  // #872 backoff, inside the same deadline and request budget. The rows of an incomplete page are never used. An incomplete page that already has 100 rows cannot show the rest, so it refuses at once; 100 rows with a count of 100 is complete.
   const readActivePage = async status => {
     for (let attempt = 0; ; attempt++) {
       const active = page(await read(`actions/workflows/check.yml/runs?status=${status}&per_page=100`), "workflow_runs");
