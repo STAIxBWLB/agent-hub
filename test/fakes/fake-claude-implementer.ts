@@ -14,7 +14,7 @@ if (mode === "staged-error") {
   console.log(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, error: "NATIVE_FAILURE_DETAIL_CANARY", usage: { input_tokens: 7, output_tokens: 3 } }));
 } else if (mode === "hang") {
   const child = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
-  writeFileSync(log! + ".descendant", String(child.pid));
+  writeFileSync(log! + ".descendant", String(child.pid) + "\n");
   await new Promise(() => {});
 } else {
   // `FAKE_CLAUDE_MODEL_USAGE` adds the per-model breakdown a real result row carries (#1402).

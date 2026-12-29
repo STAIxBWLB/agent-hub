@@ -25,7 +25,7 @@ async function fixture(memoryUrl?: string, ignoreQuerySigterm = false) {
   writeFileSync(executable, `#!${process.execPath}\nimport { existsSync, writeFileSync } from "node:fs";
 if (process.argv.slice(2).join(" ") !== "terminal show --terminal term-fixture --json") process.exit(2);
 ${ignoreQuerySigterm ? 'process.on("SIGTERM", () => {});' : ""}
-writeFileSync(${JSON.stringify(started)}, String(process.pid));
+writeFileSync(${JSON.stringify(started)}, String(process.pid) + "\\n");
 while (existsSync(${JSON.stringify(gate)})) await Bun.sleep(5);
 console.log(JSON.stringify({ ok: true, result: { terminal: ${JSON.stringify(terminal)} } }));
 writeFileSync(${JSON.stringify(finished)}, "finished");
@@ -155,7 +155,7 @@ for (const ignoreQuerySigterm of [false, true]) test(`#482 daemon stop awaits te
   try {
     expect((await f.console_.request({ t: "terminal_launch", launch: row })).ok).toBe(true);
     await f.connect({ role: "peer", peer: "claude", channel: true, launchId: row.launchId });
-    await until(() => existsSync(f.started), "owned Orca publication query started");
+    await until(() => existsSync(f.started) && /^[1-9]\d*\n$/.test(readFileSync(f.started, "utf8")), "owned Orca publication query started");
     queryPid = Number(readFileSync(f.started, "utf8"));
     expect(Number.isSafeInteger(queryPid) && queryPid > 0).toBe(true);
     expect(queryPid).not.toBe(process.pid);
