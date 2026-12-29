@@ -88,7 +88,7 @@ Overview width: 79 cells. Dispatch entries: 96. Help command words: 98.
 | sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --write-roadmap --close-settled-issues --apply --confirm --focus --profile --since --auditor --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
 | settings | commands/settings.ts | 80 | Messages and approvals / list, read and change settings (30) | Yes | --json --yes --preview --now --reason | Repeated forms |
 | setup | commands/setup.ts | 79 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo --action-policy-enabled | Repeated forms |
-| smoke | commands/smoke.ts | 79 | Tasks and review / live smoke test in a temporary project (38) | Yes | --project-id --receipt --timeout-ms --json --help | Repeated forms |
+| smoke | commands/smoke.ts | 79 | Tasks and review / live smoke test in a temporary project (38) | Yes | --help --live-test --project-id --receipt --timeout-ms --json | Repeated forms |
 | source | commands/source.ts | 80 | Tasks and review / register inputs as content-hashed sources (41) | Yes | --json --color | Repeated forms |
 | specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes --apply | Repeated forms |
 | status | commands/status.ts | 80 | Daemon and runtime / is the hub OK, and what to do next (34) | Yes | --json --full --verbose --ascii --color --all | Repeated forms |
