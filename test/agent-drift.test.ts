@@ -1158,16 +1158,25 @@ test("#2646 AC1 not the source project, a legacy card, an attached planner and a
 // A legacy card under a source project, then a restart in the given mode with the probe held back and a planner attached.
 async function legacyRestart(mode: "other" | "owner" | "unknown", between?: (f: Awaited<ReturnType<typeof cardDaemon>>, id: number) => number[] | void) {
   const f = await cardDaemon([row("jcode", "in-line", "9.9.9")]);
-  let daemon = await f.start(), planner = await f.attach(), release = () => {};
-  await until(() => f.cards("jcode").length === 1, "the card under a source project");
-  const id = f.cards("jcode")[0]!.id;
-  planner.close(); await daemon.stop();
-  const extra = between?.(f, id) ?? [];
-  if (mode === "other") f.makeSource(false); else if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0);
-  f.notices.length = 0;
-  f.state.gate = new Promise<void>(resolve => { release = resolve; });
-  daemon = await f.start(); planner = await f.attach();
-  return { f, id, extra, finish: async () => { release(); if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0o644); planner.close(); await daemon.stop(); f.done(); } };
+  let daemon: Awaited<ReturnType<typeof f.start>> | undefined, planner: Awaited<ReturnType<typeof f.attach>> | undefined, release = () => {};
+  const stop = async () => { const running = daemon; planner?.close(); planner = daemon = undefined; await running?.stop(); };
+  // Ready before the first start: a setup step that throws returns no `finish` to the test, so this function cleans up itself.
+  const finish = async () => {
+    release();
+    try { if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0o644); await stop(); } finally { f.done(); }
+  };
+  try {
+    daemon = await f.start(); planner = await f.attach();
+    await until(() => f.cards("jcode").length === 1, "the card under a source project");
+    const id = f.cards("jcode")[0]!.id;
+    await stop();
+    const extra = between?.(f, id) ?? [];
+    if (mode === "other") f.makeSource(false); else if (mode === "unknown") chmodSync(join(f.dir, "src/adapters/compat.ts"), 0);
+    f.notices.length = 0;
+    f.state.gate = new Promise<void>(resolve => { release = resolve; });
+    daemon = await f.start(); planner = await f.attach();
+    return { f, id, extra, finish };
+  } catch (error) { await finish(); throw error; }
 }
 
 test("#2646 AC2 in the source project, and with unreadable ownership, the backlog notice goes out without waiting for the probe", async () => {

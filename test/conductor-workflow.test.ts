@@ -20,6 +20,7 @@ import { activeReviewStop, stopDecision } from "../src/hub/review-stop.ts";
 import { processSignature } from "../src/pi/process-signature.ts";
 import { FakeMemoryClient, startFakeMemWorker } from "./fakes/mem-worker.ts";
 import { reviewGit } from "./helpers/review-fixture.ts";
+import { until5000MsAt10Ms as untilIdle, until8000MsAt20MsWithLabel as untilSettled } from "./helpers/until.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CORE = fileURLToPath(import.meta.resolve("@staix/agent-review/core"));
@@ -129,9 +130,7 @@ async function workflow() {
     const connect = async (options: Parameters<typeof ControlClient.connect>[1]) => { const c = await ControlClient.connect(stateDir, options); undo.push(() => c.close()); return c; };
     await connect({ role: "peer", peer: "claude", launchId });
     const conductor = await connect({ role: "tools", peer: "claude" }), planner = await connect({ role: "tools", peer: "codex" }), person = await connect({ role: "console" });
-    const idle = Date.now() + 5000;
-    while (daemon.bus.stateOf("claude") !== "idle" && Date.now() < idle) await Bun.sleep(5);
-    expect(daemon.bus.stateOf("claude")).toBe("idle");
+    await untilIdle(() => daemon.bus.stateOf("claude") === "idle");
     const folder = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-")); mkdirSync(folder, { recursive: true });
     const transcript = join(folder, `${session}.jsonl`); writeFileSync(transcript, "");
     const { instanceId } = JSON.parse(readFileSync(join(stateDir, "status.json"), "utf8"));
@@ -278,8 +277,8 @@ function submitted(w: Workflow, stopped?: { pr: number; rounds: number }) {
   const arev = async (op: string, ...args: string[]) => { const r = await w.cli("arev", String(id), op, ...args, "--json"); return { ...r, json: r.code === 0 || r.out.startsWith("{") ? JSON.parse(r.out) : undefined }; };
   /** The board event the reviewer's record produced; the owner may already have reopened the task for a fix. */
   const settled = async (event: string) => {
-    const deadline = Date.now() + 8000, find = () => w.board.get(id)!.history.find(h => h.by === "arev" && h.event === event);
-    while (!find() && Date.now() < deadline) await Bun.sleep(20);
+    const find = () => w.board.get(id)!.history.find(h => h.by === "arev" && h.event === event);
+    await untilSettled(() => !!find(), `the ${event} event from arev`);
     expect(find()).toMatchObject({ reviewedHead: head });
   };
   return { id, head, base, arev, settled, row: () => w.board.get(id)! };
