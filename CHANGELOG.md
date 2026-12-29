@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- The review brief and the quality check no longer show `alean delta unknown` when the provider adds fields to its `lean.delta/v1` answer: every listed field is still required and checked, and unfamiliar ones are ignored (#2660).
 - `ahub arev` shows the review for a filed task, requests a counted run and applies the existing result. In a managed Claude conductor session the person can confirm one exact finding acceptance or stop decision. The normal approval and readiness checks still apply (Refs #2255).
 - Outside the agent-hub source project, old untouched agent CLI drift cards are withdrawn before the first version check, and planners are not told about them until then (#2646).
 - Agent CLI drift cards are filed only in the agent-hub source project. Other projects get none, and the untouched ones they already have are withdrawn on the next daily check (#2633).
