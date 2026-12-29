@@ -78,7 +78,7 @@ home to refresh a legacy hook that doctor reports as outdated.
 
 `ahub doctor` tells you what is installed, running and configured. Rows you do not need can stay red: the hub works with any subset of the peers.
 
-Choose who conducts and plans; the reviewer role is audit-only, and AREV reviews submitted task heads. The person records a verdict directly with `hub_review`; a configured conductor can explicitly assign a task reviewer with `hub_task_assign` (`role: reviewer`), and that reviewer records the verdict. See [choosing who conducts, plans and reviews](roles.md#choosing-who-conducts-plans-and-reviews).
+Choose who conducts and plans. The reviewer role is audit-only. AREV reviews submitted task heads. A configured conductor can assign a task reviewer with `hub_task_assign` (`role: reviewer`). If the review is assigned to you, see [how to record a verdict](#a-new-project-with-sdlc-advise-or-enforce). See also [choosing who conducts, plans and reviews](roles.md#choosing-who-conducts-plans-and-reviews).
 
 For managed launchers, two-agent task/review work, approvals, graceful shutdown,
 and upgrade or crash recovery, see the [operations guide](operations.md). To
@@ -115,6 +115,9 @@ initializing a new project. Both default to off. To add both later, preview
 with `ahub init --alean --arev --dry-run` and apply with
 `ahub init --alean --arev --yes`. Use `--no-alean` or `--no-arev` to remove
 one guide. These settings leave tool installation to each developer.
+If a guide flag conflicts with the corresponding `tools.alean.enabled` or
+`tools.arev.enabled` in `.agenthub/config.local.json`, even the preview stops.
+Change or remove that local key before retrying.
 
 ## Upgrading to 0.74.0
 
@@ -821,12 +824,19 @@ The normal lifecycle is:
 7. **Owner:** call `hub_task_done` while the PR is still open, with its full
    commit in `refs.commit`, the summary and check evidence. Follow any queued
    check or readiness result before asking for a verdict.
-8. **AREV:** reviews that head and records the verdict. After `arev resolve` or
-   when the run is unavailable, the person can use `ahub review <task> approved
-   --head <head>`, and the person can use `hub_review` for an explicit override.
-   A configured conductor can name a reviewer with `hub_task_assign` (`role:
-   reviewer`); that task's current reviewer then records the verdict with
-   `hub_review`.
+8. **Review the filed head.** AREV reviews it automatically. For a public task,
+   you or the conductor can inspect `ahub arev <id> show` and check
+   `ahub arev <id> gate`. Use the pins from `show` for `run` or `record`.
+   See `ahub help arev` for the exact instructions for `resolve` and `decide`.
+
+   You can record a verdict in your terminal with `ahub review <id> approved
+   --head <sha>` or `ahub review <id> changes_requested --head <sha>`.
+   The current task reviewer can use `hub_review`. If another peer owns a
+   public task assigned to you for review, you can also instruct the managed
+   Claude conductor in intent mode. Name the task ID, one verdict and the
+   full filed SHA. The conductor acts under its own name. The instruction
+   is single-use. If a nonempty review brief requires coverage, use your
+   terminal instead.
 9. **Person or current configured conductor:** preview with
    `ahub sdlc merge <task> --dry-run`. Actual guarded merge requires an explicit
    `auto_merge = "on"` policy for the repository (default off). After applying
@@ -876,9 +886,11 @@ or set `OMNIROUTE_API_KEY`. Without an environment or project gateway setting th
 | --- | --- |
 | `ahub say [@peer] <text>` | talk; start with `[STATUS]` to let it batch, `[FYI]` for the record only |
 | `ahub task propose [--class <c>] <title>` | put work on the board; the hub picks an owner and the class if you name none, while AREV handles PR review |
+| `ahub task receipt-propose` | request a [private creation receipt](operations.md#private-creation-receipts-2597-1824) for an explicit-class task. Redirect JSON and confirm in your terminal. |
+| `ahub task receipt-show` | after an uncertain result, look up the same commitment before resubmitting. Redirect JSON and confirm in your terminal. |
 | `ahub board` | who has what, one line per task at a terminal width; `--full` for whole titles and SDLC advice, `ahub task show <id>` for one task |
 | `ahub task cancel <id> --reason <text>` | close obsolete work without approving it or stopping a native turn |
-| `ahub roles` | settled flow roles and planner, plus the PR review policy: AREV with no peer reviewer assigned automatically |
+| `ahub roles` | see settled roles, planners and review policy. Worker previews show delivery readiness and launch advice without changing sessions or deciding task eligibility. |
 | `ahub settings set planner <peer>[,<peer>...]` | pin up to eight planners; status reports whether they came from settings, roles or the automatic choice |
 | `ahub settings reload` | apply edited config files without a restart; guarded values wait for your `y` in this terminal, and restart-only keys stay pending |
 | `ahub settings edit <file> set <path> <json>` | change an instance, the review block or the `sdlc.toml` lifecycle with a validated diff and a backup; `ahub settings backups` lists the backups |

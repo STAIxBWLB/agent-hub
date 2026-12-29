@@ -29,12 +29,17 @@ directory, so `ahub research --all` can compare them. `ahub reset --all` does no
 When a task reaches a terminal board state (a review approves it, its owner reports a task without a reviewer done, `ahub sdlc adopt-merge` adopts its PR merged outside the hub (#1348), or it is cancelled), the hub waits
 until no open turn is attributed to the task (the turn that approved it ends after the approval, and its usage arrives
 later still), checking every 10 s for at most 30 minutes, then appends one task record built from that project's
-events and the board. A hub that stops first writes it once its peers have stopped. A terminal state is final on the
-board, so each task has one record, and the first record written for a task is final with two exceptions: the guarded merge
-writes its receipt after the approval, so a later pass appends the same task once more when it brings merge figures the
-held record lacked, and a held v2 row written before `ownerModels` existed (#1402) is appended again when a later pass or
-`ahub research backfill` can prove an owner model from the surviving events (readers keep the latest row of a task). A v2 row also replaces a held v1 row of the same task. A failing write is one `hub.log` line per hub run and
-never changes the task flow.
+events and the board. A hub that stops first writes it once its peers have stopped.
+An approved task can reopen while its linked PR remains unmerged. Research retains an observed
+approval even if the board reopens the task. It records cancellation only when it
+has seen no approval and the last task state is cancelled.
+
+Readers keep the latest row for each project, task ID and proposal time. A v2 row
+replaces a v1 row. A later pass can append missing merge figures after a guarded
+merge, or fill an older v2 row's missing `ownerModels` field (#1402) when the
+surviving events identify an owner model. `ahub research backfill` can also fill
+that field. A failed write logs one line in `hub.log` per hub run and leaves
+the task flow unchanged.
 
 The live writer does not read `events.jsonl` from byte 0 at each closure (#1555 AC5). One catch-up pass over the bytes appended since the last closure (the first closure after a hub start reads the file once) keeps, for each task id, the byte offset of its latest proposal and the cross-task state as of that offset: which peers are attached, their add-on fingerprints, whether the log reports briefs at all, and the first hub run that attributes person events. A closing task then reads only its own slice from that offset, skips `quota` rows (no record field reads one), and ignores a usage row whose key the log counted before the slice. A task whose proposal the tail does not hold, or an id the log started more than once, is read whole, as before. The row is the same one the whole-file fold gives for that task, byte for byte (`test/research-slice.test.ts`); a difference is a defect.
 
@@ -55,9 +60,9 @@ Schema v2 is additive: a v1 file still loads (a v1 row reads as `outcome: "appro
 | `project` | the project key above |
 | `task` | the board's task id |
 | `class`, `pii` | the task's class; whether it was a PII task (its record holds counts only, like any other) |
-| `outcome` | `approved` or `cancelled` (v2): every task in a terminal board state has a record; a v1 row is always `approved` |
+| `outcome` | `approved` if the writer observed approval, otherwise `cancelled` for a task that ended cancelled. A v1 row is always `approved`. |
 | `createdAt`, `startedAt`, `approvedAt` | proposal, first `in_progress`, approval (ISO); `approvedAt` is null on a cancelled record |
-| `closedAt` | v2: when the task reached its terminal state (the approval or the cancellation) |
+| `closedAt` | v2 time of the recorded approval or cancellation |
 | `wallMs` | from `startedAt` to the terminal state, null when the start is not in the events |
 | `activeMs`, `turns`, `filesChanged` | sums over the turns attributed to the task (`turn_end`), the ones ending after the approval included |
 | `sessionRoles` | optional attributed-turn preamble preparations: peer, turn id, role ids/layers/hashes; `roles: []` means prepared without catalog guidance, `roles: null` means unknown; older events leave the field absent. No role bodies or proof of model consumption |
@@ -65,7 +70,7 @@ Schema v2 is additive: a v1 file still loads (a v1 row reads as `outcome: "appro
 | `reviewRounds`, `changesRequested`, `dones` | times it went to review, was sent back, was reported done |
 | `checkPassed`, `checkFailed` | check results; a check that fails produces no done, so dones without a check are `dones - checkPassed` |
 | `reassignments`, `reassignedBy` | owner changes after the first owner, and the same by the board's move reason (`declined`, `idle`, `offline`, `budget`, `rejections`, `manual`, ...; `none` when the board recorded no reason) |
-| `firstPass` | approved on its first review with no failed check and no changes requested |
+| `firstPass` | approved with zero or one review round, no failed check and no changes requested |
 | `stuck`, `overlaps`, `conflicts` | escalation verdicts, overlap warnings and file conflicts about the task |
 | `tests` | route outcomes that ran tests: `pass`, `fail` counts |
 | `tokens` | attributed tokens: `total`, `byPeer`, and `byAttribution` (`delivery`, `launch_env`, `single_open`, see [events](events.md)); unattributed tokens are in no record |
@@ -226,13 +231,17 @@ from this machine's inventory (Claude Code's root is `CLAUDE_CONFIG_DIR` when th
 `.claude/settings.json` and `.claude/settings.local.json` (later wins), with the version from
 `plugins/installed_plugins.json` (a user install, or one for this project). Codex: `[plugins."<name>@..."]`
 sections in its `config.toml` that are not `enabled = false`, and plugins whose hooks it trusts, with the version
-from its plugin cache when there is exactly one. Every peer: `ripwire` on PATH (version unknown), and the first `dot` on PATH
-when `dot --version` answers as the dotfiles CLI (`dot version X`, resource admission; Graphviz's `dot` does not count),
-asked once per binary per process, without input, in the background (the hub never waits on it), and killed if it
-has not answered within 2 s. The probe runs with a minimal environment: PATH (its absolute entries outside the project), HOME and the C locale,
-no keys, tokens or agent markers, and a `dot`
-inside the project is never run: opening a checkout must not execute its files, so such a `dot` does not count. Nothing else is read into the event: no plugin content, settings values, hook commands or paths. The inventory
-is the machine's, not the session's: a session started with its own settings or plugin flags can differ.
+from its plugin cache when there is exactly one.
+
+For every peer, the hub checks for `ripwire` on PATH without running it. Its version
+stays unknown. The hub probes the first `dot` and `alean` on PATH with `--version`
+unless the executable is inside the project. It recognizes `dot version X` as
+`dot-admit` and `alean X` as `lean`. Each background probe has a two-second limit,
+takes no input and uses only HOME, the C locale and absolute PATH entries outside
+the project. Results are cached by executable path and modification time for the
+life of the process. The event excludes plugin content, settings values, hook
+commands and paths. The inventory describes the machine. A session started with
+its own settings or plugin flags can differ.
 
 `ahub research addons [--since 30d] [--all] [--json]` splits approved tasks per add-on: `on` when a peer that worked on
 the task had it, `off` when every such peer's fingerprint is known and none had it, `unknown` otherwise. For success,
@@ -244,4 +253,11 @@ taken from both are in `docs/addons/`.
 
 Agents may read the measures and export (ids and counts only), `--dataset` included; `backfill` is the person's or the configured conductor's (#933), and native label commands are limited to the agent's own task. The exact conductor path is described under Label record.
 
-Quota rows are windowed by reading time (`measuredAt` when available, otherwise event time). Quota quality `readings` and `stalenessP95Ms` describe recorded rows. Gaps and gap duration preserve the unfiltered stream; intervals between recorded rows are either original silences of at least 15 minutes or shorter than 30 minutes for in-order readings.
+Quota rows are windowed by reading time (`measuredAt` when available, otherwise event time).
+The recorder keeps changes and records a steady reading once at least 15 minutes
+have passed since the last recorded sample.
+With in-order readings it preserves silences of at least 15 minutes by retaining
+the last sample before a break. The quality report sorts recorded readings by
+time within each peer family. `readings` counts these rows. Only intervals
+**longer than one hour** count toward `gaps` and `gapMs`. `stalenessP95Ms` uses
+all intervals in the family.

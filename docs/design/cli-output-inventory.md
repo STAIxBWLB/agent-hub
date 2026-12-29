@@ -9,32 +9,32 @@ Overview width: 79 cells. Dispatch entries: 96. Help command words: 98.
 
 | Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |
 | --- | --- | ---: | --- | --- | --- | --- |
-| --live-test | Help only | 76 | Projects / user-authorized console delegation (person only) (48) | Yes | --project | Repeated forms |
+| --live-test | Help only | 76 | Projects / user-authorized, audited console delegation (43) | Yes | --project | Repeated forms |
 | --project | Help only | 44 | Projects / run a command against another project (37) | Yes | - | Repeated forms |
 | --version | commands/version.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
 | accounts | commands/accounts.ts | 73 | Daemon and runtime / print an accounts block from Orca (person only) (47) | No | --from | Repeated forms |
 | agents | commands/agents.ts | 80 | Daemon and runtime / show each agent CLI's version and verdict (41) | Yes | --json --latest --revoke --as --pull | Repeated forms |
 | agy | adapter | 80 | Agents / start optional Antigravity CLI in this terminal (47) | Yes | --print-command --dry-run | Repeated forms |
 | answer | commands/answer.ts | 80 | Messages and approvals / list and answer open hub_ask questions (38) | Yes | --other --instructed --json --color | Repeated forms |
-| arev | commands/arev.ts | 80 | Tasks and review / inspect or run a task-bound AREV review (39) | Yes | --json --head --base --record | Repeated forms |
-| ask | commands/ask.ts | 79 | Tasks and review / answer from the board, memory and the log (41) | Yes | --remember | Repeated forms |
+| arev | commands/arev.ts | 80 | Tasks and review / inspect or run a task-bound AREV review (39) | Yes | --json --ascii --color --head --base --record | Repeated forms |
+| ask | commands/ask.ts | 78 | Tasks and review / answer from board, memory, corpus and log evidence (50) | Yes | --remember | Repeated forms |
 | autonomy | commands/autonomy.ts | 80 | Messages and approvals / apply the autonomy preset (25) | Yes | --all-projects --yes --json | Repeated forms |
 | backlog | commands/backlog.ts | 80 | Daemon and runtime / return accepted untouched work to the backlog (45) | Yes | --reserved --unreserve --json --color --full | Repeated forms |
 | bench | commands/bench.ts | 80 | History and reports / run a benchmark suite against attached peers (44) | Yes | --arm --repeat --tasks --addon --memory --json --suite --mixed --format | Repeated forms |
-| board | commands/board.ts | 80 | Tasks and review / show the task board, import open issues (39) | Yes | --label --milestone --repo --ready --columns --release --release-id --handoffs --json --full --color | Repeated forms |
+| board | commands/board.ts | 78 | Tasks and review / show the task board, import open issues (39) | Yes | --label --milestone --repo --ready --columns --release --release-id --json --full --color --handoffs | Repeated forms |
 | broker | commands/broker.ts | 80 | Tasks and review / run the ciphertext relay for rooms (34) | Yes | --hostname --port --public-url --owner --state-dir --yes | Repeated forms |
 | budget | commands/budget.ts | 80 | Budget / quota windows per peer and why one is paused (44) | Yes | --json --full --color --reset --switched --resets-in --window --reason | Repeated forms |
 | capabilities | commands/capabilities.ts | 80 | Tasks and review / list the skills each attached peer offers (41) | Yes | --json --color | Repeated forms |
 | check-path | commands/check-path.ts | 80 | History and reports / other owners' open tasks that claim a file (42) | Yes | --peer --hook --compile --color | Repeated forms |
-| claude | adapter | 73 | Agents / launch Claude Code with the hub channel (39) | Yes | --print-command --unattended --as | Repeated forms |
-| codex | adapter | 73 | Agents / start the Codex adapter and attach the TUI (42) | Yes | --print-command --unattended --as | Repeated forms |
+| claude | adapter | 79 | Agents / launch Claude Code with the hub channel (39) | Yes | --print-command --unattended --as | Repeated forms |
+| codex | adapter | 79 | Agents / start the Codex adapter and attach the TUI (42) | Yes | --print-command --unattended --as | Repeated forms |
 | completion | commands/completion.ts | 78 | Projects / print a shell completion script (31) | Yes | - | Repeated forms |
 | console | commands/console.ts | 79 | Daemon and runtime / open the human console (22) | Yes | --panels --color --no-pet | Repeated forms |
 | daemon | commands/daemon.ts | 74 | Daemon and runtime / internal: the detached hub process (34) | No | --unattended | Internal, Repeated forms |
 | deliverables | commands/deliverables.ts | 80 | Tasks and review / what each task delivered and a reviewer approved (48) | Yes | --task --approved --check --json --color | Repeated forms |
-| doctor | commands/doctor.ts | 79 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --preview-managed-routes --remove-gateway-pin --stale-anchors --orphans --kill | Repeated forms |
+| doctor | commands/doctor.ts | 80 | Daemon and runtime / check tools, daemon, plugin, models and memory (46) | Yes | --json --full --ascii --color --preview-managed-routes --remove-gateway-pin --stale-anchors --orphans --kill | Repeated forms |
 | down | commands/down.ts | 73 | Daemon and runtime / stop this project's hub (same as kill) (38) | Yes | - | Repeated forms |
-| export | commands/export.ts | 77 | History and reports / events as JSON lines (20) | Yes | --since --format --read-only --cursor --limit | Repeated forms |
+| export | commands/export.ts | 79 | History and reports / events as JSON lines (20) | Yes | --since --format --read-only --cursor --limit | Repeated forms |
 | facts | commands/facts.ts | 79 | Hooks / Claude hook for turn-free facts (31) | No | --hook | Internal, Repeated forms |
 | goal | commands/goal.ts | 80 | History and reports / long-term tasks and who holds them (34) | Yes | --all --json --milestone --depends --shared --force | Repeated forms |
 | guidance | commands/guidance.ts | 80 | History and reports / guidance declarations and the probe lifecycle (45) | Yes | --file --json --id --revision --variant --task --task-created --cursor | Repeated forms |
@@ -46,16 +46,16 @@ Overview width: 79 cells. Dispatch entries: 96. Help command words: 98.
 | intake | commands/intake.ts | 80 | Tasks and review / turn a plain request into a draft backlog card (46) | Yes | --source --json --color | Repeated forms |
 | jcode | adapter | 80 | Agents / start optional Jcode, in its TUI or headless (44) | Yes | --mode --model --provider-profile --session-id --print-command --as | Repeated forms |
 | kill | commands/kill.ts | 25 | Daemon and runtime / stop this project's hub (23) | Yes | - | Repeated forms |
-| kimi | adapter | 77 | Agents / start Kimi in its own TUI, or headless over ACP (47) | Yes | --print-command --mode --model --as | Repeated forms |
+| kimi | adapter | 79 | Agents / start Kimi in its own TUI, or headless over ACP (47) | Yes | --print-command --mode --model --as | Repeated forms |
 | launch-line | commands/launch-line.ts | 76 | Daemon and runtime / person: print a Claude or Codex terminal join command... (56) | Yes | --json --exec --command | Repeated forms |
 | learn | commands/learn.ts | 79 | Tasks and review / review recurring-criterion candidates (37) | Yes | --all --accepted --json --color | Repeated forms |
 | lineage | commands/lineage.ts | 78 | History and reports / execution metadata and evidence strengths (41) | Yes | --task --attempt --root --task-scope --task-created --cursor --nodes --edges --bytes --json --revision --ref --from | Repeated forms, Bracket wraps |
-| local | adapter | 73 | Agents / start the hub-native worker on self-hosted models (49) | Yes | --route --model --as | Repeated forms |
+| local | adapter | 79 | Agents / start the hub-native worker on self-hosted models (49) | Yes | --route --model --as | Repeated forms |
 | logs | commands/logs.ts | 77 | Daemon and runtime / show the hub log (16) | Yes | -f | Repeated forms |
 | manager | commands/manager.ts | 67 | Dashboard / internal: the dashboard manager process (39) | No | - | Internal, Repeated forms |
 | memory | commands/memory.ts | 80 | History and reports / the hub's own project memory (28) | Yes | --tier --kind --peer --machine --since --limit --json --ungrouped --hops --history --as-of --remote --label --db --restart --apply --days | Repeated forms |
 | model | commands/model.ts | 80 | Messages and approvals / select or inspect runtime models (32) | Yes | --json | Repeated forms |
-| models | commands/models.ts | 76 | Agents / inspect local model state (25) | Yes | --json --color | Repeated forms |
+| models | commands/models.ts | 74 | Agents / inspect local model state (25) | Yes | --json --color | Repeated forms |
 | pause | commands/pause.ts | 54 | Messages and approvals / hold or release a peer's deliveries (35) | Yes | - | Repeated forms |
 | peer | commands/peer.ts | 77 | Agents / hand the attached session to a standby (38) | Yes | --json --color | Repeated forms |
 | permission | commands/permission.ts | 75 | Messages and approvals / inspect or set a peer's permission mode (39) | Yes | --yes | Repeated forms |
@@ -65,31 +65,31 @@ Overview width: 79 cells. Dispatch entries: 96. Help command words: 98.
 | projects | commands/projects.ts | 74 | Projects / list registered projects and live status (40) | Yes | --json --full --color --state --confirm | Repeated forms |
 | queue | commands/queue.ts | 80 | Messages and approvals / inspect and resolve durable deliveries (38) | Yes | --peer --all --json --full --color --action --reason --revision --state --yes | Repeated forms |
 | qwen | adapter | 80 | Agents / start optional Qwen Code, headless or in its TUI (48) | Yes | --mode --model --session-id --print-command --as | Repeated forms |
-| recovery | commands/recovery.ts | 80 | Daemon and runtime / inspect, resume or abort a held operation (41) | Yes | --json --color --fresh-session --reason --stop-and-archive | Repeated forms |
+| recovery | commands/recovery.ts | 79 | Daemon and runtime / inspect, resume or abort a held operation (41) | Yes | --json --color --fresh-session --reason --stop-and-archive | Repeated forms |
 | recovery-run | commands/recovery-run.ts | 71 | Daemon and runtime / internal: a detached recovery runner (36) | No | - | Internal, Repeated forms |
-| release | commands/release.ts | 78 | Tasks and review / plan and ship releases (22) | Yes | --json --color | Repeated forms |
-| releases | commands/releases.ts | 80 | Tasks and review / list and prune hub runtime copies (33) | Yes | --json --kind --older-than --apply | Repeated forms |
+| release | commands/release.ts | 80 | Tasks and review / plan and ship releases (22) | Yes | --json --color | Repeated forms |
+| releases | commands/releases.ts | 80 | Tasks and review / list and prune hub runtime copies (33) | Yes | --json --ascii --color --kind --older-than --apply | Repeated forms |
 | remember | commands/remember.ts | 44 | Tasks and review / save a note to shared memory (28) | Yes | - | Repeated forms |
-| report | commands/report.ts | 79 | History and reports / turns, tokens, messages and task events (39) | Yes | --since --by --json --color --person-steps --dogfood | Repeated forms |
+| report | commands/report.ts | 78 | History and reports / turns, tokens, messages and task events (39) | Yes | --since --by --json --ascii --color --person-steps --dogfood | Repeated forms |
 | research | commands/research.ts | 80 | History and reports / success and rework rates per approved task (42) | Yes | --since --all --json --format --dataset | Repeated forms |
 | reset | commands/reset.ts | 78 | Daemon and runtime / discard queued deliveries and clear holds (41) | Yes | --all --yes | Repeated forms |
 | restart | commands/restart.ts | 80 | Daemon and runtime / recover this project's runtime (30) | Yes | --dry-run --yes --json --verbose --color | Repeated forms |
-| results | commands/results.ts | 80 | Messages and approvals / list what your runs left behind (31) | Yes | --unread --read --read-all --unread-last --json --color | Repeated forms |
+| results | commands/results.ts | 78 | Messages and approvals / list what your runs left behind (31) | Yes | --unread --read --read-all --unread-last --json --color | Repeated forms |
 | resume | commands/resume.ts | 54 | Messages and approvals / hold or release a peer's deliveries (35) | Yes | - | Repeated forms |
-| review | commands/review.ts | 78 | Tasks and review / give a review verdict on a task (31) | Yes | --unmet --head --findings --security-pass | Repeated forms |
+| review | commands/review.ts | 80 | Tasks and review / give a review verdict on a task (31) | Yes | --unmet --head --findings --security-pass | Repeated forms |
 | roadmap | commands/roadmap.ts | 80 | Tasks and review / milestones and their computed progress (38) | Yes | --json --title --outcome --horizon --order --target --parent --revision --repo --list --accept --publish --apply --confirm --write --issue | Repeated forms |
 | role | commands/role.ts | 78 | Agents / read catalog guidance for a role (32) | Yes | --group | Repeated forms |
-| roles | commands/roles.ts | 80 | Messages and approvals / each peer's flow roles, planner and reviewers (45) | Yes | --json --color | Repeated forms |
-| room | commands/room.ts | 80 | Tasks and review / encrypted rooms between hubs (person only) (42) | Yes | --broker --label --accept --name --roster --confirm --frame --action --json | Repeated forms |
+| roles | commands/roles.ts | 79 | Messages and approvals / each peer's flow roles, planner and reviewers (45) | Yes | --json --color | Repeated forms |
+| room | commands/room.ts | 80 | Tasks and review / encrypted rooms, peers can list and read status (47) | Yes | --broker --label --accept --name --roster --confirm --frame --action --json | Repeated forms |
 | roster | commands/roster.ts | 80 | Messages and approvals / every known peer and its participation (38) | Yes | --json --color --yes --now | Repeated forms |
 | route | commands/route.ts | 74 | Tasks and review / why a task went where it did (28) | Yes | --class | Repeated forms |
-| say | commands/say.ts | 79 | Messages and approvals / send a message as the console user (34) | Yes | - | Repeated forms |
+| say | commands/say.ts | 78 | Messages and approvals / send a message as the caller (28) | Yes | - | Repeated forms |
 | schedule | commands/schedule.ts | 80 | Tasks and review / list and run machine-local schedules (36) | Yes | --json --color | Repeated forms |
 | sdlc | commands/sdlc.ts | 80 | Daemon and runtime / read lifecycle gates and the next action (40) | Yes | --all --json --color --write-roadmap --close-settled-issues --apply --confirm --focus --profile --since --auditor --pr --dry-run --mode --required-checks --issue --repo --review --reviewers --ci | Repeated forms |
 | settings | commands/settings.ts | 80 | Messages and approvals / list, read and change settings (30) | Yes | --json --yes --preview --now --reason | Repeated forms |
-| setup | commands/setup.ts | 80 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo --action-policy-enabled | Repeated forms |
-| smoke | commands/smoke.ts | 80 | Tasks and review / live smoke test in a temporary project (38) | Yes | --project-id --receipt --timeout-ms --json | Repeated forms |
-| source | commands/source.ts | 79 | Tasks and review / register inputs as content-hashed sources (41) | Yes | --json --color | Repeated forms |
+| setup | commands/setup.ts | 79 | Projects / install the plugin and hooks, choose default agents (51) | Yes | --yes --agents --research --no-research --undo --action-policy-enabled | Repeated forms |
+| smoke | commands/smoke.ts | 79 | Tasks and review / live smoke test in a temporary project (38) | Yes | --help --live-test --project-id --receipt --timeout-ms --json | Repeated forms |
+| source | commands/source.ts | 80 | Tasks and review / register inputs as content-hashed sources (41) | Yes | --json --color | Repeated forms |
 | specs | commands/specs.ts | 80 | Projects / read design specs and check their freshness (43) | Yes | --json --require-fresh --base --yes --apply | Repeated forms |
 | status | commands/status.ts | 80 | Daemon and runtime / is the hub OK, and what to do next (34) | Yes | --json --full --verbose --ascii --color --all | Repeated forms |
 | stop | commands/stop.ts | 80 | Agents / stop a hub-owned headless peer (30) | Yes | - | Repeated forms |
@@ -100,9 +100,9 @@ Overview width: 79 cells. Dispatch entries: 96. Help command words: 98.
 | title | commands/title.ts | 77 | Messages and approvals / rename a Pi or local-worker session (35) | Yes | - | Repeated forms |
 | turns | commands/turns.ts | 74 | History and reports / recent turns and the files each changed (39) | Yes | --limit --json --color | Repeated forms |
 | ui | commands/ui.ts | 78 | Dashboard / open the local dashboard (24) | Yes | --no-open --json --settings --all --stop | Repeated forms |
-| undo | commands/undo.ts | 79 | History and reports / put back the files a turn changed (33) | Yes | --yes --context | Repeated forms |
+| undo | commands/undo.ts | 77 | History and reports / put back the files a turn changed (33) | Yes | --yes --context | Repeated forms |
 | up | commands/up.ts | 80 | Daemon and runtime / start the daemon and this project's default agents (50) | Yes | --unattended --no-console --no-agents --wait --json | Repeated forms |
-| upgrade | commands/upgrade.ts | 79 | Daemon and runtime / review and upgrade this project (31) | Yes | --project --all-stopped --to --recreate --dry-run --yes --json --verbose --color | Repeated forms |
+| upgrade | commands/upgrade.ts | 80 | Daemon and runtime / review and upgrade this project (31) | Yes | --project --all-stopped --to --recreate --dry-run --yes --json --verbose --color | Repeated forms |
 | usage | commands/usage.ts | 79 | History and reports / tokens per group from the roll-up (33) | Yes | --since --by --json --color --peer --limit | Repeated forms |
 | version | commands/version.ts | 40 | Projects / print the installed version (27) | Yes | --version | Repeated forms |
 | watch | commands/watch.ts | 77 | Messages and approvals / watch a headless ACP peer's activity (36) | Yes | --no-thoughts --color | Repeated forms |

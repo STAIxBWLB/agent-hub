@@ -42,7 +42,7 @@ agent-hub supports five transport architectures (`transport` in `AdapterDefiniti
 An adapter exports an object conforming to `AdapterDefinition` in `src/adapters/registry-types.ts`. Read that type as the source of truth: most blocks are declared inline there, so there are no separate `Adapter*Definition` types to import, and some members are required. Its top-level fields are:
 
 - Required: `api` (always `1`), `kind`, `displayName`, `family`, `transport`, `roles`, `trust` (`onPrem`, `hubSandboxed`), `start`, `identity` (`mcp`), `permission`, `session`, `turnEnd`, `cli`, `display`.
-- Optional: `optional`, `defaultOnRoster`, `enabledSwitchStartOnly`, `instances`, `attach`, `reporting`, `routing`, `budget`, `configuration`, `capabilities`, `hooks`, `reviewerVariant`, `reviewer`, `title`, `titlePersistence`, `questionWaitMs`, `taskModelObservation`, `settle`, `modelOverride` (the person's next-turn model override boundary, fixed builtins only), `headlessInstances`, `headlessVariant`, `projection`.
+- Optional: `tasks` (set to `false` to exclude task ownership), `optional`, `defaultOnRoster`, `enabledSwitchStartOnly`, `instances`, `attach`, `reporting`, `routing`, `budget`, `configuration`, `capabilities`, `hooks`, `reviewerVariant`, `reviewer`, `title`, `titlePersistence`, `questionWaitMs`, `taskModelObservation`, `settle`, `modelOverride` (the person's next-turn model override boundary, fixed builtins only), `headlessInstances`, `headlessVariant`, `projection`.
 - Registry load runs `assertDefinitionCoherence` (`src/adapters/registry.ts`) on every definition and reviewer variant, so an incoherent combination fails at load, not at run time.
 
 ### Key Sub-Objects
@@ -53,7 +53,7 @@ Defines how the agent process is started and commanded:
 * `defaultForm`: The default startup mode.
 * `launch(ctx)`: Generates the `LaunchPlan` (command, argv, environment variables, launch metadata).
 * `create(ctx)`: Factory constructing the `PeerAdapter` instance for driven daemon peers.
-* `conductorStartable`: Boolean indicating if `ahub up` or conductor can spawn this peer automatically. The conductor's start refusal and the `hub_peer_start` description name these kinds from this flag and `optional` (`conductorStartText`, `src/adapters/registry.ts`), so a new kind needs no text edit.
+* `conductorStartable` allows the conductor to start the peer. `ahub up` also requires `start.upStart.allowed`. Set `start.upStart.default` to include the peer in the default start set. The conductor's start refusal and the `hub_peer_start` description derive the list from `conductorStartable` and `optional` (`conductorStartText`, `src/adapters/registry.ts`), so a new kind needs no text edit.
 * `ownedFlags`: CLI flags owned by this tool's launcher.
 
 For a host-owned per-turn child, the hub reserves `AGENTHUB_TASK_ID`, `AGENTHUB_ATTEMPT_ID` and `AGENTHUB_TRIGGER` after any configured environment is merged. These are optional attribution hints, not authority; a definition must not supply or rely on them for authorization. `AGENTHUB_PEER_ID` remains the single peer marker. Long-lived sessions do not receive per-turn values.
@@ -89,7 +89,7 @@ Where the kind sits in the host's derived lists: `roleRank`, `startRank`, `helpR
 The `ahub <kind>` surface: `command`, `startWords(form)`, and for a fixed builtin `entry` (the launcher and whether it needs lifecycle admission), `preview`, `usage` (help lines: `[usage, description, summary?]`, where the optional third element is the one-line row in `ahub help`, three or more words and at most 56 cells; the help test fails without it) and `launchConfigKeys`. `builtinCliEntries(definitions)` projects the entries; no configuration or module can register one.
 
 #### `instances` and `attach`
-`instances.mode` is `headless` (needs a headless `start.create` factory) or `external` (a channel instance started from the person's terminal). A kind with no `instances` policy (Jcode) takes no extra instance, and `validateInstances` refuses a declaration of one. `attach` holds the pull-only forms, external-hello admission and the refusal texts for a TUI that attaches without a driven peer.
+`instances.mode` is `headless` (needs a headless `start.create` factory) or `external` (a channel instance started from the person's terminal). `validateInstances` refuses extra instances for a kind without an `instances` policy. Jcode supports headless instances. Give each an absolute `jcode_home`. All homes, including the base home, must be distinct and cannot nest inside each other. `attach` holds the pull-only forms, external-hello admission and the refusal texts for a TUI that attaches without a driven peer.
 
 #### Peer capability members
 The runtime peer (`PeerAdapter`, `src/hub/peers.ts`) exposes optional members that the daemon reads instead of checking its class (#625 phase 6): `sessionGeneration` (native session identity: absent keeps the owner-token fallback, present but undefined is unknown and refuses bounded checks), `checkpointUsesSessionGeneration` (opt out of generation-fenced checkpoints, as Pi does), `permissionModeState` (the effective native approval state, or `unknown` / `unmanaged`) and `setPermissionMode(mode)` (resolves only after the native side acknowledges). `observedModel()` returns the model the native surface reported for the turn that just ended, with its evidence grade (`served`, `session` or `configured`), read once at `turn_end`; return undefined when the surface reports none, so unknown stays unknown. `onActivity(kind, generation?)`, set by the bus like `onDoing`, takes the closed category of the current native tool start (`files`, `shell`, `network`, `hub`, `memory`, `agents`, `model`, `unknown`) or undefined to clear it (#1512). `generation` is the peer's `busyGeneration`, a count of its own busy stretches, when the observation was emitted: the bus binds that stretch and drops a late frame from a closed one (#2274); the daemon withholds it for a private or PII turn and shows it only in live console status. A driven peer publishes its turn's final answer through `BasePeer.finalAnswer` rather than `onMessage`, so the bus strips `amem:` Record lines before sharing it (#1320); the Record instruction reaches only the owners the daemon binds (see [memory](memory.md#agent-authored-records-1320)). Native safety proofs (Codex proxy and restoration, Claude launch generation) stay in the daemon.
@@ -106,12 +106,14 @@ Defines quota and context window consumption readers:
 
 Declare `adapters.<kind>` only in a Git-confirmed untracked `.agenthub/config.local.json`. The declaration is wholly machine-local authority and cannot override builtin kinds or select executable modules. For `transport: "acp"`, it names a command, optional argv, display name and default roles, with optional native identity, permission-mode mappings and read-only mode. Adapter defaults cannot appoint the conductor. A project captures its catalog at startup, so declaration changes require restart.
 
-Configured kinds are headless and off roster by default. Before a start can succeed, the native initialize name/version must match the configured pin and the spawned process group must be positively owned. Resume also requires an exact session/load echo. Missing native permission mappings mean unmanaged policy; missing usage/context sources remain exempt/unknown. Titles do not auto-approve tools, and read-only mode requires both native acknowledgement and host mutation fences.
+Configured kinds default off roster. ACP and print run headless. Pull runs in the person's terminal.
+
+For an ACP start, the native initialize name/version must match the configured pin and the spawned process group must be positively owned. Resume also requires an exact session/load echo. Missing native permission mappings mean unmanaged policy; missing usage/context sources remain exempt/unknown. Titles do not auto-approve tools, and read-only mode requires both native acknowledgement and host mutation fences.
 
 Grok declarations require explicit `--no-leader`, since native defaults can inherit ambient `[cli] use_leader`. Grok 1.0.62 remains unsupported: its isolated probe lacked initialize identity and refused session creation. The [T0 receipt](verification/2026-10-21-grok-config-acp-t0.md) records the remaining evidence. The full A3 schema and proof boundary are in the [spec amendment](specs/2026-09-19-agent-hub-design.md#amendment-config-only-acp-adapters-a3-451-486).
 
-For `transport: "pull"` (#1809), declare `command`, `args`, `displayName`, `roles` and `versionArgs`;
-`tasks` is optional and only `false` is accepted. `ahub <kind>` runs the command in the person's
+For `transport: "pull"` (#1809), declare `command`, `displayName`, `roles` and `versionArgs`.
+`args` is optional. If you set `tasks`, its only allowed value is `false`. `ahub <kind>` runs the command in the person's
 terminal with `AGENTHUB_PEER_ID` and the project context set, after a version probe and a check that the
 running hub loaded the kind and has it on the roster. The session reaches the hub through the bridge
 (`plugins/agent-hub/server.js`) the person registered in that CLI, in the pull-only peer mode agy uses:
@@ -120,9 +122,10 @@ configuration load, and routing refuses the kind as an owner of any task, whoeve
 the definition carries `tasks: false`. The hub never writes another tool's configuration:
 `ahub agents add <preset> --pull` prints the registration command and `ahub doctor` reports a missing one.
 
-For `transport: "print"`, declare `command`, `args`, `displayName`, `roles`,
-`versionArgs`, `versionPin` and `timeoutS` (1 to 300 seconds). Supply one
-`{prompt}` placeholder in `args` or set `stdin: true` with no placeholder.
+For `transport: "print"`, declare `command`, `displayName`, `roles`,
+`versionArgs`, `versionPin` and `timeoutS` (1 to 300 seconds). Choose one input method.
+Pass exactly one `{prompt}` placeholder in `args`, or set `stdin: true` and omit
+the placeholder. With stdin, `args` is optional.
 The version probe must exit successfully and match the entire trimmed pin.
 The hub starts a new read-only sandboxed process group per public message.
 The sandbox is required on the host and does not grant network access or
