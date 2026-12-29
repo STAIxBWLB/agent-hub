@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.74.0
+bun add -g github:STAIxBWLB/agent-hub#v0.75.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
