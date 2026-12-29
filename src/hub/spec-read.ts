@@ -152,11 +152,13 @@ export async function fetchSpec(repo: string, n: number, opts: FetchSpecOptions)
   return result;
 }
 
-/** The covering rule for a criterion's paths from an existing cover report, or an explicit gap. A report that errored or was cut short cannot show a gap, so it is unknown. */
+/** The covering rule for a criterion's paths from an existing cover report, or an explicit gap. A report that errored or was cut short cannot show a gap, so it is unknown. More than one covering spec is ambiguous and lists all of them. The rationale is looked up by each spec id. */
 // used-by: test/contract-evidence.test.ts
-export function criterionRule(cover: SpecsCoverReport | undefined, rationale: string | null): RuleEvidence {
+export function criterionRule(cover: SpecsCoverReport | undefined, rationale: (specId: string) => string | null): RuleEvidence {
   if (!cover) return { state: "unknown", reason: "cover-unavailable" };
   if (cover.errors > 0 || cover.truncated) return { state: "unknown", reason: cover.errors > 0 ? "cover-errors" : "cover-truncated" };
-  const spec = [...cover.specs].sort((a, b) => a.id.localeCompare(b.id))[0];
-  return spec ? { state: "covered", spec: { id: spec.id, path: spec.path, title: spec.title, ...(spec.sha256 ? { sha256: spec.sha256 } : {}) }, rationale } : { state: "gap" };
+  const specs = [...cover.specs].sort((a, b) => a.id.localeCompare(b.id)).map(spec => ({ id: spec.id, path: spec.path, title: spec.title, ...(spec.sha256 ? { sha256: spec.sha256 } : {}), rationale: rationale(spec.id) }));
+  if (!specs.length) return { state: "gap" };
+  const [only] = specs;
+  return specs.length === 1 && only ? { state: "covered", spec: { id: only.id, path: only.path, title: only.title, ...(only.sha256 ? { sha256: only.sha256 } : {}) }, rationale: only.rationale } : { state: "ambiguous", specs };
 }

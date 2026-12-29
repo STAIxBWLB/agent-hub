@@ -80,8 +80,19 @@ test("one passing negative test cannot satisfy a declared matrix", () => {
   const result = project({ verifier: { toolPresent: true, observation: single } });
   expect(result.execution).toMatchObject({ state: "incomplete", executed: 1, passed: 1 });
   expect(result.execution.state).not.toBe("passed");
-  // without a declared matrix the same observation is an ordinary pass: the matrix is what makes it incomplete
-  expect(project({ matrix: undefined, verifier: { toolPresent: true, observation: single } }).execution.state).toBe("passed");
+  // a matrix verifier with no declared matrix, missing or empty, is never a pass either
+  for (const matrix of [undefined, []]) expect(project({ matrix, verifier: { toolPresent: true, observation: single } }).execution, String(matrix)).toMatchObject({ state: "incomplete", reason: "no-matrix" });
+  // an ordinary test verifier has no matrix to satisfy
+  const plain = keyFor(fact(), { verifier: "bun-test" });
+  expect(project({ expected: plain, matrix: undefined, verifier: { toolPresent: true, observation: { key: plain, executed: 1, passed: 1, failed: 0 } } }).execution.state).toBe("passed");
+});
+
+test("a case map that contradicts the counts is an inconsistent observation, never a pass or a failure", () => {
+  const key = keyFor(fact());
+  const run = (observation: VerifierObservation, matrix?: readonly string[]) => project({ matrix, verifier: { toolPresent: true, observation } }).execution;
+  expect(run({ key, executed: 1, passed: 1, failed: 0, cases: { "0,1": "failed" } }, ["0,1"])).toMatchObject({ state: "unknown", reason: "inconsistent-observation" });
+  expect(run({ key, executed: 1, passed: 1, failed: 0, cases: { "0,0": "passed", "1,1": "passed", "2,2": "passed" } }, ["0,0"])).toMatchObject({ state: "unknown", reason: "inconsistent-observation" });
+  expect(run({ key, executed: 1, passed: 1, failed: 0, cases: { "0,0": "bogus" as never } }, ["0,0"])).toMatchObject({ state: "unknown" });
 });
 
 test("unlinked, zero executed, failed, passed, stale and unrun are distinct, and an absent tool is unknown", () => {
@@ -144,16 +155,30 @@ test("review evidence: missing, stale, verified, failed and unverified read from
 
 test("the covering rule and its rationale, or an explicit gap; a cover that could not be read is unknown, never a gap", () => {
   const spec = { id: "task-board", path: "docs/design/task-board.md", title: "Task Board", sha256: "e".repeat(64) };
-  expect(criterionRule({ specs: [spec], errors: 0, truncated: false, items: [] }, "the board owns it")).toMatchObject({ state: "covered", spec: { id: "task-board" }, rationale: "the board owns it" });
-  expect(criterionRule({ specs: [spec], errors: 0, truncated: false, items: [] }, null)).toMatchObject({ state: "covered", rationale: null });
-  expect(criterionRule({ specs: [], errors: 0, truncated: false, items: [] }, null)).toEqual({ state: "gap" });
-  expect(criterionRule({ specs: [], errors: 1, truncated: false, items: [] }, null)).toMatchObject({ state: "unknown" });
-  expect(criterionRule({ specs: [], errors: 0, truncated: true, items: [] }, null)).toMatchObject({ state: "unknown" });
-  expect(criterionRule(undefined, null)).toMatchObject({ state: "unknown" });
-  const history = [{ event: "done", specReport: { head: HEAD, complete: true, errors: 0, unchanged: [{ id: "task-board", path: "p", title: "t", reason: "the board owns it" }], changed: [] } }, { event: "note" }] as unknown as HistoryEntry[];
-  expect(criterionRationale(freeze(history), "task-board")).toBe("the board owns it");
-  expect(criterionRationale(history, "other")).toBeNull();
-  expect(criterionRationale([], "task-board")).toBeNull();
+  const note = (id: string) => id === "task-board" ? "the board owns it" : null;
+  const cover = (specs: unknown[], over = {}) => ({ specs, errors: 0, truncated: false, items: [], ...over }) as never;
+  expect(criterionRule(cover([spec]), note)).toMatchObject({ state: "covered", spec: { id: "task-board" }, rationale: "the board owns it" });
+  expect(criterionRule(cover([{ ...spec, id: "other" }]), note)).toMatchObject({ state: "covered", rationale: null });
+  expect(criterionRule(cover([]), note)).toEqual({ state: "gap" });
+  expect(criterionRule(cover([], { errors: 1 }), note)).toMatchObject({ state: "unknown" });
+  expect(criterionRule(cover([], { truncated: true }), note)).toMatchObject({ state: "unknown" });
+  expect(criterionRule(undefined, note)).toMatchObject({ state: "unknown" });
+  // two covering specs are never narrowed to one: both are returned, each with the rationale of its own id
+  const two = criterionRule(cover([{ ...spec, id: "zeta" }, spec]), note);
+  expect(two).toMatchObject({ state: "ambiguous", specs: [{ id: "task-board", rationale: "the board owns it" }, { id: "zeta", rationale: null }] });
+  const BIND = "9".repeat(64), expected = { head: HEAD, binding: BIND }, isPublic = (text: string) => !text.includes("secret");
+  const row = (over = {}) => ({ event: "done", specRefBinding: BIND, specReport: { head: HEAD, complete: true, errors: 0, unchanged: [{ id: "task-board", path: "p", title: "t", reason: "the board owns it" }], changed: [] }, ...over });
+  const history = [row(), { event: "note" }] as unknown as HistoryEntry[];
+  expect(criterionRationale(freeze(history), "task-board", expected, isPublic)).toBe("the board owns it");
+  expect(criterionRationale(history, "other", expected, isPublic)).toBeNull();
+  expect(criterionRationale([], "task-board", expected, isPublic)).toBeNull();
+  // the newest done row decides: a later done row without a report hides an earlier report, and another head or binding shows nothing
+  expect(criterionRationale([row(), { event: "done" }] as unknown as HistoryEntry[], "task-board", expected, isPublic)).toBeNull();
+  expect(criterionRationale(history, "task-board", { head: HEAD2, binding: BIND }, isPublic)).toBeNull();
+  expect(criterionRationale(history, "task-board", { head: HEAD, binding: "8".repeat(64) }, isPublic)).toBeNull();
+  // text that is not public never leaves the report
+  const secret = [row({ specReport: { head: HEAD, complete: true, errors: 0, unchanged: [{ id: "task-board", path: "p", title: "t", reason: "a secret" }], changed: [] } })] as unknown as HistoryEntry[];
+  expect(criterionRationale(secret, "task-board", expected, isPublic)).toBeNull();
 });
 
 test("structure is never evidence of behavior: a changed body with no run is structure changed and execution unrun", () => {

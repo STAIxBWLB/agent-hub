@@ -35,10 +35,16 @@ export function specReportHistory(report: unknown, binding: unknown, event: stri
   return { specReport, specRefBinding: binding };
 }
 
-/** The rationale a filed spec report gave for one covering spec, read from the newest filing. Nothing is written. */
+/**
+ * The rationale a filed spec report gave for one covering spec, read from the newest done row. It is null unless that row's report and binding
+ * match the expected head and binding (as `currentSpecReport` requires) and the text is public by the caller's `isPublic` test. Nothing is written.
+ */
 // used-by: test/contract-evidence.test.ts
-export function criterionRationale(history: readonly HistoryEntry[], specId: string): string | null {
-  const filing = history.findLast(entry => entry.specReport !== undefined);
-  const spec = [...(filing?.specReport?.unchanged ?? []), ...(filing?.specReport?.changed ?? [])].find(item => item.id === specId);
-  return spec?.reason?.trim() ? spec.reason : null;
+export function criterionRationale(history: readonly HistoryEntry[], specId: string, expected: { head: string; binding: string }, isPublic: (text: string) => boolean): string | null {
+  const latest = history.findLast(entry => entry.event === "done" || entry.event === "done (checking)");
+  const report = latest?.specReport;
+  if (!latest || !report || !(report.head === expected.head || report.head === "" && !report.complete) || latest.specRefBinding !== expected.binding) return null;
+  const spec = [...report.unchanged, ...report.changed].find(item => item.id === specId);
+  const reason = spec?.reason?.trim();
+  return reason && !/[\p{Cc}\p{Cf}]/u.test(reason) && isPublic(reason) ? reason : null;
 }

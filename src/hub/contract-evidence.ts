@@ -24,6 +24,7 @@ export interface VerifierObservation { key: CriterionKey; executed: number; pass
 export const VERIFIERS: Readonly<Record<string, { kind: "test" | "matrix" }>> = Object.freeze({ "bun-test": { kind: "test" }, "equality-grid": { kind: "matrix" } });
 export type RuleEvidence =
   | { state: "covered"; spec: { id: string; path: string; title: string; sha256?: string }; rationale: string | null }
+  | { state: "ambiguous"; specs: { id: string; path: string; title: string; sha256?: string; rationale: string | null }[] }
   | { state: "gap" } | { state: "unknown"; reason: string };
 type ReviewEvidence = CriterionReview;
 type ExecutionState = "unlinked" | "unknown" | "unrun" | "stale" | "zero-executed" | "failed" | "incomplete" | "passed";
@@ -76,8 +77,15 @@ export function criterionEvidence(input: CriterionEvidenceInput): CriterionEvide
     const { executed, passed, failed } = observed;
     if (!counts(executed) || !counts(passed) || !counts(failed) || passed + failed !== executed) return result("unknown", { reason: "inconsistent-observation" });
     const shown = { executed, passed, failed };
+    if (observed.cases) {
+      const outcomes = Object.values(observed.cases);
+      const ran = outcomes.filter(outcome => outcome === "passed" || outcome === "failed");
+      if (ran.length !== outcomes.length || ran.length !== executed || ran.filter(outcome => outcome === "passed").length !== passed) return result("unknown", { reason: "inconsistent-observation" });
+    }
     if (executed === 0) return result("zero-executed", shown);
     if (failed > 0) return result("failed", shown);
+    // a matrix verifier proves nothing without a declared matrix: every declared case must have run and passed
+    if (VERIFIERS[expected.verifier]?.kind === "matrix" && !input.matrix?.length) return result("incomplete", { ...shown, reason: "no-matrix" });
     if (input.matrix?.some(name => observed.cases?.[name] !== "passed")) return result("incomplete", shown);
     return result("passed", shown);
   })();
