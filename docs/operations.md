@@ -1561,11 +1561,12 @@ them in `AGENTS.md` before retrying.
 A running hub accepts these two guide choices without confirmation or a
 restart, even when Git tracks the shared file.
 
-Version 0.74.0 was the last release without the `tools` key. That version
-and earlier releases reject configuration files containing it. Before
-rolling back, remove the entire `tools` key wherever it appears in
-`config.json` or `config.local.json`. Teammates on those releases must
-upgrade before using a shared `config.json` that contains the key.
+Version 0.74.0 was the last release without the `tools` key. It starts with
+the key present but refuses every settings change and configuration reload
+as an unknown key. Before rolling back, remove the entire `tools` key
+wherever it appears in `config.json` or `config.local.json`. Teammates on
+0.74.0 or earlier must upgrade before using a shared `config.json` that
+contains the key.
 
 If you explicitly enable a missing tool, init keeps the choice and prints its
 `asuite install` command. It never installs a tool or registers an MCP server.
@@ -5476,7 +5477,18 @@ Through 2026-12-27, the default accepted window is 16–17. Protocol 15 or older
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.74.x, N-1 is 0.73.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.75.x, N-1 is 0.74.0,
+the latest published patch of 0.74.x. Both declare `@staix/agent-mem`
+`>=0.70.0 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`, and the fixture
+pins agent-mem 0.70.0. Both use protocol 17 with descriptor floor 16 and the same
+MCP tool names. The board gains one table, `receipt_rows`, which 0.74.0 does not
+read, and the configuration gains one key, `tools`. 0.74.0 starts with that key
+but refuses every settings change and configuration reload while it is present.
+The new daemon files agent CLI drift cards only in the agent-hub source project.
+0.74.0 files them in every project again after a rollback. See the
+[upgrade notes](quickstart.md#upgrading-to-0750).
+
+For 0.74.x, N-1 is 0.73.0,
 the latest published patch of 0.73.x. 0.74.x declares `@staix/agent-mem`
 `>=0.70.0 <1.0.0`. 0.73.x declares `>=0.68.2 <1.0.0`, and its fixture pins 0.68.2.
 Both declare `@staix/agent-review` `>=0.37.0 <1.0.0` and use protocol 17 with
