@@ -29,6 +29,7 @@ paths:
   - src/hub/tasks-release.ts
   - src/hub/tasks-specs.ts
   - src/hub/specs.ts
+  - src/hub/contract-evidence.ts
   - src/hub/specs-telemetry.ts
   - src/hub/skill-observer.ts
   - src/hub/skill-roots.ts
@@ -644,6 +645,10 @@ Actual source privacy upgrades still suppress the result. No earlier readiness
 binding remains current after a claim, artifact, projection or inventory
 change. The command runs only explicitly and preserves legacy citation-script
 semantics and ordinary dev-profile completion behavior.
+
+## Criterion evidence projection (#2504 T1)
+
+`criterionEvidence` is a pure, read-only projection for one acceptance criterion. It joins four separate fields and never merges them: the covering rule with its rationale from the newest spec report, or an explicit gap (a cover report that errored or was cut short is unknown, never a gap); the structure of the symbol (name, signature, body, test title); the executed verifier result; and the review evidence from the existing criteria receipt. An execution result is bound to the candidate by repository, task, goal revision, owner generation, attempt, base, criterion, contract revision (name and signature, not body), head, tree, verifier and environment, and any difference makes it `stale`. The execution states are `unlinked`, `unrun`, `stale`, `zero-executed`, `failed`, `incomplete` (a declared matrix has a case that did not run and pass, so one passing negative test never satisfies it), `passed`, and `unknown` for an absent tool, an identifier outside the code allowlist or an inconsistent count. Verifiers are identifiers mapped in code; spec and issue text is data and is never executed. A missing receipt, criterion or head is shown as missing evidence and no receipt is created. The projection changes no receipt shape, draft rule, stamp or stored row, adds no gate, board write or network call, and has no production caller yet. It proves nothing about a candidate whose structure differs or whose run is stale: structure and test count are not behavior, and a passing run is evidence for exactly the joined candidate. Execution identity is defined in #2505 and presentation belongs to #2509.
 
 ## Execution-reference admission (#1220 T2)
 

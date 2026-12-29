@@ -34,3 +34,11 @@ export function specReportHistory(report: unknown, binding: unknown, event: stri
   }
   return { specReport, specRefBinding: binding };
 }
+
+/** The rationale a filed spec report gave for one covering spec, read from the newest filing. Nothing is written. */
+// used-by: test/contract-evidence.test.ts
+export function criterionRationale(history: readonly HistoryEntry[], specId: string): string | null {
+  const filing = history.findLast(entry => entry.specReport !== undefined);
+  const spec = [...(filing?.specReport?.unchanged ?? []), ...(filing?.specReport?.changed ?? [])].find(item => item.id === specId);
+  return spec?.reason?.trim() ? spec.reason : null;
+}

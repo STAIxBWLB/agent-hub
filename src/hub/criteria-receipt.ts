@@ -31,3 +31,13 @@ export function criteriaReceipt(value: unknown): CriteriaReceipt {
   return { id: p.id, ...(p.head ? { head: p.head as string } : {}), criteria };
 }
 export interface CriteriaView { id?: string; ready: boolean; blockers: string[]; criteria?: CriteriaReceipt["criteria"]; note?: string; }
+
+/** Review evidence of one criterion from an existing receipt. No head or another head is stale. Nothing is recorded. */
+export type CriterionReview = { state: "missing" | "stale" | "verified" | "failed" | "unverified" };
+// used-by: src/hub/contract-evidence.ts
+export function criterionReview(receipt: CriteriaReceipt | undefined, criterion: string, head: string): CriterionReview {
+  const row = receipt?.criteria.find(item => item.id === criterion);
+  if (!receipt || !row) return { state: "missing" };
+  if (receipt.head !== head) return { state: "stale" };
+  return { state: row.result };
+}
