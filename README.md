@@ -156,14 +156,21 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   back as task messages.
   Who conducts and plans, and which peers hold the audit-only reviewer role, is chosen at
   `ahub init` (`--conductor`, `--planner`, `--reviewer`). Use `ahub roles` for the
-  running hub and `ahub doctor` to check the roles from project files, including
-  a local list of planners, even when the hub is stopped.
+  running hub. Its worker previews show delivery readiness and advice for the
+  next launch without changing sessions or deciding task eligibility.
+  `ahub doctor` checks roles and local planner settings even when the hub is stopped.
   AREV reviews submitted tasks. The person may record an override directly with
-  `hub_review`. A configured conductor first assigns a reviewer with
-  `hub_task_assign` (`role: reviewer`); that task's current reviewer then records
-  the verdict. The conductor role alone does not authorize a verdict.
-  `ahub arev <id> show` reads a task's review, `run` asks for one and `record`
-  applies a finished one to the board
+  `hub_review`. A configured conductor can assign a task reviewer with
+  `hub_task_assign` (`role: reviewer`). If you are the assigned reviewer of
+  another peer's public task, you can also [instruct the managed Claude
+  conductor](docs/design/task-board.md#instructed-task-decisions-2252) in
+  intent mode. Name the task ID, one verdict and the full filed SHA. The hub
+  records the conductor as actor. Each instruction is valid once. Use your
+  terminal when the verdict requires review coverage.
+  `ahub arev <id> show` reads a task's review, `run` requests one, `record`
+  applies a finished one to the board and `gate` checks the result. Each
+  `resolve` or `decide` needs its own exact instruction in the managed
+  Claude conductor session
   ([command contract](docs/specs/2026-12-17-arev-conductor-contract.md)). The
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
@@ -271,7 +278,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   issuing another instruction. See the [instructed task examples](docs/design/task-board.md#instructed-task-decisions-2252).
   Budgets forecast when each quota window would reach its limit (`ahub budget`) and pause an
   agent before it runs out of quota (at 99% of a window by default, the
-  `budget.gate` setting; the opt-in `budget.rotate` for hub-owned sessions is off by default, and its `shadow` mode only reports when a session would rotate). AREV reviews PRs; a peer reviews only after explicit assignment, and `review.max_minutes` caps its native review child. The former reviewer-pool quota filter is no longer used. Recovery never
+  `budget.gate` setting; the opt-in `budget.rotate` for hub-owned sessions is off by default, and its `shadow` mode only reports when a session would rotate). AREV reviews PRs. A peer needs explicit assignment to act as reviewer. An instructed conductor records your verdict without taking your reviewer role. `review.max_minutes` caps the native review child. The former reviewer-pool quota filter is no longer used. Recovery never
   replays an effect whose outcome is unknown.
 - **Operations.** A terminal console and a local dashboard, one hub per repository or
   worktree with a machine-wide view, live settings reload, machine-local schedules

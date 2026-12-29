@@ -1,6 +1,6 @@
 # Operations guide
 
-This guide describes ahub 0.40.0 and control protocols 16 through 17. Live verification
+This guide describes the current source tree and control protocols 16 and 17. Live verification
 results and remaining prerequisites are recorded separately in [the smoke ledger](smoke.md).
 
 ## Agent-operated live verification
@@ -69,7 +69,7 @@ Claude's agent-hub plugin carries `ahub-status`, `ahub-manage`, `ahub-use` and t
 
 The Claude instruction hook records a pending hash and prompt ID for a matching skill prefix. A pending receipt is not authority; confirmation refuses transcript records from unsupported versions. Host-only confirmation binds a later unused human command row to a current private `ahub claude` launch, the daemon's recorded session and a setup-managed Claude home; Stop, ten minutes or ten operations close it. This step grants no command authority. A same-user process that writes a fake user record into the managed session's real transcript or changes its environment is outside the proof. An unmanaged or unknown session cannot confirm; start it with `ahub claude`, send an ordinary prompt if no session evidence exists, then type the instruction again.
 
-Exact instructed control is available to a managed Claude session through `/agent-hub:ahub run` followed by a supported exact command. The skill invokes `ahub instructed run`; the daemon reads and confirms the person's transcript, parses without a shell, closes the receipt, then runs the admitted operation directly or through its own installed CLI over an inherited Bun IPC channel. The generic exact request supplies only the session id. Exact conductor claims, assignments, escalations and handoffs run directly in the daemon. A handoff can include operands that the daemon matches against the transcript. The current explicitly classified forms cover task assignment and unassignment, backlog pull and return, model set and clear, peer stop, pause and resume, and the listed task spending settings. Exact backlog creation accepts the title the person typed, and exact study approval uses an existing public campaign and revision. Exact backlog pin and pull-ready accept the person-typed reason. Exact title changes require a named hub-local session and return a terminal undo for the screened prior title; unnamed and native Pi sessions are refused. Exact backlog plan remains closed because its JSON fields require quotes. The daemon screens the instruction, operands and study contract before an effect; private or inconclusive results are refused. Screening does not declassify agent-authored text, so creation from intent remains closed. Exact backlog split remains closed because its JSON operand needs quotes that the exact tokenizer refuses; the person can run it in a terminal. File-backed configuration stays closed because its contents can change after the prompt, other free-text operations stay closed to protect the prompt, and structural settings stay closed because their effects are not yet classified. All other forms remain closed until proven. The mode is a host-retained witness in hub.db, and the person changes it from a terminal with `ahub settings set instructed.mode off`, `ahub settings set instructed.mode exact` or `ahub settings set instructed.mode intent`. The local config file holds a display copy; when the witness is first created, an `off` or `exact` copy seeds that narrower mode. Later file edits cannot change the retained witness. Turning off commits the witness before writing the copy; turning on commits it only after that write succeeds. Permission, trust, execution paths, irreversible deletion, release publication and merge, identity, PII tasks and private turns remain closed. Board releases have [separate exact forms](#board-release-instructions-2257). The audit names the peer and receipt, and task history identifies the actor for each form. An installed runtime inside a checkout or peer write root is refused.
+Exact instructed control is available to a managed Claude session through `/agent-hub:ahub run` followed by a supported exact command. The skill invokes `ahub instructed run`; the daemon reads and confirms the person's transcript, parses without a shell, closes the receipt, then runs the admitted operation directly or through its own installed CLI over an inherited Bun IPC channel. The generic exact request supplies only the session id. Exact conductor claims, assignments, escalations and handoffs run directly in the daemon. A handoff can include operands that the daemon matches against the transcript. The current explicitly classified forms cover task assignment and unassignment, backlog pull and return, model set and clear, peer stop, pause and resume, and the listed task spending settings. Exact backlog creation accepts the title the person typed, and exact study approval uses an existing public campaign and revision. Exact backlog pin and pull-ready accept the person-typed reason. Exact title changes require a named hub-local session and return a terminal undo for the screened prior title; unnamed and native Pi sessions are refused. Exact backlog plan remains closed because its JSON fields require quotes. The daemon screens the instruction, operands and study contract before an effect; private or inconclusive results are refused. Screening does not declassify agent-authored text, so creation from intent remains closed. Exact backlog split remains closed because its JSON operand needs quotes that the exact tokenizer refuses; the person can run it in a terminal. File-backed configuration stays closed because its contents can change after the prompt, other free-text operations stay closed to protect the prompt, and structural settings stay closed because their effects are not yet classified. All other forms remain closed until proven. The mode is a host-retained witness in hub.db, and the person changes it from a terminal with `ahub settings set instructed.mode off`, `ahub settings set instructed.mode exact` or `ahub settings set instructed.mode intent`. The local config file holds a display copy; when the witness is first created, an `off` or `exact` copy seeds that narrower mode. Later file edits cannot change the retained witness. Turning off commits the witness before writing the copy; turning on commits it only after that write succeeds. Permission, trust, execution paths, irreversible deletion, release publication and merge, identity, PII tasks and private turns remain closed. For [task-bound AREV reviews](#a-task-and-its-arev-review), `resolve` and `decide` each require a matching one-use instruction in the attested Claude conductor session. Board releases have [separate exact forms](#board-release-instructions-2257). The audit names the peer and receipt, and task history identifies the actor for each form. An installed runtime inside a checkout or peer write root is refused.
 
 In intent mode the person writes the desired result after `/agent-hub:ahub`; the agent chooses a supported command and supplies its arguments to `ahub instructed run`. The daemon confirms the same session's receipt for each operation and admits at most ten operations before the receipt closes. A person verdict requires the item's literal id in the person's instruction; a claim verdict requires both task id and slot. These verdicts are an exception to reversibility and have no undo. The agent must perform only what the person requested. A fresh witness defaults to `intent`; retained `off` and `exact` choices remain in force. Spending, permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns stay closed in intent mode. The generic instructed child and agent-selected intent cannot create or sync a cross-project handoff. For an exact person-typed handoff the origin daemon directly checks the conductor, session, one-use receipt, registered targets and privacy through dispatch (#2252). The target owns work already sent and cannot observe later revocation. Intent free-text commands, file-backed claims and study approval remain closed under their existing privacy and provenance boundaries. The one roadmap form admitted is `roadmap state <id> done` or `dropped` with the milestone id literally in the person's instruction; it is a final verdict with no undo, the milestone history records that it was instructed, and a recovery target must then advertise `roadmap_instructed`. In exact mode the person's own `roadmap import-github --apply` records the same provenance on the milestone it creates and the issue links it adds, under the separate `roadmap_import_instructed` feature that recovery must advertise while such a row is retained.
 
@@ -770,7 +770,7 @@ planner/person policy. Their CLI forms stay Console for ordinary agents; a
 configured planner can use the existing planner tools without borrowing console
 authority. All newly admitted reads use the ordinary tools connection and public
 views, never console identity. The person's full readback stays unchanged.
-Conductor operations are listed in [the operational command table](#conductor-operations-812-t2-933-900).
+See the [operational command table](#conductor-operations-812-t2-933-900) for conductor operations, including [task-bound AREV reviews](#a-task-and-its-arev-review).
 
 ### Capability discovery (#445 C1)
 
@@ -1045,15 +1045,15 @@ Older protocol hubs still require their matching CLI and an attended bootstrap.
 
 ## Private creation receipts (#2597, #1824)
 
-Optional and off by default. A project opts in by creating one file, and the person runs the commands from their own terminal (an agent session, a peer and a tool call are refused). The receipt proves that a task with this exact title, detail and class was created for your commitment at one moment. The design is in `docs/design/task-board.md`.
+Optional and off by default. A project opts in by creating one file, and the person runs the commands from their own terminal (an agent session, a peer and a tool call are refused). The receipt binds your commitment to the title, detail and class stored at creation. The hub collapses whitespace in the title to single spaces, trims it and keeps the first 300 UTF-16 units. It refuses an empty title or ill-formed Unicode in the title or detail, including a surrogate pair split at the title limit. Both commands require a daemon advertising `private_receipts`, redirected stdin and a `yes` typed on the controlling terminal. The design is in `docs/design/task-board.md`.
 
-1. **Turn it on.** In the project's state directory (`.agenthub/state/` under the project root, unless the project was registered with another state directory), create `receipt-scope.key`: a regular file you own, mode 0600, exactly 64 lowercase hex characters, no newline. For example, from the project root, in a subshell so your own shell keeps its directory and umask: `(umask 077 && openssl rand -hex 32 | tr -d '\n' > .agenthub/state/receipt-scope.key)`. Receipts also need the PII screen active: `signals.pii_screen = "local"` and `constraints.pii = "local_only"` in the routing settings and the built-in development profile unchanged. Removing the file turns the feature off. A new key starts a new scope: lookups with it do not find rows made under the old key.
-2. **Create.** Pipe one JSON object with exactly `commitment` (64 lowercase hex characters you choose, one per proposal), `class` (one of the task classes), `title` and `detail` into `ahub task receipt-propose`. Nothing goes on the command line. The detail may hold 8000 UTF-16 units (an emoji counts as two) in any script, and the whole input, JSON and whitespace included, may hold 65,536 bytes of UTF-8 (8000 units of 6-byte JSON escapes still fit). A longer detail is refused by the hub with its own text, and a request over the byte limit is refused by the command with a text that names the limit and sends nothing. The command shows no value and asks you to type `yes` on the terminal.
-3. **Read the answer.** `status: "receipt"` carries `v`, `commitment`, `createdMs` and `binding`. `status: "created_without_receipt"` means the task exists but the PII screen did not clear its text, so no receipt was made and the commitment is spent. A refusal names its cause and the next step and wrote nothing.
-4. **Look up.** Pipe `{"commitment": "..."}` into `ahub task receipt-show`. The answers are `receipt`, `spent` (used, no receipt), `not_found` (not in the current scope, which is not proof the proposal never arrived after a key change) or an error when the scope key is missing or unsafe.
+1. **Turn it on.** In the project's effective state directory (default `.agenthub/state/`), create `receipt-scope.key` as a regular file you own with one link, mode 0600, exactly 64 lowercase hex characters and no newline. From that directory, run `(umask 077 && set -C && openssl rand -hex 32 | tr -d '\n' > receipt-scope.key)`. Removing the file turns the feature off. A new key starts a new scope, so lookups with it do not find rows made under the old key.
+2. **Create.** Use the unchanged built-in `dev` profile with the local PII screen active (`signals.pii_screen = "local"` and `constraints.pii = "local_only"` in the routing settings). Lookup does not require these settings. Pipe one JSON object with exactly `commitment` (64 lowercase hex characters you choose, one per proposal), `class` (one of the task classes), `title` and `detail` into `ahub task receipt-propose`. Nothing goes on the command line. The detail may hold 8000 UTF-16 units (an emoji counts as two) in any script, and the whole input, JSON and whitespace included, may hold 65,536 bytes of UTF-8 (8000 units of 6-byte JSON escapes still fit). A longer detail is refused by the hub with its own text, and a request over the byte limit is refused by the command with a text that names the limit and sends nothing. The confirmation prompt shows no input values.
+3. **Read the answer.** A successful proposal returns the task ID in `task` and a `status`. For `status: "receipt"`, the `receipt` object contains `v`, `commitment`, `createdMs` and `binding`. For `status: "created_without_receipt"`, the task exists and the commitment is spent. The screen did not return clear or the task had a PII signal. A definite refusal names its cause and the next step and writes nothing.
+4. **Look up.** Pipe `{"commitment": "..."}` into `ahub task receipt-show`. A lookup never returns the task ID. The answers are `receipt` (with the same nested object), `spent` (used, no receipt), `not_found` (not in the current scope, which is not proof the proposal never arrived after a key change) or an error when the scope key is missing or unsafe.
 5. **After an unknown outcome.** If the command says the outcome is unknown (a timeout, a closed connection or a lost reply), run `ahub task receipt-show` with the same commitment before anything else. Never resubmit with a new commitment first: the task may already exist. A commitment that is found is spent and cannot be used again.
 
-The binding is `sha256` of `["proposal-v1", scopeKey, commitment, createdMs, stateSha256, class]`, where `stateSha256` hashes `{title, detail}` as stored. Editing the task later does not change a receipt. A process running as your OS user that can read the key file can imitate your confirmation, and copies of the board made by `ahub project move` keep the receipt rows (the archive directory is owner-only).
+The binding is `sha256` of `["proposal-v1", scopeKey, commitment, createdMs, stateSha256, class]`, where `stateSha256` hashes `{title, detail}` as stored. Editing the task later does not change a receipt. A process running as your OS user that can read the key file can imitate your confirmation, and copies of the board made by `ahub projects move` keep the receipt rows (the archive directory is owner-only).
 
 ## Local dashboard
 
@@ -1207,12 +1207,15 @@ path with `--project`; the selector must precede the command. `ahub projects rem
 <id>` forgets a stopped registration without deleting project data. A moved root
 gets a new registration unless you re-key it first. Missing roots remain visible until removed.
 
-Runtime state stays in each project's `.agenthub/state/`. The machine registry is
-`~/.agenthub/registry.db`; existing `ports.json` allocations are imported once.
-`AGENTHUB_HOME` selects an isolated machine registry (also used by tests). An
-inherited state directory from a different project cannot redirect a new CLI
-invocation. Explicit custom state requires a matching project marker or the
-initialization pair `AGENTHUB_PROJECT_DIR` / `AGENTHUB_STATE_DIR`.
+Runtime state defaults to `.agenthub/state/` under each project root. For roots
+within `AGENTHUB_STATE_TREE`, `AGENTHUB_STATE_BASE/<project id>` takes precedence
+over registered and inherited state directories. Set both to absolute paths of existing
+directories you own, with the base outside the tree, or leave both unset. An inherited
+`AGENTHUB_STATE_DIR` needs a matching project marker or the initialization pair
+`AGENTHUB_PROJECT_DIR` / `AGENTHUB_STATE_DIR`.
+
+The machine registry is `~/.agenthub/registry.db`. Existing `ports.json` allocations
+are imported once. `AGENTHUB_HOME` selects an isolated registry (also used by tests).
 
 Manager-started hubs use attended mode and project configuration, including
 credential-file references. They do not inherit the launching project's gateway
@@ -1473,9 +1476,10 @@ discovered from the repository's CI or literal workflow job names, and
 `--required-checks <a,b,...>` replaces discovery. Enforce with no known names refuses
 before any write ([required checks](sdlc.md#required-checks-at-initialization)). `--coordination advisory|turn-free`,
 `--memory`/`--no-memory`, `--snapshots`/`--no-snapshots` and `--pi`/`--no-pi` set
-their keys in `config.json`. On an existing project only a flag you give changes
-anything: `--dry-run` shows each change as `old -> new` (`--dry-run --json` adds a
-`settings` array), and a value equal to the current one is a no-op. An invalid
+their keys in `config.json`. On an existing project, only explicit flags change
+settings. Init also refreshes managed blocks using saved choices. `--dry-run`
+shows each setting change as `old -> new` (`--dry-run --json` adds a `settings`
+array). A value equal to the current one is a no-op. An invalid
 value, or a flag given twice with different values, is refused with the allowed
 values, and nothing is written. Executables, secrets, models, providers, instances
 and permissions have no flags; they stay file edits.
@@ -1552,6 +1556,8 @@ Without flags, init follows the saved choices, with `config.local.json`
 overriding the shared file per tool. If a flag conflicts with the local
 value for that tool, both preview and apply stop before writing. Change
 or remove that key in `.agenthub/config.local.json` and rerun `ahub init`.
+If init reports duplicate, overlapping or incomplete guide markers, repair
+them in `AGENTS.md` before retrying.
 A running hub accepts these two guide choices without confirmation or a
 restart, even when Git tracks the shared file.
 
@@ -1561,8 +1567,8 @@ rolling back, remove the entire `tools` key wherever it appears in
 `config.json` or `config.local.json`. Teammates on those releases must
 upgrade before using a shared `config.json` that contains the key.
 
-A missing command leaves the choice intact. Init reports the corresponding
-`asuite install` command and never installs a tool or registers an MCP server.
+If you explicitly enable a missing tool, init keeps the choice and prints its
+`asuite install` command. It never installs a tool or registers an MCP server.
 Run `ahub doctor` to check for stale guidance, then `ahub init --dry-run` to
 preview a refresh.
 
@@ -1661,15 +1667,15 @@ covers its subdomains; a name that resolves to a loopback or private address is
 refused, and so is plain HTTP. Behind NAT64 with the well-known prefix
 `64:ff9b::/96`, the IPv4 address inside the answer is what counts; the local-use
 prefix `64:ff9b:1::/48` is refused outright, so on a network whose DNS64 uses it
-an IPv4-only host such as github.com is refused too; use `"direct"` there (it is
-removed in 0.13.0). A network-specific NAT64 prefix is not recognised. Every
-refusal is a `network: refused` line in `hub.log`, by host where one is known
+an IPv4-only host such as github.com is refused too. A network-specific NAT64
+prefix is not recognised. Each refusal appears in `hub.log` as a
+`network: refused` line, by host where one is known
 (with the method for plain HTTP, and the error code when a listed host is
 unreachable), never a path, query or header. The default list holds the npm, PyPI, crates.io and Go module
 registries and GitHub's code hosts; set `local.network_allow` in
-`config.local.json` to replace it. `"direct"` keeps the open network of 0.10 and
-earlier until 0.13.0, which removes it; while it is set, `hub.log` and `ahub
-doctor` say so. With network on, commands may also read the public CA
+`config.local.json` to replace it. The deprecated `"direct"` value still grants
+open network access and produces a warning. Use `local.bash_network: true` with
+`local.network_allow` for proxy access. With network on, commands may also read the public CA
 bundles and Python's `certifi/cacert.pem`, which the `*.pem` key deny would
 otherwise hide.
 The allow-default profile of 0.9 and earlier was removed in 0.12.0: a
@@ -1928,15 +1934,17 @@ causal coverage remains unverified. See [the address contract](design/execution-
 
 With AREV enabled, the person or the configured conductor can inspect a public filing
 with `ahub arev <id> show --json`. The result identifies the PR (or `none`), head,
-base, record and ledger revision. `host` previews rotation from installed executables.
+base and record (`null` if absent), plus the ledger revision when available.
+`host` previews rotation from installed executables.
 The actual run also checks availability and cooldowns. `packet` reports the local
 range packet id and counts without showing the diff. `gate` exits nonzero for a
 missing or open gate. Read `held` separately for a review stop.
 
-Use `ahub arev <id> run --head <sha> --base <sha>` to request the normal review.
-It uses the existing slot and attempt limit. `record` takes the same pins and
-`--record <digest>` to apply a result already in AREV through the normal verdict checks.
-A missing record, changed range or active stop cannot grant approval.
+On an unheld `in_review` task, `ahub arev <id> run --head <sha> --base <sha>`
+requests the normal review using the existing slot and attempt limit. Its status
+is `started`, `running`, `recorded` or `attempted`. If the task is still in review
+without a hold, `record` takes the current head and base plus `--record <digest>`
+to apply an existing result through the normal verdict checks.
 
 For an exact acceptance or stop decision, the person uses the
 [one-use instruction forms](specs/2026-12-17-arev-conductor-contract.md) in the
@@ -2152,9 +2160,11 @@ ordinary notice; plan-time overlap and coverage gates are unchanged. The receipt
 keeps one current head, with at most 500 entries and 64 KiB total. This is the
 data slice; the formatted Code panel and memory links follow separately.
 
-`hub_review` takes `coverage {reviewed, skipped}`: in enforce an approval that leaves
-a reviewable path unaccounted is refused, and advise notes the gap in the verdict
-(#520). The hub
+`hub_review` accepts `coverage {reviewed, skipped}` (#520). In `advise` and
+`enforce`, the hub refuses a peer's approval or request for changes that accounts
+for none of a nonempty brief's reviewable paths. `enforce` also refuses approvals
+with any remaining gap. `advise` notes partial gaps unless the approval requires
+full coverage for ledger recording. The hub
 records how each review turned out, per implementer, reviewer and class:
 approved; caught (changes were requested and the owner's redo was approved);
 contradicted (within `tasks.contradiction_window_days`, default 7, work on the same file or symbol failed its check
@@ -2346,14 +2356,13 @@ One configured conductor can carry a piece of work from a milestone to a closed 
    ahub sdlc plan-review 1 1 'scope checked' --review full --reviewers 1 --ci full
    ```
 
-5. After the owner files the work, start the review and read its result. `show` prints every pin the next commands need.
+5. Filing starts the review. Inspect the automatic attempt first.
 
    ```text
-   ahub arev 1 run --head <sha> --base <sha>
    ahub arev 1 show --json
    ```
 
-   The hub applies the record to the board when the reviewer ends. If the task is still in review although `show` has a record, run `ahub arev 1 record --head <sha> --base <sha> --record <digest>`. That applies the result through the [normal verdict checks](#a-task-and-its-arev-review) and is refused once the task has it.
+   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes. If `show` returns a record and the task is still in review without a hold, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event.
 
 6. Settle an accepted finding, then read the gate. The [AREV command contract](specs/2026-12-17-arev-conductor-contract.md) has the `resolve` and `decide` forms.
 
@@ -2368,7 +2377,7 @@ One configured conductor can carry a piece of work from a milestone to a closed 
    /agent-hub:ahub run specs stamp --apply <digest> product
    ```
 
-`gate` exits 1 while a blocking finding or a review stop is open. Exit 0 says only that the review record is settled. It approves no task and gives no release consent.
+`gate` exits 1 for `absent` or `open` and 0 for `passed`. Check `held` separately for a review stop. Neither result grants task approval or release consent.
 
 The configured conductor sees that a milestone has backlog cards but not which ones, unless it also has the planner role. `ahub roadmap show` then reports them in `withheld`. A planner's view lists them.
 
@@ -2401,8 +2410,8 @@ If a reply was lost, read `show` and the task first, then type the same `arev` c
 
 ## Telemetry: export and report
 
-The hub writes structured events to `.agenthub/state/events.jsonl` alongside
-`hub.log` (schema: `docs/events.md`). They carry ids, routing, sizes, states and
+The hub writes structured events to `events.jsonl` alongside `hub.log` in the
+project's effective state directory (schema in `docs/events.md`). They carry ids, routing, sizes, states and
 token counts, never message bodies or task titles. Both rotate by size (#1546):
 `events.jsonl` in 64 MiB segments with three kept (longer while an open task may
 need one) and `hub.log` at 16 MiB with two kept; every reader reads the segments
@@ -3133,7 +3142,7 @@ These still ask, with the class they always had, and so does anything the classi
 
 Facts the floor needs come from the host, never from the agent: the default branch from the authoritative GitHub remote read the task shell uses (not a local `origin/HEAD`; read at start and at every `action_policy` reload, and unknown until it answers, so every push asks until then), the project's own repository from its `origin`, whether a name is also a local tag, and the branch checked out in the directory. A directory counts only when git proves its top level is the peer's execution root and its `origin` is the project's repository, so a nested clone keeps asking. A fact that is missing, unreadable or unproven keeps the call asking. The policy flag is the only switch: floor facts never widen a policy that did not set `floor`, and a disabled policy asks nothing as before. With the floor on, `publish`, `external-write` and `destroy` ask whatever `always_ask` says: a coarse selector cannot hand the floor's own classes back (`install` still follows `always_ask`).
 
-The floor also reads the checkout's push configuration and gh's default, per call. A plain `git push origin <branch>` keeps asking when `remote.origin.pushurl` or a `url.<base>.pushInsteadOf` rewrite sends it anywhere but the project's own GitHub repository (the effective push URLs are read, every one of them, not the fetch URL), when `push.followTags`, `push.pushOption`, `push.recurseSubmodules`, `remote.origin.push` or `remote.origin.mirror` can add tags, options or refs to it, or when any of those reads fails. An unqualified `gh pr ...` asks for every peer whose shell environment the hub cannot see (Claude, Codex, Kimi, Qwen, Jcode, agy), because a `GH_REPO` exported there would redirect it and the hub cannot read it; only an explicit own `--repo`, `-R` or pull request URL runs. For Pi and the local worker, whose command environment the hub builds, an unqualified call runs only when `origin` is the checkout's only remote, no `gh repo set-default` marker names another repository, and the hub's own environment sets no `GH_REPO`, `GH_HOST` or `GH_ENTERPRISE_TOKEN`; a call that names the project's own repository does not depend on gh's default. A wrapper (`env`, `sudo`, `timeout`, `xargs`, a leading `VAR=value`) takes the floor away from a shell it wraps. A `git fetch`, a test or build run (`bun test`, `bun run build`) or `rg --pre` earlier on the same line also ends the floor for the rest of the line, because it can create tags or run the agent's own code. A `gh pr` call is read option by option: an option's value (a `--body` holding a pull request URL) never selects a repository, and an option the floor does not know asks. One classification reads at most 16 distinct facts through one shared budget (every git read and the project origin query alike), answers an identical read once and answers none after 2.5 s, so a long chain of pushes cannot hold the daemon; past the bound a fact is unknown and the call asks. A command earlier on the same line that can change those facts (`git config`, `git remote`, `git checkout`, `git tag`, `export GH_REPO=...`, `gh repo set-default`, any redirect, a script, an unlisted program) ends the floor for the rest of the line; `git add`, `git commit`, `git status`, `git diff`, `git log`, `git fetch`, `bun test`, `echo` and a push the floor itself allows do not.
+The floor also reads the checkout's push configuration and gh's default, per call. A plain `git push origin <branch>` keeps asking when `remote.origin.pushurl` or a `url.<base>.pushInsteadOf` rewrite sends it anywhere but the project's own GitHub repository (the effective push URLs are read, every one of them, not the fetch URL), when `push.followTags`, `push.pushOption`, `push.recurseSubmodules`, `remote.origin.push` or `remote.origin.mirror` can add tags, options or refs to it, or when any of those reads fails. An unqualified `gh pr ...` asks for every peer whose shell environment the hub cannot see (Claude, Codex, Kimi, Qwen, Jcode, agy), because a `GH_REPO` exported there would redirect it and the hub cannot read it; only an explicit own `--repo`, `-R` or pull request URL runs. For Pi and the local worker, whose command environment the hub builds, an unqualified call runs only when `origin` is the checkout's only remote, no `gh repo set-default` marker names another repository, and the hub's own environment sets no `GH_REPO`, `GH_HOST` or `GH_ENTERPRISE_TOKEN`; a call that names the project's own repository does not depend on gh's default. A wrapper (`env`, `sudo`, `timeout`, `xargs`, a leading `VAR=value`) takes the floor away from a shell it wraps. A `git fetch`, a test or build run (`bun test`, `bun run build`) or `rg --pre` earlier on the same line also ends the floor for the rest of the line, because it can create tags or run the agent's own code. A `gh pr` call is read option by option: an option's value (a `--body` holding a pull request URL) never selects a repository, and an option the floor does not know asks. One classification reads at most 16 distinct facts through one shared budget (every git read and the project origin query alike), answers an identical read once and answers none after 2.5 s, so a long chain of pushes cannot hold the daemon; past the bound a fact is unknown and the call asks. A command earlier on the same line that can change those facts (`git config`, `git remote`, `git checkout`, `git tag`, `export GH_REPO=...`, `gh repo set-default`, any redirect, a script, an unlisted program) ends the floor for the rest of the line; `git add`, `git commit`, `git status`, `git diff`, `git log`, `echo` and a push the floor itself allows do not.
 
 Where the hub cannot see a call first (Codex in `never-ask`, Kimi in `auto`, Jcode, a session without the hub hook), the floor cannot be enforced by the hub. `ahub status` says so on that peer's action policy row, with `floor on:` and the structural guards the floor rests on, which the hub names and has not verified: GitHub branch protection on the default branch (force push, default-branch and tag pushes), release only through `ahub sdlc authorize-release` and the OIDC tag workflow (`gh release`, release tags), and the peer's native sandbox (deletion outside the project, writes to another repository). A missing guard is for the person to report. Status marks the floor as a weakening on every policy row (`attention`), like any other policy that asks less.
 
@@ -4020,11 +4029,11 @@ Instances, the review and approval blocks and the lifecycle can be edited withou
 1. **Registry settings** (everything above) are unchanged.
 2. **Structural keys**, editable in the console and in a dashboard settings session:
    - `instances.<id>` with `kind`, `roles`, `start_mode`, `review_mode`, `readOnly`, `worktree` and `permission_mode`, in `config.local.json` (`review_scope` is tier 3 and not editable here);
-   - `review.adaptive`, `review.min_reviews`, `review.pool`, `review.rerotate`, `review.same_family`, `snapshots.keep`, `approvals.timeout_s` and `context.gate`, in `config.local.json`;
+   - `review.adaptive`, `review.min_reviews`, `review.pool`, `review.rerotate`, `review.same_family`, `snapshots.keep`, `approvals.timeout_s`, `context.gate`, `specs.enabled`, `specs.review`, `specs.roots`, `specs.stamps_file`, the whole `research.runners` block, `upgrade.bridge_window_days` and `upgrade.bridge_window_min` in `config.local.json`.
    - `mode` and `required_checks` in `.agenthub/sdlc.toml`. Only those two lines change: comments and every other table stay as written, and a layout the editor cannot change faithfully (a key repeated, or one inside a multi-line string) is refused with its own reason.
 
    `roster.*`, `tasks.wip_limits.*`, `permission_modes`, `peers` and the rest of the registry keep their own `ahub settings set` path.
-3. **Executable and secret-locating keys** are console only: the rest of `NEVER_EDITABLE` (`kimi_cmd`, `jcode_cmd`, `codex_bin`, `pi.cmd`, `checks`, `mlx`, `omniroute`, `terminal`, `schedules`, `folder_triggers`, `corpus`, `rooms`, `local.doc_read`, `local.web_fetch`, `adapters`, `adapter_modules` and the like) and the Jcode instance fields `jcode_home`, `provider`, `model` and `provider_profile`. The console shows "this runs code with the daemon's rights, or chooses where secrets are read from" and writes only when the key's exact name is typed, one key at a time; `--yes` never confirms one. The dashboard lists each of them with the console command that changes it and nothing else: no value, no path, no input. A forged dashboard request for one is refused by the hub.
+3. **Executable and secret-locating keys** are console only: the rest of `NEVER_EDITABLE` (`kimi_cmd`, `jcode_cmd`, `codex_bin`, `pi.cmd`, `checks`, `mlx`, `omniroute`, `terminal`, `schedules`, `folder_triggers`, `corpus`, `rooms`, `local.doc_read`, `local.web_fetch`, `adapters`, `adapter_modules` and the like) and the instance fields `jcode_home`, `jcode_mcp_allow`, `provider`, `model`, `provider_profile` and `review_scope`. The console shows "this runs code with the daemon's rights, or chooses where secrets are read from" and writes only when the key's exact name is typed, one key at a time; `--yes` never confirms one. The dashboard lists each of them with the console command that changes it and nothing else: no value, no path, no input. A forged dashboard request for one is refused by the hub.
 
 In the console (`ahub console`, Settings tab `6`): `c` asks what to edit (`1` an instance, `2` the lifecycle, `3` another key), asks each field, shows the hub's diff or its loader reason, asks for a reason, then `y`. Esc cancels at any step, and pasted text never confirms. `R` appears while a restart is pending and prefills `restart`; the command still asks its own `y`. In the dashboard, open `ahub ui --settings`: the Structure group has the same forms; outside a settings session it is read only.
 
@@ -4039,7 +4048,7 @@ Rules:
 - A missing `start_mode` on the fresh `codex-review` reviewer shows the loader's reason (`fresh requires reviewer-only roles, headless mode ...`), names the field and writes nothing.
 - The edit carries the revision (a sha256, or `absent`) of the file it was read from. The hub checks it when it plans the edit and again immediately before it writes, so a file changed on disk since is refused with a hint to reload and review again.
 - The previous file is kept in `<state dir>/config-backups/` (the newest five of each file; `ahub settings backups` lists them) and the new one replaces it atomically. A `config.local.json` that git tracks is never written. Unknown fields and unknown keys are refused by name, never dropped.
-- A whole instance that holds a native home, account or model (`jcode_home`, `provider`, `model`, `provider_profile`) is tier 3 to remove or replace, so a dashboard can neither see nor delete those values; an existing instance changes leaf by leaf (`instances.<id>.<field>`), and `clear` removes one field. A preview or write shows a tier 3 value only as `(set)`, and a write changes exactly one tier 3 key, counting the keys the file adds (removing two Jcode instances is two writes, each confirmed by its own typed name). The audit record gives a tier 3 key no value hash at all, because a model or provider name is easy to recover from an unsalted hash; the file revisions bind the change instead. An instance already in `config.local.json` is changed leaf by leaf even before a restart has started it. If `.agenthub` or `config.local.json` is a symlink, the Settings view reports its revision as `unavailable` and no edit is planned. An edit of `sdlc.toml` keeps the file's own line endings.
+- Removing or replacing an instance containing any tier 3 field requires tier 3 confirmation. The dashboard cannot reveal or delete those values. An existing instance changes leaf by leaf (`instances.<id>.<field>`), and `clear` removes one field. A preview or write shows a tier 3 value only as `(set)`, and a write changes exactly one tier 3 key, counting the keys the file adds (removing two Jcode instances is two writes, each confirmed by its own typed name). The audit record gives a tier 3 key no value hash at all, because a model or provider name is easy to recover from an unsalted hash; the file revisions bind the change instead. An instance already in `config.local.json` is changed leaf by leaf even before a restart has started it. If `.agenthub` or `config.local.json` is a symlink, the Settings view reports its revision as `unavailable` and no edit is planned. An edit of `sdlc.toml` keeps the file's own line endings.
 - Every write records a `config_edit` event: the file, each key path with a short hash of its value before and after (never a value), the file revisions before and after, the tier, the source (`dashboard` or `terminal`) and `by: person`. The notice and `hub.log` name key paths only.
 - A changed instance declaration is restart-bound: it is listed as `pending restart` (`instances`) and takes effect at the next hub start. A changed `sdlc.toml` is read once at start and is listed as `sdlc.mode` or `sdlc.required_checks` until the running hub holds the same value. `review`, `snapshots`, `approvals` and `context.gate` publish through the one reload path, one key at a time.
 - Person only: an agent shell or a hub tool cannot apply an edit (`ahub settings edit` is a console command in the identity gate, and `config_edit_apply` answers only the console role). Since #2245 the preview is open to an agent session: `ahub settings edit <file> set <path> <json> --preview` reads `config_edit_get` and `config_edit_preview` under the public read fence, prints the same lines a write would, and returns before the confirmation; a tier 3 value stays masked as `(set)`. Recovery or shutdown holds every edit.
@@ -4078,8 +4087,9 @@ off|report|require` sets `specs.review`. Both are rows of the init settings
 table: on an existing project an explicit flag shows as one old -> new row in
 `--dry-run`, a flag equal to the current value is a no-op, and a plain `ahub
 init` follows the project's `specs.enabled` (on unless the project set it to false):
-it adds or refreshes the block when specs are on and removes it when they are off. Text outside
-the markers is never touched. A block with only one of its two markers is
+it adds or refreshes the block when specs are on and removes it when they are off.
+The specs update preserves text outside its markers. Init also refreshes the
+other managed blocks. A block with only one of its two markers is
 refused, naming the cause, and nothing is written.
 
 Run `ahub specs stamp-plan <id-or-document...>` to preview the full HEAD, each
@@ -4199,8 +4209,9 @@ neither.
      `{cwd}` are replaced too. Examples:
      `["tmux", "new-window", "-n", "{title}", "{command}"]`,
      `["wezterm", "start", "--cwd", "{cwd}", "--", "sh", "-c", "{command}"]`.
-     Only a config file nobody committed may set it, and it is not a setting
-     the dashboard or `ahub settings` can write. It is read at hub start.
+     Set `terminal.open` in untracked `config.local.json`. With `ahub settings edit`,
+     the person must type the key name to confirm it. The dashboard and
+     `ahub settings set` cannot write it. It is read at hub start.
      `{command}` is quoted for a POSIX shell; `{title}` and `{cwd}` are raw,
      so give each an argv element of its own.
   2. Orca, when the hub runs in an Orca worktree or an earlier `ahub <peer>`
@@ -4832,9 +4843,8 @@ mv .agenthub/archive/state-<UTC time> .agenthub/state
 ahub up
 ```
 
-Only a person runs `ahub reset`: an agent shell is refused before anything
-happens, as for `kill`, `restart` and `upgrade`. It is refused, with nothing
-changed:
+Only the person runs `ahub reset`. As with `kill`, an agent shell is refused
+before anything happens. The conditions below also prevent a reset.
 
 - while an upgrade or recovery operation is open (the machine's recovery lock,
   or a running hub that reports an unreleased recovery);
@@ -4874,9 +4884,10 @@ deleted while they were stopped mid-shutdown, are found with:
 ahub doctor --orphans
 ```
 
-It lists registrations whose project root is gone, with any live process
-candidates (the registry claim, the state manifest, the legacy pid file).
-To stop them:
+It lists registrations whose project root is gone. In the person's terminal it
+checks for live process candidates using the registry claim, state manifest and
+legacy pid file. An agent-shell preview skips that check (`pids: null`,
+`pidsRead: false`). To stop confirmed orphans, run
 
 ```bash
 ahub doctor --orphans --kill
@@ -4886,29 +4897,30 @@ ahub doctor --orphans --kill
 that project's hub daemon exactly (the argument after `--project` must equal
 the registered root); a bare, reused, or merely prefix-matching PID is never
 killed.
-Rows without a live process are stale registrations; forget them with
-`ahub projects remove <id>`.
+Only a probed row with no live candidates indicates a stale registration.
+Forget it with `ahub projects remove <id>`.
 
 ## Agent CLI versions
 
-Agent CLIs update themselves often, and a hub release cannot follow every one. One policy decides each gated CLI: the Codex and Kimi fresh reviewers, the headless Claude implementer, Jcode, agy, Qwen and Pi (#691, #847). Qwen has two entries: `qwen` for headless ACP and `qwen-dual` for the dual-output TUI (#286).
+Agent CLIs update themselves often, and a hub release cannot follow every one. One policy decides each gated CLI: the Codex and Kimi fresh reviewers, the headless Claude implementer, Jcode, agy, Qwen and Pi (#691, #847). Qwen has three entries, `qwen` for headless ACP, `qwen-dual` for the dual-output TUI (#286) and `qwen-capabilities` for skill listings.
 
 - `ahub agents [--json]` lists each gated CLI with its version, verdict and verified versions.
   - **verified:** a receipt exists.
   - **in-line:** untested, inside the compatible line that a contract gate (Jcode, agy) declares; it starts with a note.
   - **trusted:** you accepted this exact version on this machine.
   - **refused:** the reason names the installed and verified versions and the command that admits it.
-  - **unknown:** the CLI is not on PATH, or its version could not be read.
+  - **unknown:** a gated CLI is missing or its version could not be read.
+  - **observed:** a watch-only entry, even when its version is unknown. It never blocks launch or triggers local planner notices or cards.
 - `ahub agents trust <id> <version>` accepts one untested version on this machine (`~/.agenthub/agent-compat.json`); `--revoke` undoes it. Only the person can run it; agent shells are refused.
   - For the reviewers, trust lifts only the version pin. The MCP inventory, Apps/plugins/hooks readback, sandbox denial fixtures and binary fence still run before every child, and a failed leg still refuses.
   - What trust cannot prove is printed when you trust.
 - `ahub doctor` shows one line for each installed CLI that is not on a verified version.
-- A daily workflow (`.github/workflows/agent-compat.yml`) runs `scripts/agent-compat-watch.ts`, which reads the latest published version of every gated CLI that has a public source: the npm packages `@anthropic-ai/claude-code`, `@openai/codex`, `@moonshot-ai/kimi-code`, `@qwen-code/qwen-code` (for both `qwen` and `qwen-dual`) and `@earendil-works/pi-coding-agent` (for `pi`, since #847 gave it a COMPAT entry), and the GitHub releases of Jcode. agy has no public source, so its row reads "no public source; local drift only" and is never a failure. Every COMPAT entry names the receipt to repeat (`receipt`), and a test requires that file to exist and the entry to have a watcher source. A version that cannot be read reads as unknown, not as a crash. The workflow keeps one `agent-compat` issue current while a source is ahead and closes it when none is.
+- A daily workflow (`.github/workflows/agent-compat.yml`) runs `scripts/agent-compat-watch.ts`, which reads the latest published version of every watched CLI with a public source, including the npm packages `@anthropic-ai/claude-code`, `@openai/codex`, `@moonshot-ai/kimi-code`, `@qwen-code/qwen-code` (for all three Qwen entries) and `@earendil-works/pi-coding-agent` (for `pi`, since #847 gave it a COMPAT entry), and the GitHub releases of Jcode and Orca. agy has no public source, so its row reads "no public source; local drift only" and is never a failure. Every COMPAT entry names the receipt to repeat (`receipt`), and a test requires that file to exist and the entry to have a watcher source. An unreadable public source reports `unknown`. The workflow keeps the `agent-compat` issue open while a public source is ahead or unreadable. Only known versions enter the candidate matrix. See `SOURCES` in `scripts/compat-sources.ts`.
   - **Verified versions awaiting release (#2473).** The daily #888 report compares each CLI's exact verified versions on main with `plugins/agent-hub/compat.json` at the latest published GitHub release tag. A compatibility range or an install reference alone does not count as verification. An unreadable or invalid release table gives an unknown result. A person must authorize a patch release to deliver the listed versions. The report creates no release, tag or release PR. These rows do not open the tracker, select candidates or change trust.
   - **Tracking issue identity (#964):** only the exact title `agent CLI versions ahead of the verified set` identifies the issue; the `agent-compat` label is for people. The workflow reads open issues without filtering by label, then `scripts/agent-compat-issue.ts` selects one valid issue number or confirmed absence. Multiple exact-title matches fail with their issue numbers before any label or issue write. A failed read, malformed inventory or full 1000-issue result also stops without mutation. With no match, an ahead report creates the tracker and an all-verified report does nothing; unrelated labelled issues and their bodies are never selected.
   - **Maintenance loop (#843):** the daily upstream watch is the trigger; `ahub doctor` is the local drift notice for versions installed on a machine, and the hub itself tells the planner (below). The planner files one receipt task per (id, version): the implementer repeats the procedure in the entry's last `docs/verification/` receipt, writes a new one, and adds the version to `verified` in that same PR; the next release ships the bump. A person's `ahub agents trust` stays the stopgap that keeps a machine running meanwhile, and the person may revoke it once the bump lands.
   - **Local drift notice (#843 AC3):** at hub start and once a day the daemon reads each gated CLI's installed version with the probe `ahub agents` uses (no network, no install). For every installed CLI on a version that is not `verified` (in-line, trusted or refused) the effective planner gets one notice per (id, version): the id, the version, the state and the last receipt path, nothing the CLI printed. A CLI that is not installed, or whose version cannot be read, is not drift. The marker is kept per (id, version, planner) in `hub.db` (`agent_drift_notices`), so a restart repeats nothing, a planner whose notice could not be queued (or who joins later) is retried alone without telling the others again, and a new version is a new notice; with no rostered planner nothing is recorded. `ahub status` shows one `agent CLI drift` attention line per drifted id until the installed version is verified. A trust recorded or revoked with `ahub agents trust` shows in the next status without a restart or a new probe, and sends no new notice (#2141).
-  - **Drift card (#2466 T5):** beside the notice, each daily check files one backlog card per upstream CLI (the four Kimi ids are one card), unaccepted, for a rostered planner. The card names the ids, versions, states and last receipt paths, built from those values only, and points to issue #888 for the CI result. Its first lines are its durable key (`Agent drift key:` and `Agent drift versions:`), so a repeat check or a restart files no second card. The board cannot edit a card's text, so a newer version supersedes: an untouched old card is withdrawn by the hub and a new one names the new versions. A card is untouched while it is in the backlog and only the hub ever wrote to it; a started, reserved, edited or finished card is left alone and blocks a second one. A version that became verified, or a CLI that is no longer installed, withdraws only an untouched card. A card a person cancelled is not filed again for the same versions. With no rostered planner nothing is filed. In the source project a CLI whose installed version could not be read keeps its card as it is, and no card is filed or withdrawn while recovery, shutdown or a storage fault holds board writes. The card starts, assigns and accepts nothing and changes no trust, and the planner notice stays. Only the agent-hub source project files it (#2633): in any other project the check files none and withdraws every untouched card whatever the probe read and with or without a rostered planner (the holds above still apply). A root whose ownership cannot be read changes nothing: a `package.json` that is unreadable, not valid UTF-8 or JSON, not an object, or larger than 1 MiB, or an unreadable `src/adapters/compat.ts`, files and withdraws nothing. A valid manifest up to 1 MiB answers by its name. Outside the source project the withdrawal runs before the version check (#2646), which can be slow, and until the first withdrawal of a hub start has ended planners are not told about untouched drift cards (a touched card, or any other backlog card, is announced as usual). While that first withdrawal is still owed, the main tick retries it after a hold or a newer command interrupted it, without waiting for the version check and without starting a second one. Once it has ended the tick retries nothing: each later check does its own withdrawal before its version check. A failed cancellation (not a hold) or a sweep that finds the source project or an unreadable root releases the notices, and a hold by recovery, shutdown or a storage fault keeps them until it ends.
+  - **Drift card (#2466 T5):** beside the notice, each daily check files one backlog card per upstream CLI (`kimi-review`, `kimi-tui` and `kimi-capabilities` share a card when they drift, and `kimi-acp` is watch-only), unaccepted, for a rostered planner. The card names the ids, versions, states and last receipt paths, built from those values only, and points to issue #888 for the CI result. Its first lines are its durable key (`Agent drift key:` and `Agent drift versions:`), so a repeat check or a restart files no second card. The board cannot edit a card's text, so a newer version supersedes: an untouched old card is withdrawn by the hub and a new one names the new versions. A card is untouched while it is in the backlog and only the hub ever wrote to it. A touched open card blocks a second one for that CLI. A version that became verified, or a CLI that is no longer installed, withdraws only an untouched card. A finished or person-cancelled card suppresses only the same versions. A card the hub withdrew can return. With no rostered planner nothing is filed. In the source project a CLI whose installed version could not be read keeps its card as it is, and no card is filed or withdrawn while recovery, shutdown or a storage fault holds board writes. The card starts, assigns and accepts nothing and changes no trust, and the planner notice stays. Only the agent-hub source project files it (#2633): in any other project the check files none and withdraws every untouched card whatever the probe read and with or without a rostered planner (the holds above still apply). A root whose ownership cannot be read changes nothing: a `package.json` that is unreadable, not valid UTF-8 or JSON, not an object, or larger than 1 MiB, or an unreadable `src/adapters/compat.ts`, files and withdraws nothing. The source root needs a `package.json` naming `@staix/agent-hub` and a readable regular `src/adapters/compat.ts`. A missing manifest, a different package name or a missing compatibility file identifies another project. Outside the source project the withdrawal runs before the version check (#2646), which can be slow, and until the first withdrawal of a hub start has ended planners are not told about untouched drift cards (a touched card, or any other backlog card, is announced as usual). While that first withdrawal is still owed, the main tick retries it after a hold or a newer command interrupted it, without waiting for the version check and without starting a second one. Once it has ended the tick retries nothing: each later check does its own withdrawal before its version check. A failed cancellation (not a hold) or a sweep that finds the source project or an unreadable root releases the notices, and a hold by recovery, shutdown or a storage fault keeps them until it ends.
 
 ### Qwen 0.27.0 receipt attempt (#849)
 
@@ -5317,13 +5329,14 @@ closes no terminal, touches no peer and records no recovery operation. The next
 `ahub up` with a CLI at that version or later starts the new runtime; an older
 CLI refuses with `this project runs X`. A project that reads as anything but a
 positive `stopped` (unknown, unavailable, starting, stopping, incompatible) is
-never retargeted, and a hub that starts between planning and the write is refused
-and never written over: the write rechecks the registry claim, the control
-manifest, the recovery hold, the restart snapshot and the recorded selection
-under the lock. These refuse and name their next step: a stopped project that
-holds an unreleased or unreadable restart snapshot, a missing project, a root
-that is not initialized, an unreadable or Git-tracked `runtime.json`, and a
-project under a recovery hold. The retarget is the person's choice of which code
+never retargeted. Under the lock the write stops for a changed registration,
+a live or uncertain registry or control claim, a new restart snapshot, a recovery
+hold or a changed runtime selection. A hub starting with an unchanged pending
+selection may still be invisible until it claims the registry or publishes a
+control manifest. Avoid starting the hub during retargeting. The command also
+refuses and reports a next step for an unreleased or unreadable restart
+snapshot, a missing or uninitialized project, an unreadable or Git-tracked
+`runtime.json` or a recovery hold. The retarget is the person's choice of which code
 runs next, so a conductor or a `--live-test` delegation is refused.
 
 `ahub upgrade --all-stopped --to <version>` covers every registered project that
@@ -5388,7 +5401,7 @@ record/capture requires inspection or restoration.
 Archiving the record deliberately resets first-use selection; archived copies
 are not active pruning references.
 
-Entries the worker never touches (bare coordinator sources, registry installs, unknown layouts) are the person's to inspect and remove (#1781). `ahub releases list [--json]` classifies each entry under `$AGENTHUB_HOME/releases` as `capture` (source directory or executable file), `coordinator-source`, `registry-install` or `unknown`, with version, digest, size and what refers to it: a registered project's `runtime.json`, a recovery receipt, the live manager, a running process or the CLI itself. `ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]` previews the removable set and removes nothing without `--apply`. An entry changed within the last hour is kept unless `--older-than 0` is given, because an upgrade or a stage writes its source before its receipt or `runtime.json` exists. With `--apply`, every entry is rechecked immediately before it moves, under the registry writer lock the worker uses, and then removed through a reserved `.runtime-prune-` quarantine name. It reads references through the worker's own observation, so an unreadable registry, project state directory, recovery directory or process table keeps every entry and prints the cause and the next step; `unknown` entries and symlinks are listed and never removed, and a legacy install that holds one (a leftover `.runtime-prune-*` quarantine, a symlinked source, a referenced capture) is kept whole. Executable captures must match their SHA-256 filename. Each entry's identity and layout are compared again under the lock, so a changed entry is skipped. If deleting a quarantined entry fails, the command names the `releases/.runtime-prune-*` path and `ahub doctor` reports it; delete it by hand. Both commands are the person's own: an agent session is refused.
+Entries the worker never touches (bare coordinator sources, registry installs, unknown layouts) are the person's to inspect and remove (#1781). `ahub releases list [--json]` classifies each entry under `$AGENTHUB_HOME/releases` as `capture` (source directory or executable file), `coordinator-source`, `registry-install` or `unknown`, with version, digest, size and what refers to it: a registered project's `runtime.json`, a recovery receipt, the live manager, a running process or the CLI itself. `ahub releases prune [--kind <capture|coordinator-source|registry-install>] [--older-than <days>] [--apply] [--json]` previews the removable set and removes nothing without `--apply`. An entry changed within the last hour is kept unless `--older-than 0` is given, because an upgrade or a stage writes its source before its receipt or `runtime.json` exists. With `--apply`, every entry is rechecked immediately before it moves, under the registry writer lock the worker uses, and then removed through a reserved `.runtime-prune-` quarantine name. It reads references through the worker's own observation, so an unreadable registry, project state directory, recovery directory or process table keeps every entry and prints the cause and the next step; `unknown` entries and symlinks are listed and never removed, and a legacy install that holds one (a leftover `.runtime-prune-*` quarantine, a symlinked source, a referenced capture) is kept whole. Executable captures must match their SHA-256 filename. Each entry's identity and layout are compared again under the lock, so a changed entry is skipped. If deleting a quarantined entry fails, the command names the `releases/.runtime-prune-*` path and `ahub doctor` reports it; delete it by hand. Only the person can list releases or apply a prune. Any agent session can preview `ahub releases prune`. That preview skips the process table (`processTableSkipped`), so a running process may still hold a candidate. Apply rechecks references, including running processes.
 
 A scoped upgrade leaves the global CLI and shared Claude plugin unchanged.
 Update the CLI separately with `asuite update ahub` for Suite, `dot ai family update ahub` for dotfiles or `bun add --global @staix/agent-hub@<version>` for standalone Bun.
@@ -5402,7 +5415,7 @@ or the plugin is older than the daemon it installed (#1179). It prints nothing w
 | Runtime | Control protocol window | Legacy status field |
 | --- | --- | --- |
 | 0.12.20 through 0.25.0 | 16 only | `protocol: 16` |
-| 0.26.0 through 0.47.0 | 16 through 17 | `protocol: 16`, `protocolMin: 16`, `protocolMax: 17` |
+| 0.26.0 through the latest protocol-17 release below | 16 through 17 (default window) | `protocol: 16`, `protocolMin: 16`, `protocolMax: 17` |
 
 New clients choose the highest common protocol. The default window is 16
 through 17, so the published protocol-16 client and bridge remain usable.
@@ -5848,10 +5861,11 @@ and the command is printed on stderr first. The `recovery` commands take the
 operation that holds the selected project's lock (or a legacy machine hold) when
 the id is left out, and report no operation when neither exists.
 
-The coordinator commits only once the source is quiet: no turn running, no
-approval pending, no completion check queued or running. It waits up to 10
-minutes and then aborts, leaving the source running; upgrade between long
-checks. A 0.8.x or older source does not report completion checks or console
+A kept session's busy turn does not block the source commit. Other busy peers,
+pending approvals and queued or running completion checks must settle first.
+After 10 minutes the coordinator aborts preparation, leaves the source running
+and marks the operation blocked. Upgrade between long checks. A 0.8.x or older
+source does not report completion checks or console
 task commands in flight, so the coordinator cannot wait for them. Before
 `--yes`, for each task whose check `hub.log` reported as "queued or running",
 wait until `ahub task show <id>` has `check passed`, `check failed` or `check
@@ -5887,14 +5901,13 @@ Pi's commands reach the network only through the hub's egress proxy, to the
 hosts in `local.network_allow` (package registries and GitHub's code hosts by
 default). `local.network_allow` is machine-local and replaces the default list:
 a project that needs another host sets it in `config.local.json` with the
-defaults it still needs. `"direct"` keeps the open network of 0.10.0 until
-0.13.0. Each command gets a temp dir of its own, and under deny-default the
-shared temp dirs are closed.
+defaults it still needs. Each command gets a temp directory of its own.
+Under deny-default the shared temp directories are closed.
 
 0.12.0 removes `local.sandbox: "allow-default"`: a project that still sets it
 runs under the deny-default sandbox, and `hub.log` and `ahub doctor` say so.
-`local.bash_network: "direct"` still works until 0.13.0, and both name it while
-it is set.
+The deprecated `local.bash_network: "direct"` still grants open network access
+and produces a warning. Use `true` with `local.network_allow` for proxy access.
 
 0.12.22 closes the name `.git` to the local worker's and Pi's commands at any
 depth: `git init`, `git clone` and `git worktree add` no longer run inside the
@@ -5910,34 +5923,38 @@ A lost commit or start reply is reconciled against the actual daemon identity,
 package digest, terminal binding, and phase receipt. An uncertain terminal
 creation is never repeated blindly. Recovery retains the first-party memory package and its reviewed runtime dependencies, and includes their identities and reviewed assets in the digest. Agent-mem can declare the hub's exact `@staix/cli-output` pin and exact `X.Y.Z` pins for `@staix/mcp-stdio` and `@staix/agent-hosts`. Each declared dependency must be a real sibling beside agent-mem, with the matching name and version and no dependencies or nested `node_modules`. Recovery refuses missing, symlinked or changed retained dependencies instead of resolving a mutable ancestor or global installation. It does not copy the full dependency tree.
 
-After creating a managed terminal, the coordinator saves its exact handle, incarnation and worktree before waiting up to 600 seconds (10 minutes) for authenticated attachment to the expected target hub and conversation. A pending or failed creation receipt also waits when the current target has a verified live launcher; its saved binding retains the pending/failed origin across interruption. An idle terminal alone is not attachment proof: after idle, the coordinator re-reads the launch record and Orca's identity every second within the same bound, until the terminal maps to the expected session or contradicts it (#599). Without a current launch record, a confirmed-ended row for another terminal and an attached session still reporting no id keep the chosen terminal waiting within the same bound; a late matching record continues that wait. Live replacement and unreadable records still block. Only non-offline session ids count, and older-instance launchers are checked before declaring a launch gone. Timeout retains the binding and diagnostic receipt; resume waits on that same binding rather than opening a duplicate.
+After creating a managed terminal, the coordinator saves its exact handle, incarnation and worktree before waiting for authenticated attachment to the expected target hub and conversation. The wait defaults to 600 seconds (`recovery.reconnect_wait_s`). A pending or failed creation receipt also waits when the current target has a verified live launcher; its saved binding retains the pending/failed origin across interruption. An idle terminal alone is not attachment proof: after idle, the coordinator re-reads the launch record and Orca's identity every second within the same bound, until the terminal maps to the expected session or contradicts it (#599). Without a current launch record, a confirmed-ended row for another terminal and an attached session still reporting no id keep the chosen terminal waiting within the same bound; a late matching record continues that wait. Live replacement and unreadable records still block. Only non-offline session ids count, and older-instance launchers are checked before declaring a launch gone. Timeout retains the binding and diagnostic receipt; resume waits on that same binding rather than opening a duplicate.
 
-The wait checks the selected launcher's signed identity on each poll. When that exact launcher exits and the target confirms no session or other live launcher, a pending-origin wait (including a new terminal) records failure and offers the failed-restoration choices, including fresh-session for Codex or Claude. A failed-origin wait returns to its existing retry path. A replacement terminal, missing or unreadable launcher identity, unreadable target or different attached conversation blocks without treating unknown as gone. Success clears the waiting origin and preserves exact terminal/session revalidation. A launcher from an older target instance still blocks without another terminal. The 10-minute limit matches terminal creation readiness; terminal idle can precede native resume and MCP handshake completion. The zero-turn Claude exception still applies only when no original transcript exists. If Claude shows its development-channel confirmation screen, confirm it in
+The wait checks the selected launcher's signed identity on each poll. When that exact launcher exits and the target confirms no session or other live launcher, a pending-origin wait (including a new terminal) records failure and offers the failed-restoration choices, including fresh-session for Codex or Claude. A failed-origin wait returns to its existing retry path. A replacement terminal, missing or unreadable launcher identity, unreadable target or different attached conversation blocks without treating unknown as gone. Success clears the waiting origin and preserves exact terminal/session revalidation. A launcher from an older target instance still blocks without another terminal. A terminal can become idle before native resume and the MCP handshake finish. The zero-turn Claude exception still applies only when no original transcript exists. If Claude shows its development-channel confirmation screen, confirm it in
 the captured terminal, then run `ahub recovery resume <operation-id>`; resume must not open a duplicate terminal.
 Kimi and local sessions may start fresh with preserved routing and task context.
 A Claude session that never persisted a transcript (zero turns) also starts fresh:
 there is nothing to resume, so the upgrade accepts the new session id; a session
 with a transcript must come back with its original id.
-A Claude session that `ahub claude` did not launch in a recorded Orca terminal
-(a plain `claude`, or one whose launcher has ended) is planned as
-reconnect-only: the plan lists it under `reconnectOnly`, and the command prints
-`<project>: claude is reconnect-only` on stderr. Nothing in its terminal is
-closed or relaunched, a `claude-session.json` left by an earlier launch is never
-used as its target, and the plan does not show that record's id. Its plugin
-reconnects to the new hub by itself (the coordinator waits up to 90 seconds) and
-keeps the plugin version it started with until that Claude session restarts.
-The target release must read recovery waivers; staging refuses one that does
-not, before any runtime changes. Across a control-protocol change it cannot
-reconnect; the plan then names a
-blocker: end the session, or relaunch it with `ahub claude` in Orca, and make a
-new plan. A refused `--yes`, and every dry-run, prints each blocker on its own
-`ahub: blocker:` line before the final one.
-Previously stopped projects stay stopped; only the reviewed running projects
-are upgraded.
+The planner first checks whether Claude can stay attached. If there is no live
+recorded `ahub claude` launcher, it can mark the session `reconnectOnly` when
+it detects no session contract change and the plugin protocol overlaps the
+supported range. An unreadable launcher record, a detected contract change or
+an unknown or incompatible plugin protocol blocks that fallback. Follow the
+blocker's next step, then make a new plan.
+
+For a reconnect-only session the hub leaves the terminal open and ignores old
+`claude-session.json` records. Its plugin reconnects to the new hub and keeps
+its version until Claude restarts. The reconnect wait for unmanaged and kept
+Claude sessions defaults to 90 seconds (`recovery.unmanaged_reconnect_wait_s`).
+The target release must read recovery waivers. Staging refuses an incompatible
+target before any runtime changes.
+
+Text plans show reconnects and blockers in their rows. With `--json`, warnings
+and `ahub: blocker:` lines go to stderr.
+
+Stopped projects stay stopped. An explicit upgrade of a stopped project only
+retargets its runtime selection. A dry run may populate the verified package
+cache without changing runtime selections, installed global tools, plugins,
+daemons or terminals.
 
 Do not run an upgrade with an incompatible active protocol, an unverified
-terminal binding, or an unresolved operation lock. Dry-run performs no package,
-plugin, daemon, or terminal mutation.
+terminal binding or an unresolved operation lock.
 
 ### Interactive upgrade
 
@@ -6079,9 +6096,9 @@ the dry run of `ahub reset` or `ahub reset --all`, and applies it with `--yes`
 only after a second confirmation. While an operation holds the lock it refuses,
 as `ahub reset` does.
 
-Ending a peer's running turn is not part of these screens: finish or interrupt
-it in that peer's terminal, answer approvals with `ahub permit` or the console,
-or cancel and upgrade later.
+Ending an agent with `[k]` can cut a running turn. To preserve the turn, let
+it finish first. Answer approvals with `ahub permit` or the console, or cancel
+and upgrade later.
 
 Terminal recovery records a launch only after that native session owns the peer
 (#482). Capturing an Orca terminal or receiving `start: ok` creates only a pending
@@ -6138,14 +6155,13 @@ yet (every error of `resume` ends with the same list). `resume` is left out
 when it can never get past: a source replaced by another instance, or a
 prepared source that stopped before any commit request. It shows no task or
 message text. `resume` does not
-start a second runner while one is alive. Every `next` entry and error names the
-operation's own coordinator, `bun <preserved source>/src/cli/main.js recovery
-...`: in the middle of an upgrade the global `ahub` may still be the older
-release, whose `recovery` lacks these commands. The published 0.12.30 CLI also
-mislabels tagged waiting receipts as done and can hide the fresh-session choice,
-even when its status command exists. Use the printed preserved-source
-coordinator for status, resume and disposition; do not decide from that older
-CLI's receipt display. Copy that command line. When
+start a second runner while one is alive. Copy the command printed in `next`.
+A retained npm coordinator runs through `bun <preserved source>/src/cli/main.js`.
+A retained executable runs directly. Terminal reattachment requires the npm
+coordinator. The global `ahub` may still be an older release without these
+commands. The published 0.12.30 CLI also mislabels tagged waiting receipts as
+done and can hide the fresh-session choice, even when its status command exists.
+Use the printed command for status, resume and disposition. When
 an older coordinator started the operation, `dispose` is named from the running
 release, which has it. What
 each receipt allows, given what is live, is tabulated in the recovery spec
@@ -6187,7 +6203,8 @@ next actions").
   reconciles a commit that may already have been requested. A busy read while
   that committed source is stopping stays inside the existing shutdown wait.
   A resumed prepared receipt with `commitSent` also polls an unavailable source
-  within the 30-second shutdown bound, including initial database contention,
+  within the shutdown wait (`recovery.shutdown_wait_s`, 30 seconds by default),
+  including initial database contention,
   without sending another commit, re-preparing or closing terminals again. Only
   confirmed `stopped` permits target startup; a replacement instance refuses, and
   expiry retains the prepared receipt and the same operation for another resume.
@@ -6356,12 +6373,12 @@ crash of one is not reported this way.
 - Deliveries that were in flight are in `needs_review` (`ahub queue list`), as
   before. When a peer next attaches, its next delivery starts with a notice that
   lists them by id, sender and task (`[pii]` for a PII task), never their text.
-- Kimi, Pi and the local worker run inside the hub, so they died with it. With
-  `"recovery": { "auto_resume_after_crash": true }` in `.agenthub/config.json` the
-  hub starts them again: Kimi loads its recorded session (ACP `session/load`), Pi
-  resumes its session file, and the local worker starts without its history, on
-  its recorded route (or pinned model). Off by default: the report then says
-  what to start. With `pi.auto_start` on, Pi comes back on its recorded
+- With `"recovery": { "auto_resume_after_crash": true }` in `.agenthub/config.json`,
+  the hub can restart headless Kimi with a recorded ACP session ID (`session/load`),
+  headless Pi with a recorded session file and the local worker without history
+  on its recorded route or pinned model. Auto-resume is off by default. Follow
+  the displayed command for a missing session or a terminal Pi.
+  With `pi.auto_start` on, Pi comes back on its recorded
   headless session whether or not auto-resume is on (it runs on-prem, so this
   spends no cloud quota), and on a fresh session if that fails, keeping the
   recorded backend and model; the report says which. Malformed records in
@@ -7047,12 +7064,13 @@ durable-delivery retries remain the journal's responsibility.
 
 ## Documentation source verification
 
-`docs/verified.json` maps README, every page directly under `docs/` and
-`docs/addons/`, and every agent note to a full source commit and explicit covered paths.
-A stamp records a human check of the cited paths, symbols, numeric limits and
-operational commands. It does not certify live deployment or prove prose
-correctness automatically. Specs, changelogs and the smoke ledger retain their
-own dated evidence and are outside this manifest; so does the retired GSD analysis.
+`docs/verified.json` maps README, the Markdown pages directly under `docs/`
+and `docs/addons/`, and every agent note to a full source commit and explicit
+covered paths. The generated `docs/roadmap.md`, the smoke ledger and the
+retired GSD analysis are excluded. Specs and changelogs also keep their own
+dated evidence. A stamp records a human check of the cited paths, symbols,
+numeric limits and operational commands. It does not certify live deployment
+or prove prose correctness automatically.
 
 `node scripts/check-docs.mjs` also runs in `scripts/check.sh`. Missing manifest
 coverage, unresolved or nonancestor commits, removed source paths and a README
@@ -7115,8 +7133,9 @@ it is never accepted as full-gate evidence. A `timing_runs=20` dispatch runs onl
 test files twenty times on macOS, in its own concurrency group; it does not replace the full gate. Each PR has its own CI concurrency group, so PRs run side by side; within a PR a newer head replaces the older run, pending or in progress (`cancel-in-progress` for pull requests only, #1490); main pushes and dispatches keep queueing every run and are never cancelled. A cancelled run is never a full-gate proof. A draft PR skips the macOS shards and its required `check (macos-latest)` fails with "macOS deferred" until `gh pr ready` starts a run that includes them (#1490). Two groups admitting the same tree at once may run it twice, never a false green (#609). `scripts/check.sh --changed [<base>]` runs every non-test step but only the affected test files, and the full suite when it cannot tell; the full gate stays CI's (#610).
 `scripts/check.sh` runs the suite under `scripts/hang-watch.sh`, which stops it when
 no test result line (`(pass)`, `(fail)`, `(skip)` or `(todo)`) and no test file header
-has appeared for `AHUB_CHECK_QUIET_S` seconds (300 by default, set to 300 in CI), so a
-slow suite that is still passing tests is never cut. `scripts/progress-tee.sh` passes bun's
+has appeared for `AHUB_CHECK_QUIET_S` seconds (300 by default, set to 300 in CI).
+Progress resets only the quiet timer. The total backstop still applies.
+`scripts/progress-tee.sh` passes bun's
 output through unchanged and appends one byte to a progress file for each of those lines;
 the watchdog polls that file's size. On a stop it prints where the run is and the process
 table below it first. `AHUB_CHECK_HANG_S` is the per-suite backstop (2700 s by default).
@@ -7127,7 +7146,7 @@ serial full run (`AHUB_CHECK_SHARDS=1`) and the recorded total in
 the suite starts. To run it serially anyway, set `AHUB_CHECK_HANG_S` explicitly. For hosted CI the limits are set per shard
 (#378, #593, #752, task 516). The macOS leg runs as five shards (#1833) and the Ubuntu leg as six (#548, #1490): `AHUB_CHECK_SHARD=i/n`
 makes `scripts/check.sh` run slice `i` of the full suite through `bun test --shard=i/n --timings=scripts/test-timings.json`, which puts
-every test file in exactly one shard and balances them by the recorded per-file times; shard 1 also runs the docs check, typecheck, role check, bundle freshness and
+every test file in exactly one shard and balances them by the recorded per-file times; shard 1 also runs the docs check, typecheck, compatibility source review, role check, bundle freshness and
 package contents, so each of those runs once per gate, and the others install and test. Each Ubuntu shard runs under a 1500 s backstop inside a 25-minute job
 limit, each macOS shard under an 1800 s backstop inside a 35-minute one (#2643), and its last line is `check: OK (shard i/n)`. The required check `check (macos-latest)` is an aggregator job that passes only when every shard passed (or an
 identical-tree full proof was reused), so branch protection and the reuse proof read the same names as before. A stacked pull request (base not `main`) runs no macOS shard, and its `check (macos-latest)` fails with "macOS shards deferred", naming the base (#1307): GitHub allows 5 macOS jobs at once on this account, and such a PR is rebased and rerun once it targets `main`. A PR retargeted to `main` without a new commit gets its macOS run by a push, or by `gh pr close <n> && gh pr reopen <n>`; `gh run rerun` replays the old base and defers again. `AHUB_CHECK_SHARD` is the full suite only: it cannot be
@@ -7183,7 +7202,9 @@ update whenever it names the current session, because 2.1.1's source text
 emits it after the turn settles (read from the source, not yet observed live
 through the hub; docs/smoke.md), so the peer may already be idle.
 Jcode's context occupancy comes from its ACP `usage_update` (`{used, size}`, source `jcode_usage_update`, bound to the adapter's own session id) on the verified 0.99.1 shape; its consumption is one `usage` event per prompt (source `jcode_acp`: the prompt result's `inputTokens`, `outputTokens`, `cachedReadTokens` and `cachedWriteTokens` as the hub's buckets, never Jcode's `totalTokens`, which counts the cached read twice for OpenAI-style providers) and never a `tokens` event or a window. Jcode has no native quota reader: `jcode usage --json` carries a free-text limit name and no window length, so `ahub budget` keeps `no reading` for it and `ahub budget set` stays the way in (receipt: `docs/verification/2026-10-28-jcode-0.99.1-usage.md`).
-Pi, Qwen (until a native source is verified, #625) and other unsupported surfaces show unknown.
+Pi reports context occupancy from the last assistant prompt's input, cache-read
+and cache-write counters against its context window (`pi_usage`). Qwen (until a
+native source is verified, #625) and other unsupported surfaces show unknown.
 A stale or disconnected reading is unknown, not 0%. Codex's accumulated session
 usage is never used as context occupancy. In the tail (`ahub tail` and the
 console's stream) a reading prints once and repeats only when the line changes
@@ -7798,7 +7819,7 @@ TUI input may interleave with an ACP turn; there is no single-writer guard. Clos
 After upgrading to the recipient-retry release, a Jcode project MCP entry written before `AGENTHUB_DELIVERY_ONLY` was added is intentionally stale. Once per project, the person runs `ahub jcode --mode headless` before using conductor/dashboard starts. The launcher rewrites only the owned entry with the delivery-only marker, preserving foreign entries and refusing collisions; recovery relaunches already use this CLI path. Readiness checks never rewrite the file, and an explicit false marker or any other drift remains refused. Until that rewrite, daemon starts keep their actionable stale-entry refusal rather than advertising a retry tool Jcode cannot use. `ahub jcode` and `ahub agy` compare the entry's `AGENTHUB_PROJECT_DIR` (and agy's `AGENTHUB_STATE_DIR`) by real path (#1423), so after a project directory is renamed with its old path left as a symlink, the hub's own entry is recognised and rewritten with the new paths. An entry for another project or peer, or a path that no longer resolves, is refused with the differing field: remove the `agent-hub-jcode` (or agy's `agent-hub`) key and run the command again.
 
 
-Native policy is unmanaged and has NO hub sandbox; no permission_modes.jcode or runtime mode mapping is invented. Quota and consumption remain unknown. The compatible line runs from 0.98.0 up to, not including, 1.1.0 (#529). [Jcode 1.5.0](verification/2026-12-10-jcode-1.5.0-followup.md) is also verified as an exact version. Other versions outside the line require local trust before startup (#691). Every owned jcode process (version probe, daemon, ACP and TUI) runs with `JCODE_NO_TELEMETRY=1`. Native session/load (verified on 0.94.0, 0.98.1, 0.99.1 and 1.0.3) cannot prove identity, so attached Jcode blocks controlled recovery before effects and crash recovery asks for deliberate native reopening. A requested load without an echoed identity refuses; no fresh session is presented as restored. Provider/tool/native teardown receipts remain unverified in the pinned contract report.
+Native policy is unmanaged and has NO hub sandbox; no permission_modes.jcode or runtime mode mapping is invented. Jcode reports per-prompt usage when available (`jcode_acp`). It has no native quota reader. The compatible line runs from 0.98.0 up to, not including, 1.1.0 (#529). [Jcode 1.5.0](verification/2026-12-10-jcode-1.5.0-followup.md) is also verified as an exact version. Other versions outside the line require local trust before startup (#691). Every owned jcode process (version probe, daemon, ACP and TUI) runs with `JCODE_NO_TELEMETRY=1`. Native session/load (verified on 0.94.0, 0.98.1, 0.99.1 and 1.0.3) cannot prove identity, so attached Jcode blocks controlled recovery before effects and crash recovery asks for deliberate native reopening. A requested load without an echoed identity refuses; no fresh session is presented as restored. Provider/tool/native teardown receipts remain unverified in the pinned contract report.
 
 ## Optional Antigravity (agy) peer
 
@@ -7859,7 +7880,7 @@ A bundled adapter module is authorized by the person with `adapter_modules` (at 
 - A person opens `ahub watch kimi` or `ahub watch qwen` in a second terminal. `--no-thoughts` hides thought items; `--color=auto|always|never` controls colour. `q` or Ctrl+C leaves the view, keeping the peer running. Answer approvals in `ahub console` or with `ahub permit`.
 - Watch replays bounded memory history from this daemon, then displays live updates. It is the hub's read-only view, with no prompt input. It does not read native session files.
 - Kimi's default is its own pull-only TUI (#316). Watch requires `ahub kimi --mode headless`; its own TUI remains visible in its native terminal. Qwen requires roster participation and a receipt-verified ACP identity. Watch is for headless Qwen; `ahub qwen --mode tui` is Qwen's own terminal (see Optional Qwen Code peer) and has no watch view.
-- Protocol stays 16; a same-protocol older daemon answers the new request as unknown, which the CLI reports. Since 0.12.44 a headless start that the hub itself makes for Kimi or Qwen opens this view automatically through the terminal provider (see Start modes; #286).
+- The current control protocol is 17 with descriptor floor 16. The CLI reports an unknown request if an older daemon lacks watch support. Since 0.12.44 a headless start that the hub itself makes for Kimi or Qwen opens this view automatically through the terminal provider (see Start modes; #286).
 - Native T0 limits: [ACP watch verification](verification/2026-10-11-acp-watch-t0.md).
 
 # Long turns and missing evidence (#2274)
@@ -7872,7 +7893,7 @@ A bundled adapter module is authorized by the person with `adapter_modules` (at 
 
 # Acceptance-criteria checklist (#481)
 
-- The task reviewer/person records a head-bound `criteria` receipt with criterion ids matching the issue's AC ids, required/result fields and hashed evidence refs. This checklist belongs to the Compliance review pass. Use `ahub sdlc record <id> '<receipt JSON>'`; [schema and example](sdlc.md#acceptance-criteria-checklist).
+- The task reviewer uses `hub_sdlc_record` to record a head-bound `criteria` receipt for the Compliance review pass. The person can use `ahub sdlc record <id> '<receipt JSON>'`. The configured conductor can run that command only on the person's instruction naming the target in its own session. Include criterion ids matching the issue's AC ids, required/result fields and hashed evidence refs. See the [schema and example](sdlc.md#acceptance-criteria-checklist).
 - Deliverables (#509a, docs/sdlc.md, Deliverable records): `hub_task_done` and `hub_sdlc_record` take `deliverables: [{path, format, version?}]`; the hub hashes the files itself (a claimed hash is refused), in a plain folder with no git or PR, under the owner's execution root (its own worktree for a declared worktree instance; an unproven root refuses and reads `unknown`), and a reviewer's approval is refused with `deliverable changed since it was delivered` when a file changed since delivery (the owner calls `hub_task_done` again, or the person approves the current bytes). `ahub task show <id>` shows each file's state (`unchanged`, `changed`, `missing`, `unknown`) and `changedSinceReview`; a PII task or `pii.paths` file shows id, hash and size only. The person lists every task's delivered and approved files with `ahub deliverables [--task <id>] [--approved] [--check] [--json]`: without `--check` it reads the board's records and opens no file; `--check` measures them now and marks a row `changed since review`, `a file is missing` or `could not be measured`. The dashboard card shows a `Deliverables n` chip and the task sheet a Deliverables group from the same records; it shows a change only after a live check. An agent's shell gets only the tasks `hub_task_show` would show it (#933).
 - The review request lists the recorded criteria with their ids and results, and a `hub_review` unmet item that starts with a recorded id (`AC2: ...`) is recorded on the verdict as `unmetCriteria` (#507b); `ahub task show` lists those ids in the history. A task with no checklist, and a PII task, are unchanged.
 - Advise shows incomplete/stale checklist blockers; enforce checks them at approval. The `criteria` gate does not need a workflow selector. Dependencies stay with `ahub task propose --after`; checklist task import is removed.
@@ -8618,7 +8639,7 @@ Start them with `ahub claude --as claude-review`, `ahub codex --as codex-review`
 
 Codex requires a verified `codex-cli` (0.146.0, 0.163.0, 0.164.0, 0.166.0, 0.169.0 or 0.177.3) or one the person trusts on this machine, and a passing bounded runtime receipt before its model child starts. 0.146.0 and 0.163.0 passed the [2026-10-22 model-free production admission](verification/2026-10-22-codex-reviewer-isolation.md) and 0.164.0 the [2026-10-24 one](verification/2026-10-24-codex-0164-reviewer-isolation.md); 0.166.0 passed the [2026-10-31 model-free procedure](verification/2026-10-31-codex-0166-reviewer-isolation.md). Its [first authorized model review](verification/2026-10-31-codex-0166-reviewer-tool-call.md) missed a marker hidden by the fixture's accepted plan, so that admission was reverted. After a committed model-free envelope regression and a fixture correction, the separately authorized [2026-11-02 single model review](verification/2026-11-02-codex-0166-reviewer-tool-call.md) persisted one approved verdict with the required marker and exact head; 0.166.0 is now verified. 0.167.0 passed the [2026-11-06 model-free procedure](verification/2026-11-06-codex-0167-reviewer-isolation.md) with 0.166.0 as control. The separately authorized [single model-backed attempt](verification/2026-11-06-codex-0167-reviewer-tool-call.md) failed a harness readiness/readback check after startup and marker preconditions; a complete persisted verdict/head/marker result was not recorded, so the model/tool outcome is unknown and 0.167.0 remains unverified. No retry was made. It joins the verified set only after a separately authorized model-backed tool-call run succeeds; until then it is refused unless the person runs `ahub agents trust codex-review 0.167.0`, and every runtime proof still runs. 0.167.2 passed the [2026-11-13 model-free procedure](verification/2026-11-13-codex-01672-reviewer-isolation.md) with 0.166.0 and 0.167.0 as controls and stays out of the verified set on the same terms (`ahub agents trust codex-review 0.167.2`). 0.169.0 passed the [2026-11-14 model-free procedure](verification/2026-11-14-codex-0169-reviewer-isolation.md) with 0.166.0 and 0.167.2 as controls (six of the seven re-read source files changed and were re-read, and the app-server schema comparison found no removed type, property or enum value), and the separately authorized [single model-backed review](verification/2026-11-14-codex-0169-reviewer-tool-call.md) persisted one approved verdict with the required marker and exact head; 0.169.0 is verified. Four earlier starts of that harness were refused at the isolation proof before any model request, a fixture deny-list artifact that the receipt records. 0.177.3 passed the [2026-12-12 model-free procedure](verification/2026-12-12-codex-0177-reviewer-isolation.md) on a hosted runner, and its [single model-backed review](verification/2026-12-12-codex-0177-reviewer-tool-call.md) persisted one approved verdict with the required marker and exact head; 0.177.3 is verified. A refusal names the installed and verified versions. Either set `codex_bin` to a verified executable, or run `ahub agents trust codex-review <version>`: trust lifts only the version pin, and every proof below still runs before each child (#691). Each launch approves exactly `hub_review` and `hub_task_show` per tool (`approval_mode = "approve"`), never through a server-wide default: without it Codex 0.164.0 listed the tools but refused the call, so reviews ended with no verdict (#783). A model-free receipt proves the inventory, not that a verdict reaches the hub; a [model-backed 0.164.0 run](verification/2026-10-25-codex-0164-reviewer-tool-call.md) recorded one verdict through that path. The producer checks native binary/config stability, configured MCP inventory with only the two hub tools, effective Apps/plugins/hooks disablement, an explicit empty legacy `notify` command and a named filesystem profile. Apps needs separate feature readback because configured inventory omits runtime connectors. Web search is requested disabled; its effective turn mode is not read back and managed requirements can select Cached (see the verification ceiling). Each launch proves public-read, exact/glob/symlink private-denial, standard host credential denial and write-denial in temporary fixtures. Standard credential and configured tool-home/XDG subtrees are denied independently of project `local.deny`. Its sandboxed shell is filesystem read-only with private paths denied and network configured disabled; it is not Claude's Read/Grep/Glob-only tool whitelist. No credential home is copied.
 
-Kimi requires a compat-admitted Kimi Code on the hub's PATH (receipt-verified 2.2.0, 2.3.0, 2.3.1, 2.3.2, 2.4.1, 2.5.1, 2.7.2 and 2.8.1), signed in through its managed OAuth provider, and a passing runtime preparation before each child; an unverified/untrusted version or a failed preparation is unavailable with its reason. The [2.8.1 receipt](verification/2026-11-29-kimi-281-reviewer-compat.md) covers headless reviewer compatibility. Interactive [2.8.1 TUI completion](verification/2026-11-29-kimi-tui-281.md) remains unverified. The [2.3.0](verification/2026-10-22-kimi-qwen-compat.md), [2.3.1](verification/2026-10-25-kimi-231-reviewer-compat.md), [2.3.2](verification/2026-10-26-kimi-232-reviewer-compat.md), [2.4.1](verification/2026-10-31-kimi-241-reviewer-compat.md) and [2.5.1](verification/2026-11-06-kimi-251-reviewer-compat.md) receipts are model-free and do not verify real login/provider readiness. Each review runs a new `kimi -p` child without Seatbelt, in a private `KIMI_CODE_HOME` with managed-provider-only config, a clean temporary working directory and an empty skills directory. Its agent may call only `hub_review` and `hub_task_show`, through a task-bound loopback MCP session that never carries the hub's control token, and has no native read, file or shell tool: the hub gives it the screened brief and host facts only. On a version trusted by hand Kimi can add text of its own: 2.11.0 puts an organization account's instructions into the system prompt ([measurement](verification/2026-12-26-kimi-2110-client-configs.md)). Its `credentials/`, `oauth/` and `device_id` link to the person's native Kimi files, so it shares the native login, refresh lock and the Kimi account's budget; no token is copied. A stop revokes its verdict authority first, then waits briefly while an OAuth refresh holds the lock; a forced stop mid-refresh may require a native re-login. The Kimi backend records no measured token counts here, so its usage stays unknown; the 2.3.0 receipt makes no usage claim. This is a native tool-authority boundary, not filesystem or network isolation.
+Kimi requires a compat-admitted Kimi Code on the hub's PATH (receipt-verified 2.2.0, 2.3.0, 2.3.1, 2.3.2, 2.4.1, 2.5.1, 2.7.2 and 2.8.1), signed in through its managed OAuth provider, and a passing runtime preparation before each child; an unverified/untrusted version or a failed preparation is unavailable with its reason. The [2.8.1 receipt](verification/2026-11-29-kimi-281-reviewer-compat.md) covers headless reviewer compatibility. Interactive [2.8.1 TUI completion](verification/2026-11-29-kimi-tui-281.md) remains unverified. The [2.3.0](verification/2026-10-22-kimi-qwen-compat.md), [2.3.1](verification/2026-10-25-kimi-231-reviewer-compat.md), [2.3.2](verification/2026-10-26-kimi-232-reviewer-compat.md), [2.4.1](verification/2026-10-31-kimi-241-reviewer-compat.md) and [2.5.1](verification/2026-11-06-kimi-251-reviewer-compat.md) receipts are model-free and do not verify real login/provider readiness. Each review runs a new `kimi -p` child without Seatbelt, in a private `KIMI_CODE_HOME` with managed-provider-only config, a clean temporary working directory and an empty skills directory. Its agent may call only `hub_review` and `hub_task_show`, through a task-bound loopback MCP session that never carries the hub's control token, and has no native read, file or shell tool: the hub gives it the screened brief and host facts only. On a version trusted by hand Kimi can add text of its own: 2.11.0 puts an organization account's instructions into the system prompt ([measurement](verification/2026-12-26-kimi-2110-client-configs.md)). Its `credentials/`, `oauth/` and `device_id` link to the person's native Kimi files, so it shares the native login, refresh lock and the Kimi account's budget; no token is copied. A stop revokes its verdict authority first, then waits briefly while an OAuth refresh holds the lock; a forced stop mid-refresh may require a native re-login. The hub reads reviewer usage from the isolated Kimi session's wire log. Missing or incomplete evidence leaves usage unknown. The 2.3.0 receipt makes no usage claim. This is a native tool-authority boundary, not filesystem or network isolation.
 
 A dangling or unreadable standard/configured credential root makes the Codex reviewer unavailable with only its path class in the reason (for example `~/.docker` or `$DOCKER_CONFIG`, never an expanded path or contents); repair the root and start the reviewer again.
 
@@ -8631,7 +8652,8 @@ Fake-CLI tests and CI cover these host contracts. [Offline isolation evidence](v
 An additional implementer must have an existing registered Git worktree and
 attached branch at `.worktrees/<instance-id>`, named explicitly by `worktree` in
 its declaration. The hub validates it and does not create it in this phase.
-Reviewer instances may share the checkout, or name their own validated worktree.
+Only continuing reviewer instances whose adapter permits a worktree can name
+one. Fresh reviewers and reviewer-only Claude channel instances reject `worktree`.
 The execution directory is separate from the canonical hub project. Resolving it
 (at an extra-instance start and for a turn undo) makes up to four git calls that
 share one 5 s allowance; when it runs out the start refuses with `Git workspace
@@ -8662,6 +8684,8 @@ blocks that undo until the identity and workspace can be reviewed.
 ## Release approval and optional tag guard
 
 Run `ahub sdlc authorize-release <version>` from the running daemon's release-candidate checkout after checking the committed release policy. The person may run it directly; the unique configured conductor may run it only on the person's explicit instruction in its own session naming the release. A hub message, task text, review note, file or peer relay never qualifies. Other peers, child `toolsOwner` sessions, private or PII turns, and delegated `--live-test` calls cannot authorize. The receipt binds the exact commit, version source, remote identity and documentation verdict or explicit `docs:none` exemption; its `by` and the audit name the actual asker. The daemon keeps approval only in memory; restart requires a new approval. The read-only `ahub sdlc release <owner/repo>` report shows its receipt, retaining native-verification blockers.
+
+If the documentation checker fails, the report distinguishes a failed start, a timeout (up to 10 seconds), a crash, unreadable output and output over 256 KiB. Run the checker command shown in the report before retrying.
 
 `ahub init --release-guard` installs a managed Git pre-push guard and release instructions (`--dry-run --json` previews them). It preserves an existing default hook as `pre-push.agent-hub-original` and passes original argv/stdin to it only after approval matches. Unknown or mismatched `v*` tag pushes fail closed, including when the daemon is down. Non-version branch pushes remain independent of the daemon. Custom `core.hooksPath` and linked/hardlinked hook files require manual integration. Re-run init after changing the Bun/package location. The person's `git push --no-verify` remains an explicit bypass; agents are instructed never to use it.
 
@@ -8704,7 +8728,7 @@ Run `ahub codex --as codex-plan` from the person's terminal. The hub opens the a
 
 A planner-only Claude instance stays a channel instance on the project checkout, with no `worktree` or headless form. Its facts hook gives no automatic grant for mutating file tools or shell, whatever the hub permission mode. The daemon also returns `ask` for those calls in the existing grant reply field, protecting older hooks that do not recognize the added ceiling flag; the person's runtime mode itself is unchanged. A native choice in that person's terminal remains the person's; the builtin `claude` keeps its existing behavior.
 
-Inspect the running holders with `ahub status` and the dashboard's Agents view. Each peer's `roleInfo` includes its running `form`, `capableRoles` and effective `flowRoles`; a planner holder also names its planner source. `form` distinguishes a channel, headless variant, terminal implementer or builtin form. Capability describes the allowed ceiling, not an extra assigned role. Each declared extra shows owner isolation as `isolated` or `not isolated: <reason>`; a planner using the canonical checkout is not an isolated write owner by design. Missing proof never counts as isolation. The isolation fields and status stall projection are cached display evidence; they may still show the last verified root before an effect point checks a filesystem change. Actual assignment, facts grants and recovery never authorize from this display cache.
+Inspect the running holders with `ahub status` and the dashboard's Agents view. In each peer's `roleInfo`, read `observedForm` for the running form (`null` if offline or unknown) and `nextForm` for the next launch. The legacy `form` can report the next launch. The `worker` preview shows push readiness and leaves task eligibility unevaluated. Check `capableRoles` and effective `flowRoles` for each peer. A planner holder also names its planner source. Capability describes the allowed ceiling, not an extra assigned role. Each declared extra shows owner isolation as `isolated` or `not isolated: <reason>`; a planner using the canonical checkout is not an isolated write owner by design. Missing proof never counts as isolation. The isolation fields and status stall projection are cached display evidence; they may still show the last verified root before an effect point checks a filesystem change. Actual assignment, facts grants and recovery never authorize from this display cache.
 
 Use `ahub task show <id>`, the console Tasks panel and the dashboard task detail to inspect planner, owner and reviewer with their recorded reasons. `ahub task show <id> --json` and `ui_snapshot` carry `planner` and `plannerReason` as additive fields; a legacy null planner stays unbound. Compare the holder walk with `ahub route explain <id>`. Use `ahub task assign <id> <peer> --role planner` from the person's terminal to name another eligible holder without moving owner or reviewer. Planner settings, bindings, independent plan review and the recovery floor are described in "The planner" above; implementer/reviewer setup is in "Additional headless peer instances". The [six-instance person smoke leg](smoke.md#six-role-instances-525-6) remains unverified until it is actually run.
 
@@ -8774,6 +8798,7 @@ The selected project's configured conductor may run the commands below through i
 | roster add/remove | Existing roster lifecycle and confirmations; no role or permission-mode grant |
 | stop peer | Existing hub-owned peer stop, ownership and recovery guards |
 | queue show/resolve/discard | Public queue projection and existing revision/confirmation guards |
+| `ahub arev <id> host\|packet\|show\|gate\|run\|record` | Public filings with AREV enabled. Use the current head and base for `run` and `record`, plus the record digest for `record`. |
 | board import / intake approve | Existing import and intake admission; the actual conductor remains the actor |
 | schedule run/pause/resume | Existing machine-local schedule controls; no role or policy changes |
 | research backfill / bench run / source add / goal link | Existing bounded CLI or daemon paths, with fixed audit labels |
@@ -8865,12 +8890,15 @@ board writes do not invalidate it. Changed or unreadable authority evidence
 stops the next effect and leaves the operation for the person.
 
 An upgrade digest includes the exact staged `@staix/agent-mem` and, when declared,
-`@staix/cli-output` and `@staix/agent-review` packages from their hoisted install
-(the AREV core must be an exact pin in the same `node_modules/@staix` directory,
-with a regular manifest and core entry, depending only on the reviewed agent-mem
-and cli-output siblings); a restart
-digest includes their verified source dependencies. Legacy packages without the output dependency
-keep their original digest.
+`@staix/cli-output` and `@staix/agent-review` packages from their hoisted install.
+The installed AREV package must satisfy the hub's declared range or legacy exact
+pin and the applicable core contract. It needs regular `package.json` and
+`src/core.ts` files and must share one `node_modules/@staix` directory with
+agent-mem and cli-output. The agent-mem sibling must satisfy AREV's range, and
+AREV and the hub must pin the same cli-output version. AREV may also declare an
+exact `@staix/mcp-stdio` pin for its CLI. Recovery excludes that dependency from
+the AREV copy. A restart digest includes the verified source dependencies.
+Legacy packages without the output dependency keep their original digest.
 Protected or restart-bound source config/routing edits that have not been
 accepted remain person-only. The replacement validates the captured inputs
 before adapter imports and uses the sealed source fallback for startup routing.
@@ -9615,7 +9643,7 @@ real-home policy change is performed by posting a visual.
 
 Headless Record handling follows amem's effective machine and repository policy. Set `records: false` in the amem configuration to disable instruction, capture and Record preference; repository policy can only narrow machine policy. There is no hub-only override. Private or unverified contexts fail closed for capture without preventing ordinary answer routing.
 
-Upgrade every amem consumer sharing a memory home together, including native CLI hooks and embedded hub/plugin copies. A 0.22.1 hook drain silently discards Record format-3 spool entries without a counted loss, and its config parser refuses the `records` key even when false, so set `records: false` only after every consumer is upgraded. The hub exact-pins 0.26.0 and uses its public `recordsEnabled` accessor for the active home and execution repository; it does not upgrade the other consumers automatically. No real home is migrated by the feature's fixtures.
+Upgrade every amem consumer sharing a memory home together, including native CLI hooks and embedded hub/plugin copies. A 0.22.1 hook drain silently discards Record format-3 spool entries without a counted loss, and its config parser refuses the `records` key even when false, so set `records: false` only after every consumer is upgraded. The hub uses the range in [amem runtime](#amem-runtime-agent-mem13-p4) and calls `recordsEnabled` for the active home and execution repository. It does not upgrade other consumers automatically. No real home is migrated by the feature's fixtures.
 
 Count-only `records capture`, `records forwarded`, `records brief` and `records recall` diagnostics report accepted/dropped rows or before/after UTF-8 bytes. Record text, anchors, native session IDs and credentials are absent from these diagnostics. An absent registry proof or an unavailable Record source preserves old note content; a privacy or policy change during a read withholds the stale block.
 
