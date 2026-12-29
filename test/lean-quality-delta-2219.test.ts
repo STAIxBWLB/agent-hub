@@ -133,13 +133,47 @@ test("invalid, stale, private and inconsistent delta data never becomes evidence
   expect(renderLeanDelta(parse({}))).toContain("1 regression");
   for (const over of [
     { v: 2 }, { kind: "lean.facts" }, { status: "unknown" }, { base: base.slice(1) }, { head: base }, { root: "/elsewhere" },
-    { extra: true }, { totals: { ...good.totals, removed: 3 } }, { files: [{ ...good.files[0], path: "private.ts" }] },
+    { totals: { ...good.totals, removed: 3 } }, { files: [{ ...good.files[0], path: "private.ts" }] },
     { markers: { ...good.markers, unread: [{ path: "a.ts", reason: "other" }] } },
     { dependencies: { ...good.dependencies, removed: Array(257).fill({ manifest: "a.ts", name: "pkg" }) } },
     ...[{ cached: false }, { engine: "wrong" }, { minor: 2 }, { gating: -1 }, { rows: [{ ...row, line: null }] },
       { rows: [{ ...row, symbol: "x".repeat(257 * 1024) }] }].map(change => ({ quality: { ...known, ...change } })),
   ]) expect(() => parse(over)).toThrow();
   expect(() => parse({}, 3)).toThrow();
+});
+
+test("unfamiliar fields at every level are ignored, never reach the result, and every listed key and check still applies (#2660)", () => {
+  const text = (x: unknown, cap = 512): x is string => typeof x === "string" && x.length <= cap;
+  const limits = { text, pathName: text, maxOutput: 256 * 1024, maxSymbols: 256 };
+  const good = response("/repo", known);
+  const decode = (value: object) => decodeLeanDelta(JSON.stringify(value), 0, false, "/repo", base, head, limits, p => !p.includes("private"));
+  const same = decode(good);
+  const SENTINEL = "SECRET-IGNORED-VALUE";
+  const extras = { sql: { files: 3, note: SENTINEL }, unscanned_langs: [SENTINEL], languages: [SENTINEL], extra: true };
+  // AC1: unfamiliar fields at the root, with the three language lists and an sql object
+  expect(decode({ ...good, ...extras })).toEqual(same);
+  // AC2: unfamiliar fields inside a file, a total, a dependency, a marker, the quality object and a quality row
+  const nested = {
+    ...good,
+    files: good.files.map((file: object) => ({ ...file, sql: SENTINEL })),
+    totals: { ...good.totals, extra: SENTINEL },
+    dependencies: { ...good.dependencies, extra: [SENTINEL], added: (good.dependencies as { added: object[] }).added.map(entry => ({ ...entry, extra: SENTINEL })) },
+    markers: { ...good.markers, extra: SENTINEL, added: (good.markers as { added: object[] }).added.map(entry => ({ ...entry, extra: SENTINEL })) },
+    quality: { ...known, unscanned_langs: [SENTINEL], rows: known.rows.map((row: object) => ({ ...row, extra: SENTINEL })) },
+  };
+  const result = decode(nested);
+  expect(result).toEqual(same);
+  // AC4: nothing from an ignored field is retained or rendered
+  expect(JSON.stringify(result)).not.toContain(SENTINEL); expect(renderLeanDelta(result)).not.toContain(SENTINEL);
+  // AC3: a missing listed key is still refused at every level, extras or not
+  const withoutKey = (object: Record<string, unknown>, key: string) => Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
+  for (const key of ["v", "kind", "status", "root", "base", "head", "files", "dependencies", "markers", "totals", "quality"])
+    expect(() => decode({ ...extras, ...withoutKey(good as Record<string, unknown>, key) }), key).toThrow();
+  expect(() => decode({ ...good, totals: withoutKey(good.totals as Record<string, unknown>, "new_files"), extra: true })).toThrow();
+  expect(() => decode({ ...good, quality: { ...withoutKey(known as Record<string, unknown>, "engine"), extra: true } })).toThrow();
+  expect(() => decode({ ...good, files: good.files.map((file: object) => withoutKey(file as Record<string, unknown>, "added")) })).toThrow();
+  for (const over of [{ v: 2 }, { kind: "lean.facts" }, { root: "/elsewhere" }, { head: base }, { totals: { ...good.totals, removed: 3 } }, { files: [{ ...good.files[0], path: "private.ts" }] }])
+    expect(() => decode({ ...good, ...extras, ...over })).toThrow();
 });
 
 test("the worker rechecks privacy after computation and verifies the cache engine", async () => {

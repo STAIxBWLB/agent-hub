@@ -20,9 +20,9 @@ export function deltaRangeKey(provider: string, root: string, policy: number): s
     acks ? [acks.dev, acks.ino, acks.size, acks.mtimeMs, acks.ctimeMs] : "absent"]));
 }
 
+/** Every listed key is required. Any other key is ignored at every level (#2660): the provider may add fields, and nothing from one is read, kept or shown. */
 function fields(value: unknown, keys: string): Record<string, unknown> {
-  const expected = keys.split(" ");
-  if (!isRecord(value) || Object.keys(value).length !== expected.length || !expected.every(key => Object.hasOwn(value, key))) throw Error();
+  if (!isRecord(value) || !keys.split(" ").every(key => Object.hasOwn(value, key))) throw Error();
   return value;
 }
 function count(value: unknown): number {
