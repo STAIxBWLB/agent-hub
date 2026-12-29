@@ -1,4 +1,7 @@
 import * as core from "@staix/agent-review/core";
+import { arevContractOk } from "./arev-range.ts";
+import type { ArevInstruction } from "./arev-command.ts";
+import { instructedExecution } from "./instructed-exact.ts";
 import { sha256Hex } from "../primitives.ts";
 import type { Board } from "./board.ts";
 import type { Task } from "./board-types.ts";
@@ -10,9 +13,33 @@ import type { SdlcGh } from "./sdlc.ts";
 import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import { githubOriginRepository } from "./task-repository.ts";
 
-export function decisionCapable(api = core): boolean {
+/** Both bases use the same provider write. Only a matched transcript may use core 3.2. */
+export function matchedCapable(api = core): boolean {
   return typeof api.conductorSnapshot === "function" && typeof api.applyConductorAction === "function"
-    && Bun.semver.satisfies(api.CORE_CONTRACT, ">=4.3.0 <5.0.0");
+    && arevContractOk(api.CORE_CONTRACT) && Bun.semver.satisfies(api.CORE_CONTRACT, ">=3.2.0 <5.0.0");
+}
+
+function applyDecision(cwd: string, action: core.ConductorAction, actor: PeerId, instruction: string, matched?: () => void) {
+  const expected = JSON.stringify(action);
+  return core.applyConductorAction(cwd, Object.freeze(action), (selected, digest) => {
+    matched?.();
+    if (JSON.stringify(selected) !== expected) return;
+    return { actor, instruction, digest, ...(matched ? {} : { basis: "reported" as const }) };
+  });
+}
+
+export async function liveReviewPr(gh: SdlcGh, repo: string, pr: number, failed: Error) {
+  const result = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "number,state,headRefOid,baseRefOid"]).catch(() => { throw failed; });
+  let live;
+  try { live = result.code === 0 && JSON.parse(result.stdout); } catch { throw failed; }
+  if (live?.number !== pr || !["OPEN", "CLOSED", "MERGED"].includes(live.state)
+    || typeof live.headRefOid !== "string" || !/^[a-f0-9]{40}$/.test(live.headRefOid)
+    || typeof live.baseRefOid !== "string" || !/^[a-f0-9]{40}$/.test(live.baseRefOid)) throw failed;
+  return { state: String(live.state), headRefOid: String(live.headRefOid), baseRefOid: String(live.baseRefOid) };
+}
+
+export function decisionCapable(api = core): boolean {
+  return matchedCapable(api) && Bun.semver.satisfies(api.CORE_CONTRACT, ">=4.3.0 <5.0.0");
 }
 
 export function filedDecisionHead(task: Task): string | undefined {
@@ -77,12 +104,7 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   const pins = async () => {
     current();
     const failed = new PreEffectToolRefusal("GitHub PR lookup failed. Check gh access and connectivity, then retry hub_review_decide.");
-    const result = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "number,state,headRefOid,baseRefOid"]).catch(() => { throw failed; });
-    let live;
-    try { live = result.code === 0 && JSON.parse(result.stdout); } catch { throw failed; }
-    if (live?.number !== pr || !["OPEN", "CLOSED", "MERGED"].includes(live.state)
-      || typeof live.headRefOid !== "string" || !/^[a-f0-9]{40}$/.test(live.headRefOid)
-      || typeof live.baseRefOid !== "string" || !/^[a-f0-9]{40}$/.test(live.baseRefOid)) throw failed;
+    const live = await liveReviewPr(gh, repo, pr, failed);
     state = live.state;
     publicHead = live.headRefOid;
     current();
@@ -150,7 +172,7 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   const ledger = !!(latched || finding || retry);
   if (ledger) {
     try {
-      core.applyConductorAction(cwd, action, (_, digest) => ({ actor: by, instruction, digest, basis: "reported" }));
+      applyDecision(cwd, action, by, instruction);
     } catch (error) {
       if (error instanceof core.Refusal) {
         const detail = `${error.message} ${error.next}`;
@@ -167,4 +189,68 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   }
   return JSON.stringify({ task: id, repo, pr, head, record, actor: by, choice, finding, reason, ledger, released: !!control && "release" in control,
     next: "Update the spec if needed and check the review gate. This decision grants no approval." });
+}
+
+/** A transcript selects the exact snapshot. Only the most recent event can repair an
+ * interrupted board commit. An ordinary task request has no such host binding. */
+export function matchedDecision(board: Board, task: Task, cwd: string, input: ArevInstruction, current: () => void) {
+  const grant = instructedExecution.getStore();
+  const stale = () => new PreEffectToolRefusal(`The AREV instruction or its target is no longer current. Check ahub arev ${task.id} show and confirm the exact action again.`);
+  const check = () => {
+    const op = grant?.taskOperation;
+    if (!grant?.active || op?.op !== "arev" || op.board !== board || op.input !== input
+      || op.taskId !== task.id || op.revision !== task.history.length || input.id !== task.id
+      || input.head !== task.refs.commit || input.pr !== (task.sdlc?.pr ?? "none")) throw stale();
+    grant.current();
+    current();
+  };
+  check();
+  if (!grant || !matchedCapable()) throw stale();
+  const { peer, receipt } = grant;
+  const { head, base, record, revision, pr, rationale } = input;
+  const { project, revision: now, events } = core.conductorSnapshot(cwd);
+  const last = events.findLast(e => e.type === "record" && (pr === "none"
+    ? e.record.packet.subject.pr === undefined && e.record.packet.subject.head === head
+    : e.record.packet.subject.pr === pr));
+  if (last?.type !== "record" || (last.record.packet.subject.head === head ? last.id : null) !== record
+    || record && last.record.reviewer.implementer !== task.owner) throw stale();
+  // The receipt itself is single-use. A fresh confirmation of the same snapshot after a lost
+  // reply recovers its result. AREV also compares the actor and digest of every operand.
+  const instruction = sha256Hex(JSON.stringify(["arev", project, task.id, task.created, pr, head, base, revision]));
+  const previous = events.at(-1);
+  const retry = previous && (previous.type === "resolve" || previous.type === "decision")
+    && previous.delegation?.instruction === instruction;
+  if (now !== revision && !retry) throw stale();
+  const hold = activeReviewStop(task);
+  let control: ReviewControl | undefined;
+  const target = { project, revision, head, rationale };
+  let action: core.ConductorAction;
+  if (input.op === "resolve") {
+    const finding = input.finding;
+    const item = last.record.findings.find(f => f.id === finding);
+    const open = item ? item.disposition === "open" : typeof core.coverageState === "function"
+      && core.coverageState(last.record, retry ? events.slice(0, -1) : events).open.some(s => core.COVERAGE_PREFIX + s.path === finding);
+    if (!open || events.slice(events.lastIndexOf(last) + 1, retry ? -1 : undefined).some(e =>
+      e.type === "resolve" && (e.pr ?? "none") === pr && e.finding === finding && (pr !== "none" || e.head === head)))
+      throw new PreEffectToolRefusal(`Select an open finding from ahub arev ${task.id} show. An omitted ID requires a separate authorized disposition.`);
+    const prior = task.history.findLast(h => h.reviewFindings?.items.some(i => i.id === finding))?.reviewFindings;
+    if (prior?.head === head && prior.items.some(i => i.id === finding && i.disposition === "open"))
+      control = { authority: HOST_REVIEW_CONTROL, acceptance: { head, record: input.record, id: finding, reason: rationale } };
+    action = { ...target, kind: "resolve", pr, record: input.record, finding, as: input.as };
+  } else {
+    const settings = core.packetSettings(cwd, core.buildPacket(cwd, { kind: "range", base, head, pr: input.pr }));
+    if (!retry && !core.roundSignal(events, input.pr, settings.stopAfter).latched) throw stale();
+    if (hold) control = { authority: HOST_REVIEW_CONTROL, release: hold, reported: true };
+    action = { ...target, kind: "decide", pr: input.pr, as: input.as, ...(record ? { record } : { record: null, base }) };
+  }
+  const recorded = board.hasReviewDecision(instruction);
+  if (recorded && !retry) throw stale();
+  if (!recorded && control) reviewHistory(task, peer, "release" in control ? "review released" : "review decision", {}, task.history.length, control, {});
+  const { status } = applyDecision(cwd, action, peer, instruction, check);
+  if (!recorded) {
+    try {
+      board.recordReviewDecision(instruction, receipt, task, peer, "Matched AREV " + input.op + " at " + head + " (" + input.as + ")", control);
+    } catch { throw new PostEffectFailure("review-board-write-failed"); }
+  }
+  return status;
 }

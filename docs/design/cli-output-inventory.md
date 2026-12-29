@@ -5,7 +5,7 @@ Snapshot recorded 2026-11-25 for #1654 T1.
 Generated from the built-in dispatch table, adapter entries and HELP. Width is measured in terminal cells on color-off help at 80 columns.
 Overview summaries are recorded verbatim for the T2 grammar pass. Help-only entries include global forms.
 
-Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
+Overview width: 79 cells. Dispatch entries: 96. Help command words: 98.
 
 | Command | Dispatch | Help width | Overview summary (cells) | Example | Flags | Observed help deviations |
 | --- | --- | ---: | --- | --- | --- | --- |
@@ -16,6 +16,7 @@ Overview width: 79 cells. Dispatch entries: 95. Help command words: 97.
 | agents | commands/agents.ts | 80 | Daemon and runtime / show each agent CLI's version and verdict (41) | Yes | --json --latest --revoke --as --pull | Repeated forms |
 | agy | adapter | 80 | Agents / start optional Antigravity CLI in this terminal (47) | Yes | --print-command --dry-run | Repeated forms |
 | answer | commands/answer.ts | 80 | Messages and approvals / list and answer open hub_ask questions (38) | Yes | --other --instructed --json --color | Repeated forms |
+| arev | commands/arev.ts | 80 | Tasks and review / inspect or run a task-bound AREV review (39) | Yes | --json --head --base --record | Repeated forms |
 | ask | commands/ask.ts | 79 | Tasks and review / answer from the board, memory and the log (41) | Yes | --remember | Repeated forms |
 | autonomy | commands/autonomy.ts | 80 | Messages and approvals / apply the autonomy preset (25) | Yes | --all-projects --yes --json | Repeated forms |
 | backlog | commands/backlog.ts | 80 | Daemon and runtime / return accepted untouched work to the backlog (45) | Yes | --reserved --unreserve --json --color --full | Repeated forms |
@@ -188,6 +189,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | intake | fail (3), showToolText (2), renderIntakeChange (1), renderIntake (1) |
 | deliverables | fail (2), console.log (5) |
 | board | fail (8), console.log (3), showToolText (1), renderHandoffs (1), printOutput (2), renderBoardColumns (1), renderBoard (1) |
+| arev | fail (3), showToolText (2) |
 | review | fail (5), console.log (2) |
 | remember | console.log (1) |
 | ask | fail (2), printOutput (1), renderAskAnswer (1) |

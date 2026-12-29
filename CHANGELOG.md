@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- `ahub arev` shows the review for a filed task, requests a counted run and applies the existing result. In a managed Claude conductor session the person can confirm one exact finding acceptance or stop decision. The normal approval and readiness checks still apply (Refs #2255).
 - Outside the agent-hub source project, old untouched agent CLI drift cards are withdrawn before the first version check, and planners are not told about them until then (#2646).
 - Agent CLI drift cards are filed only in the agent-hub source project. Other projects get none, and the untouched ones they already have are withdrawn on the next daily check (#2633).
 - Private creation receipts accept a detail of 8000 characters in any script: the request limit is 64 KiB of UTF-8 instead of 16 KiB, and a request over it gets its own message that names the limit and echoes nothing. The key example in the operations guide now runs in a subshell and leaves your shell as it was (Refs #2597).

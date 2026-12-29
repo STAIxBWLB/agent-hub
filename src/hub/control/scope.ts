@@ -134,6 +134,7 @@ export interface DaemonScope {
   readonly activeRouting: () => Routing;
   readonly admit: (env: Envelope, parent?: string) => string | undefined;
   readonly admitOperational: (sock: Sock, command: string, instructionReceipt?: string) => () => void;
+  readonly arevReviewer?: import("../arev-review.ts").ArevReviewer;
   readonly board: Board;
   readonly boundedSafe: (text: string) => boolean;
   readonly budget: Budget;

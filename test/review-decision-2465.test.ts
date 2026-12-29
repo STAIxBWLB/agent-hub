@@ -789,3 +789,107 @@ for (const pr of [7, 8]) {
     expect(readLedger(f.dir)).toEqual(before);
   }, 60000);
 }
+
+async function exactFixture(count = 1, hold = false) {
+  const f = fixture(count, hold);
+  const { ArevReviewer } = await import("../src/hub/arev-review.ts");
+  const { instructedExecution } = await import("../src/hub/instructed-exact.ts");
+  const { conductorSnapshot } = await import("@staix/agent-review/core");
+  const crash = () => { throw new Error("unexpected review or post"); };
+  const reviewer = new ArevReviewer({
+    get: id => f.board.get(id), root: () => f.dir, tasks: () => [], isPrivate: () => f.state.private, privatePath: () => false,
+    gh: async args => {
+      expect(args.slice(0, 3)).toEqual(["pr", "view", "7"]);
+      f.state.reads++; f.state.during();
+      return { code: 0, stdout: JSON.stringify(f.live) };
+    },
+    apply: crash, notice: crash, log: crash, executable: crash, outRoot: crash,
+  });
+  const snapshot = () => conductorSnapshot(f.dir);
+  const last = snapshot().events.findLast(e => e.type === "record")!;
+  const resolve = { id: 1, op: "resolve" as const, head: f.head, base: f.live.baseRefOid,
+    record: last.id, revision: snapshot().revision, pr: 7, finding: "bugs:missing-parser-case-" + count, as: "accepted" as const, rationale: reason };
+  const call = (input: import("../src/hub/arev-command.ts").ArevInstruction, peer = "claude", bound = f.board) => {
+    const current = () => { if (!f.state.roster) throw new Error("revoked"); };
+    return instructedExecution.run({ current, receipt: "fixture-receipt", taskId: 1, active: true, peer,
+      taskOperation: { op: "arev", input, taskId: 1, revision: f.row().history.length, board: bound } },
+      () => reviewer.command(input, f.board, current, () => true));
+  };
+  return { ...f, reviewer, call, snapshot, resolve };
+}
+
+test("#2255 PR acceptance uses one matched event and one board update. Changed actors or operands cannot replay it", async () => {
+  const f = await exactFixture(), input = f.resolve;
+  expect(await f.call(input)).toMatchObject({ status: "applied" });
+  expect(await f.call(input)).toMatchObject({ status: "already_applied" });
+  await expect(f.call(input, "other")).rejects.toThrow();
+  await expect(f.call({ ...input, rationale: "different reason" })).rejects.toThrow();
+  expect(f.row().history.filter(h => h.event === "review decision")).toHaveLength(1);
+  expect(f.row().state).toBe("changes_requested");
+  const actions = f.snapshot().events.filter(e => e.type === "resolve");
+  expect(actions).toHaveLength(1);
+  expect(actions[0]).toMatchObject({ actor: "claude", by: "agent", as: "accepted", delegation: { revision: input.revision, record: input.record } });
+  expect(actions[0]!.delegation?.basis).not.toBe("reported");
+}, 20000);
+
+test("#2255 stale operands, private work, wrong project, drift and revocation fail before effects", async () => {
+  const f = await exactFixture(), input = f.resolve, before = f.snapshot();
+  const other = new Board(join(scratch("wrong-board-"), "other.db"));
+  try { await expect(f.call(input, "claude", other)).rejects.toThrow(); } finally { other.close(); }
+  await expect(f.reviewer.command(input, f.board, () => {}, () => true)).rejects.toThrow();
+  for (const patch of [{ id: 2 }, { head: input.base }, { base: input.head }, { pr: 8 },
+    { record: "b".repeat(64) }, { revision: "c".repeat(64) }, { finding: "bugs:omitted" }])
+    await expect(f.call({ ...input, ...patch })).rejects.toThrow();
+  f.state.private = true;
+  await expect(f.call(input)).rejects.toThrow();
+  f.state.private = false;
+  for (const change of [() => { f.live.headRefOid = input.base; }, () => { f.live.baseRefOid = input.head; },
+    () => { f.live.state = "CLOSED"; }, () => { f.state.roster = false; }]) {
+    f.state.reads = 0;
+    f.state.during = () => { if (f.state.reads === 2) change(); };
+    await expect(f.call(input)).rejects.toThrow();
+    Object.assign(f.live, { headRefOid: input.head, baseRefOid: input.base, state: "OPEN" });
+  }
+  expect(f.snapshot()).toEqual(before);
+  expect(f.row().history.some(h => h.event === "review decision")).toBe(false);
+}, 20000);
+
+test("#2255 a stopped PR without a record on its new head requires a decision, never approval", async () => {
+  const f = await exactFixture(5, true), git = reviewGit(f.dir, "throw");
+  writeFileSync(join(f.dir, "a.ts"), "export const a = 6;\n");
+  git("commit", "-qam", "refile");
+  const head = git("rev-parse", "HEAD"), refs = { commit: head };
+  f.live.headRefOid = head;
+  f.board.update(1, "codex", "accepted", { state: "in_progress" });
+  f.board.update(1, "codex", "done", { state: "in_review", refs, sdlc: { ...f.row().sdlc!, head } },
+    "refile", { requestHead: head }, f.row().history.length);
+  const input = { id: 1, op: "decide" as const, head, base: f.live.baseRefOid, pr: 7, record: null,
+    revision: f.snapshot().revision, as: "narrow" as const, rationale: reason };
+  expect(activeReviewStop(f.row())).toBeDefined();
+  await expect(f.call({ ...input, record: f.resolve.record })).rejects.toThrow();
+  expect(activeReviewStop(f.row())).toBeDefined();
+  expect(await f.call(input)).toMatchObject({ status: "applied" });
+  expect(await f.call(input)).toMatchObject({ status: "already_applied" });
+  expect(activeReviewStop(f.row())).toBeUndefined();
+  expect(f.row().state).toBe("in_review");
+  expect(f.snapshot().events.filter(e => e.type === "decision")).toMatchObject([
+    { by: "agent", actor: "claude", head, delegation: { record: null, base: input.base } }]);
+}, 20000);
+
+test("#2255 a lost board write is repairable only with the identical instructed operands", async () => {
+  const f = await exactFixture(5, true);
+  const input = { op: "decide" as const, id: 1, head: f.head, base: f.live.baseRefOid,
+    record: f.resolve.record, pr: 7, revision: f.snapshot().revision, as: "continue" as const, rationale: reason };
+  const save = f.board.recordReviewDecision.bind(f.board);
+  f.board.recordReviewDecision = () => { throw new Error("simulated interrupted commit"); };
+  await expect(f.call(input)).rejects.toThrow("Board update failed");
+  f.board.recordReviewDecision = save;
+  const after = f.snapshot();
+  expect(after.events.filter(e => e.type === "decision")).toHaveLength(1);
+  await expect(f.call({ ...input, as: "split" })).rejects.toThrow();
+  expect(activeReviewStop(f.row())).toBeDefined();
+  expect(await f.call(input)).toMatchObject({ status: "already_applied" });
+  expect(f.snapshot()).toEqual(after);
+  expect(activeReviewStop(f.row())).toBeUndefined();
+  expect(f.row().state).toBe("changes_requested");
+}, 20000);

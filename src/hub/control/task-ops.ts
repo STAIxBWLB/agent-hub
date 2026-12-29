@@ -1,4 +1,5 @@
 // #1830 S2a: the first half of the `hub_*` dispatch (task and release operations), moved unchanged from taskOpBody in src/hub/daemon.ts.
+import { cleanArevCommandInput } from "../arev-command.ts";
 import { isFixedBuiltinDefinition } from "../../adapters/registry.ts";
 import { parseRemotePeerId } from "../../rooms/application.ts";
 import { taskHasStarted, type Task, type TaskClass } from "../board.ts";
@@ -612,5 +613,19 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     return JSON.stringify({ ...publicReleaseRow(scope, row), actor: by, instructed: true });
   }
   if (by !== USER && !(Object.hasOwn(CONDUCTOR_TASK_OPS, op) && scope.operationalContext.getStore()?.actor === by)) throw new Error(`${op} is a console command`);
+  if (op === "arev") {
+    const input = cleanArevCommandInput(a);
+    const reviewer = scope.arevReviewer, auth = scope.operationalContext.getStore();
+    if (!input || !reviewer) throw new PreEffectToolRefusal("Check ahub help arev and use a hub with AREV review enabled. Decisions require an exact instruction.");
+    const current = () => {
+      if (inProcess || scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld || scope.bus.storageError
+        || reviewer !== scope.arevReviewer || piiTurn || reviewTurn || scope.childToolAuthority.getStore()
+        || by !== USER && (auth?.actor !== by || scope.turns.get(by)?.private || scope.contextPii(by)
+          || scope.reviewObserverInput(by) || scope.reviewObserverHeld(by)))
+        throw new PreEffectToolRefusal("Check ahub status and retry in a public conductor session outside recovery.");
+      if (by !== USER) auth!.current();
+    };
+    return JSON.stringify(await reviewer.command(input, scope.board, current, scope.tasks.publicMetadataText));
+  }
   return taskOpPart2(scope, by, op, a, inProcess, piiTurn, toolSocket, onPrem, line, need);
 }

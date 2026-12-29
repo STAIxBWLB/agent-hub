@@ -1,3 +1,4 @@
+import { attestedClaude } from "./conductor-session.ts";
 import { shellQuote } from "../../primitives.ts";
 import { taskClaimIdentity } from "../board-types.ts";
 import { conductorPeer, peerId } from "../conductor-peer.ts";
@@ -6,7 +7,7 @@ import { USER } from "../envelope.ts";
 import { instructedExecution, type InstructedExecution, type InstructedTaskOperation } from "../instructed-exact.ts";
 import { AssignmentUndeliveredError, EscalationAccountingError } from "../tasks.ts";
 import { appendInstructedLabel, canCancelInstructed } from "./instructed-task-change.ts";
-import { PreEffectToolRefusal } from "../tool-refusal.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "../tool-refusal.ts";
 import type { DaemonScope } from "./scope.ts";
 
 export class TaskInstructionRefusal extends Error {}
@@ -52,6 +53,8 @@ export async function executeInstructedTask(
       const queue = delivery && owner ? ` and ahub queue list --peer ${owner}` : "";
       return { ok: false, error: `task #${id}: the move is saved (${state}, owner ${owner ?? "none"}), but ${causes.join(" and ")}. Check ahub task show ${id}${queue} before issuing another instruction` };
     }
+    if (operation.op === "arev" && error instanceof PostEffectFailure && error.cause === "review-board-write-failed")
+      throw new TaskInstructionRefusal(error.message);
     if (error instanceof PreEffectToolRefusal)
       throw new TaskInstructionRefusal(scope.tasks.publicMetadataText(error.message) ? error.message
         : `task change refused before writing. Check ahub task show ${operation.taskId} before issuing a fresh instruction`);
@@ -83,6 +86,10 @@ async function dispatch(
     if (!row || row.signals.includes("pii") || row.signals.includes("pii_path") || scope.tasks.isPii(row)
       || claim && (row.owner === peer || claim.slot > (row.plan?.claims?.length ?? 0))) throw changed();
     if ((operation.op === "cancel" || operation.op === "label") && (!row.owner || row.owner === peer || scope.bus.storageError)) throw changed();
+    if (operation.op === "arev" && (!scope.arevReviewer || scope.bus.storageError || scope.reviewObserverInput(peer)
+      || scope.reviewObserverHeld(peer) || scope.childToolAuthority.getStore() || scope.definitionOf(peer)?.transport !== "claude-channel"
+      || !sock.data.claudeSessionId || attestedClaude(scope, peer, scope.bus.peers.get(peer), sock.data.claudeSessionId) !== sock.data.claudeSessionId))
+      throw new TaskInstructionRefusal("AREV requires a public attested Claude conductor session. Check ahub status and confirm again in that session.");
     if (operation.op === "review" && (row.state !== "in_review" || row.reviewer !== USER || !row.owner || row.owner === peer
       || row.owner === USER || !operation.head || row.refs.commit !== operation.head || scope.bus.storageError))
       throw new TaskInstructionRefusal("review requires another peer's task assigned to the person for review at its filed commit. Check ahub task show " + taskId);
@@ -94,7 +101,7 @@ async function dispatch(
   };
   const task = read(), revision = task.history.length, identity = claim && taskClaimIdentity(task, claim.slot);
   if ("expected" in operation && operation.expected !== undefined && operation.expected !== revision) throw changed();
-  const command = operation.op === "review" ? "review" : claim ? "task claim" : "task " + operation.op;
+  const command = operation.op === "arev" ? "arev " + operation.input.op : operation.op === "review" ? "review" : claim ? "task claim" : "task " + operation.op;
   let admitted: () => void;
   try { admitted = scope.admitOperational(sock, command, receipt); }
   catch { throw new TaskInstructionRefusal("conductor authority or the audit log is unavailable. Check hub status and type a fresh instruction"); }
@@ -111,6 +118,11 @@ async function dispatch(
   };
   try {
     return await instructedExecution.run(binding, async () => {
+      if (operation.op === "arev") {
+        binding.current();
+        const result = await scope.arevReviewer!.command(operation.input, scope.board, binding.current, scope.tasks.publicMetadataText);
+        return JSON.stringify(result);
+      }
       if (operation.op === "review") {
         await scope.tasks.review(peer, taskId, operation.verdict, undefined, undefined, operation.head);
         return `task #${taskId}: ${operation.verdict} at ${operation.head} by ${peer} (instructed)`;

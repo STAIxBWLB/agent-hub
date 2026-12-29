@@ -230,7 +230,7 @@ test("runtime guard refuses project roots, sandbox roots and any checkout ancest
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied", goal?: "enabled" | "disabled" | "denied" | "link-active" | "held"): Promise<void> {
+async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "handoff" | "conductor" | "import" | "release" | "release-planner" | "release-denied", goal?: "enabled" | "disabled" | "denied" | "link-active" | "held" | "arev"): Promise<void> {
   const { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { dirname, join } = await import("node:path");
@@ -283,7 +283,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
   await memory.save({ text: "MEMORY-CONTROL", project: "fixture", metadata: {} });
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
   try {
-    daemon = await startDaemon({ cwd, stateDir, memoryClient: memory, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: async text => { screenInputs.push(text); return screenInput(text); }, instructedRuntimeForTest: { root: install, bun: process.execPath }, instructionReceiptStore: store => { captured = store; return store; }, roadmapGh: async args => {
+    daemon = await startDaemon({ cwd, stateDir, arevReview: goal === "arev", memoryClient: memory, controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, piiScreen: async text => { screenInputs.push(text); return screenInput(text); }, instructedRuntimeForTest: { root: install, bun: process.execPath }, instructionReceiptStore: store => { captured = store; return store; }, roadmapGh: async args => {
       // #2254: the instructed import reads one open milestone and one open issue, so no test reaches GitHub.
       if (args[0] === "repo") return { code: 0, stdout: JSON.stringify({ nameWithOwner: "example/repo" }) };
       const path = args[1] ?? "", rows = path.includes("/milestones?")
@@ -292,7 +292,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       return { code: 0, stdout: JSON.stringify(/[?&]page=1(?:&|$)/.test(path) ? rows : []) };
     } });
     expect(captured!.mode()).toBe("intent"); captured!.setMode("exact");
-    const native = await ControlClient.connect(stateDir, { role: "peer", peer: "claude" });
+    const native = await ControlClient.connect(stateDir, { role: "peer", peer: "claude", ...(goal === "arev" ? { launchId: "fixture-managed-launch" } : {}) });
     const pushes: unknown[] = []; native.onPush = message => { pushes.push(message); };
     const tools = await ControlClient.connect(stateDir, { role: "tools", peer: "claude" });
     try {
@@ -309,7 +309,7 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
       const unmanaged = await tools.request({ t: "instruction_execute", session });
       expect(unmanaged.error).toContain("this Claude session was not started by ahub claude");
       expect(unmanaged.error).toContain("ahub claude");
-      writeFileSync(join(stateDir, "claude-launch.json"), JSON.stringify({ instanceId, launchId, permissionHook: true, launcherPid: process.pid, launcherSignature: processSignature(process.pid) }), { mode: 0o600 });
+      writeFileSync(join(stateDir, "claude-launch.json"), JSON.stringify({ instanceId, launchId, ...(goal === "arev" ? { nativeSessionId: session } : {}), permissionHook: true, launcherPid: process.pid, launcherSignature: processSignature(process.pid) }), { mode: 0o600 });
       const missing = await tools.request({ t: "instruction_execute", session });
       expect(missing.error).toContain("no session evidence for this Claude session yet");
       expect(missing.error).toContain("send one ordinary prompt");
@@ -366,6 +366,58 @@ async function instructedE2E(mode: "main" | "slow" | "bounded" | "stamp" | "hand
           return { code, out, err };
         };
         try {
+          if (goal === "arev") {
+            const { reviewGit } = await import("./helpers/review-fixture.ts");
+            const { recordHubReview } = await import("../src/hub/review-ledger.ts");
+            const { conductorSnapshot } = await import("@staix/agent-review/core");
+            const git = reviewGit(cwd, "throw");
+            git("commit", "--allow-empty", "-qm", "base");
+            const base = git("rev-parse", "HEAD");
+            git("update-ref", "refs/remotes/origin/main", base);
+            writeFileSync(join(cwd, "a.ts"), "export const value = 2;\n");
+            git("add", "a.ts"); git("commit", "-qm", "fixture");
+            const head = git("rev-parse", "HEAD");
+            const row = read.propose("user", { title: "review fixture", class: "implement", refs: { commit: head } });
+            read.update(row.id, "codex", "accepted", { owner: "codex", state: "in_progress" });
+            read.update(row.id, "codex", "done", { state: "in_review" });
+            read.update(row.id, "arev", "changes_requested", { state: "changes_requested" });
+            const result = recordHubReview({ task: row.id, head, reviewer: "kimi", family: "kimi", implementer: "codex",
+              implementerFamily: "codex", verdict: "changes_requested", unmet: [], person: false,
+              coverage: { reviewed: ["a.ts"] }, findings: [{ id: "bugs:case", pass: "bugs", severity: "important",
+                disposition: "open", rationale: "fixture" }] }, { cwd, base, privatePath: () => false });
+            if (result.kind !== "recorded") throw new Error("no fixture record");
+            const { revision } = conductorSnapshot(cwd), id = String(row.id);
+            const show = await cli("arev", id, "show", "--json");
+            expect(show.code, show.err).toBe(0);
+            expect(JSON.parse(show.out)).toMatchObject({ pr: "none", head, base, record: result.id, revision, gate: "open" });
+            const openGate = await cli("arev", id, "gate", "--json");
+            expect(openGate.code).toBe(1);
+            expect(JSON.parse(openGate.out)).toMatchObject({ gate: "open", record: result.id });
+            const command = "run arev " + id + " resolve bugs:case --pr none --head " + head + " --base " + base
+              + " --record " + result.id + " --revision " + revision + " --as accepted --rationale defer parser change";
+            await typed(command);
+            expect((await tools.request({ t: "task", op: "arev", args: { id: row.id, op: "resolve", record: result.id } })).ok).toBe(false);
+            expect((await tools.request({ t: "instruction_execute", session, arev: id + ":decide" })).ok).toBe(false);
+            expect(conductorSnapshot(cwd).revision).toBe(revision);
+            // The mismatched selector used the pending transcript. A new action needs a fresh instruction.
+            await typed(command);
+            const action = () => cli("arev", id, "resolve", "--json");
+            const first = await action();
+            expect(first.code, first.err).toBe(0);
+            expect(JSON.parse(first.out)).toMatchObject({ task: row.id, status: "applied" });
+            expect((await action()).code).not.toBe(0);
+            await typed(command);
+            const replay = await cli("instructed", "run");
+            expect(replay.code, replay.err).toBe(0);
+            expect(JSON.parse(replay.out)).toMatchObject({ status: "already_applied" });
+            const events = conductorSnapshot(cwd).events.filter(e => e.type === "resolve");
+            expect(events).toHaveLength(1);
+            expect(events[0]).toMatchObject({ actor: "claude", by: "agent", head, as: "accepted", delegation: { record: result.id, revision } });
+            expect(read.get(row.id)!.history.filter(h => h.event === "review decision")).toMatchObject([{ by: "claude", instructed: true }]);
+            expect(read.get(row.id)!.state).toBe("changes_requested");
+            expect(readFileSync(join(stateDir, "events.jsonl"), "utf8")).not.toContain("defer parser change");
+            return;
+          }
           if (goal) {
             const { memoryProjectFor, openProfileMemory } = await import("../src/hub/memory-profile.ts");
             const project = memoryProjectFor(cwd), { store } = openProfileMemory({ project });
@@ -1100,6 +1152,7 @@ test("#2257 release syntax binds exact names, UTC dates and revisions and stays 
 
 for (const mode of ["release", "release-planner", "release-denied"] as const)
   test(`#2257 board ${mode} uses only its own release authority`, () => instructedE2E(mode), 20_000);
+test("#2255 real CLI and isolated daemon bind a no-PR acceptance to one exact receipt", () => instructedE2E("release", "arev"), 30_000);
 test("#2252 managed handoff binds exact operands and one-use receipts to the conductor session", () => instructedE2E("handoff"), 30_000);
 test("#2253 the daemon revokes and commits distinct stamp receipts over inherited IPC", () => instructedE2E("stamp"), 20000);
 test("the daemon executes confirmed exact and intent commands through its inherited installed CLI socket", () => instructedE2E("main"), 30_000);

@@ -1037,3 +1037,81 @@ test("#2299 privacy changing during a run prevents archival", async () => {
   expect(withheld).toBe(true);
   expect(kept2299(failedRoot)).toEqual([]);
 });
+
+test("#2255 one pinned request uses the normal slot and the same published record and gate", async () => {
+  const f = await rig();
+  const base = reviewGit(f.dir, "throw")("rev-parse", "origin/main");
+  const call = (op: "host" | "packet" | "show" | "gate" | "run") =>
+    f.reviewer.command({ op, id: 1, head: f.head, base }, f.board, () => {}, () => true);
+  expect(await call("host")).toHaveProperty("rotation");
+  expect(await call("packet")).toMatchObject({ units: 1, excluded: 0 });
+  expect(await call("gate")).toMatchObject({ gate: "absent", record: null });
+  expect(f.runs()).toHaveLength(0);
+  const requests = await Promise.all([call("run"), call("run")]);
+  expect(requests.map(r => "status" in r && r.status).sort()).toEqual(["running", "started"]);
+  await f.settle();
+  expect(f.runs()).toHaveLength(1);
+  const core = await import("@staix/agent-review/core");
+  const gate = core.gateReport(f.dir, { head: f.head, pr: "none" });
+  expect(gate.ok).toBe(true);
+  for (const op of ["show", "gate"] as const) expect(await call(op)).toMatchObject({ gate: "passed", record: gate.record, head: f.head });
+  expect(f.board.get(1)).toMatchObject({ state: "approved", reviewer: "arev" });
+  await expect(call("run")).rejects.toThrow();
+  expect(f.runs()).toHaveLength(1);
+});
+
+test("#2255 a revoked launch, stale pins, absent record and withheld diff cannot start work", async () => {
+  let active = true;
+  const f = await rig({ slot: async () => { active = false; return () => {}; } });
+  const base = reviewGit(f.dir, "throw")("rev-parse", "origin/main");
+  const request = { op: "run", id: 1, head: f.head, base } as const;
+  const current = () => { if (!active) throw new Error("lost role"); };
+  for (const pins of [{ base: f.head }, { head: base }, { id: 2 }, { op: "record" as const, record: "f".repeat(64) }, {}])
+    await expect(f.reviewer.command({ ...request, ...pins }, f.board, current, () => true)).rejects.toThrow();
+  await f.settle();
+  expect(active).toBe(false);
+  expect(f.runs()).toHaveLength(0);
+  expect(f.board.get(1)!.state).toBe("in_review");
+  const privateTask = await rig({ privatePath: () => true });
+  await expect(privateTask.reviewer.command({ op: "packet", id: 1 }, privateTask.board, () => {}, () => true)).rejects.toThrow();
+  expect(privateTask.runs()).toHaveLength(0);
+});
+
+test("#2255 record can apply only the existing record and never starts a reviewer", async () => {
+  const f = await rig();
+  await seedRecord(f.dir, f.head, undefined, "local");
+  const record = readLedger(f.dir).findLast(e => e.type === "record")!.id;
+  const base = reviewGit(f.dir, "throw")("rev-parse", "origin/main");
+  const apply = (value: string) => f.reviewer.command({ op: "record", id: 1, head: f.head, base, record: value }, f.board, () => {}, () => true);
+  await expect(apply("a".repeat(64))).rejects.toThrow();
+  expect(f.board.get(1)!.state).toBe("in_review");
+  expect(await apply(record)).toMatchObject({ status: "approved", record });
+  expect(f.board.get(1)!.state).toBe("approved");
+  expect(f.runs()).toHaveLength(0);
+});
+
+test("#2255 a carried-only id cannot be accepted by the ordinary conductor API, evidence does not approve", async () => {
+  const f = await rig(), git = reviewGit(f.dir, "throw");
+  git("config", "remote.origin.url", "https://github.com/owner/repo.git");
+  await seedRecord(f.dir, f.head, 7, "local", [important("bugs")]);
+  writeFileSync(join(f.dir, "src/a.ts"), "export const a = 2;\n");
+  git("commit", "-qam", "second");
+  const head = git("rev-parse", "HEAD");
+  await seedRecord(f.dir, head, 7, "local");
+  f.board.update(1, HUB, "linked", { refs: { commit: head }, sdlc: { repo: "owner/repo", pr: 7 } as never });
+  const provider = await import("@staix/agent-review/core");
+  const { project, revision, events } = provider.conductorSnapshot(f.dir);
+  const last = events.findLast(e => e.type === "record")!;
+  const action = { project, revision, head, pr: 7, record: last.id, kind: "resolve", finding: "bugs:pending",
+    as: "accepted", rationale: "synthetic scope exception" } as const;
+  expect(() => provider.applyConductorAction(f.dir, action, (_, digest) => ({ actor: "claude", instruction: "b".repeat(64), digest }))).toThrow(/finding|latest|record/i);
+  expect(provider.conductorSnapshot(f.dir).revision).toBe(revision);
+  f.reviewer.request(f.board.get(1)!); await f.settle();
+  expect(f.board.get(1)!.state).toBe("in_review");
+  expect(f.board.get(1)!.history.at(-1)?.arevCarried?.ids).toEqual(["bugs:pending"]);
+  expect(provider.gateReport(f.dir, { head, pr: 7 }).ok).toBe(false);
+  resolveFinding(f.dir, "bugs:pending", { head, pr: 7, as: "fixed", person: false, evidence: ["src/a.ts:1"] });
+  f.reviewer.request(f.board.get(1)!); await f.settle();
+  expect(f.board.get(1)!.state).toBe("approved");
+  expect(f.runs()).toHaveLength(0);
+}, 20000);

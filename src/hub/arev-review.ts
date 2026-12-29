@@ -2,6 +2,10 @@
 // hub-owned job under the repository heavy-job slot, and applies the record that lands in the AREV ledger to the task the way a
 // `hub_review` would. This module owns the job (eligibility, dedupe, slot, child process, notices); `Tasks.applyArevVerdict` owns the
 // verdict. It never writes the ledger itself: only `arev run` does, through the AREV core.
+import * as core from "@staix/agent-review/core";
+import type { ArevCommandInput, ArevInstruction } from "./arev-command.ts";
+import { liveReviewPr, matchedCapable, matchedDecision } from "./review-decision.ts";
+import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
 import { retainFailedRun } from "./arev-retention.ts";
@@ -19,7 +23,7 @@ import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
 import { arevGateCause, carriedBlockingIds } from "./arev-carried.ts";
 import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
-import type { HistoryEntry, Task } from "./board.ts";
+import type { Board, HistoryEntry, Task } from "./board.ts";
 
 /** The reviewer a task shows once AREV owns its review; the host and model the record names go in the verdict note. */
 export const AREV_REVIEWER = "arev";
@@ -95,6 +99,7 @@ interface ArevJobResult { code: number | null; stderr: string }
 
 // used-by: test/arev-review-2004.test.ts
 export interface ArevReviewDeps {
+  gh?: SdlcGh;
   /** The in_review tasks the retry pass looks at. */
   tasks: () => Task[];
   get: (id: number) => Task | undefined;
@@ -357,6 +362,18 @@ function runChild(job: ArevJob): Promise<ArevJobResult> {
   });
 }
 
+function privateReviewPaths(d: ArevReviewDeps, task: Task, groups: NonNullable<ReturnType<typeof changedPathGroups>>, prefix: string) {
+  return groups.some(group => group.paths.some(path =>
+    d.privatePath(task, path) || (prefix !== "" && path.startsWith(prefix) && d.privatePath(task, path.slice(prefix.length)))));
+}
+
+interface CommandLaunch {
+  base: string;
+  current(): void;
+  pins(afterLaunch?: boolean): Promise<unknown>;
+  started(): void;
+}
+
 export class ArevReviewer {
   private readonly inflight = new Map<string, Promise<void>>();
   /** (task, head, reason) a notice was already sent for: one conductor notice per cause, not one per retry pass. */
@@ -376,9 +393,122 @@ export class ArevReviewer {
     if (this.d.isPrivate(task)) return;
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) return;
-    const job = this.execute(task.id, head).catch(error => this.d.log(`task #${task.id}: AREV review failed unexpectedly (${oneLine(error)})`)).finally(() => this.inflight.delete(key));
-    this.inflight.set(key, job);
+    void this.start(task.id, head);
   }
+
+  private start(id: number, head: string, launch?: CommandLaunch) {
+    const key = id + ":" + head;
+    const job = this.execute(id, head, launch).catch(error => this.d.log(`task #${id}: AREV review failed unexpectedly (${oneLine(error)})`)).finally(() => this.inflight.delete(key));
+    this.inflight.set(key, job);
+    return job;
+  }
+
+  /** Commands derive the same checkout, range, ledger and eligibility as the filing pass.
+   * The RPC has no reviewer executable, paths, raw report, PR override or post option. */
+  async command(input: ArevCommandInput | ArevInstruction, board: Board, current: () => void, safe: (text: string) => boolean) {
+    const { id, op } = input;
+    const changed = () => new PreEffectToolRefusal(`AREV target unavailable, private or changed. Check ahub task show ${id} and fetch the filed head and base before retrying.`);
+    current();
+    const task = this.d.get(id), head = task?.refs.commit;
+    if (!task?.owner || !head || !FULL.test(head) || !["in_review", "approved", "changes_requested", "in_progress"].includes(task.state)
+      || task.state === "in_progress" && task.history.findLast(h => h.event === "done")?.requestHead !== head
+      || "head" in input && input.head !== head) throw changed();
+    const root = this.d.root(task), pr = task.sdlc?.pr, repo = task.sdlc?.repo ?? task.refs.repo, owner = task.owner;
+    const check = (afterLaunch = false) => {
+      if (!afterLaunch) current();
+      const row = this.d.get(id);
+      if (this.stopped || !row || row.created !== task.created || row.history.length !== task.history.length
+        || row.owner !== owner || row.state !== task.state || row.refs.commit !== head || row.sdlc?.pr !== pr
+        || (row.sdlc?.repo ?? row.refs.repo) !== repo || this.d.root(row) !== root || this.d.isPrivate(row)
+        || row.signals.includes("pii") || row.signals.includes("pii_path") || pr !== undefined && !repo
+        || repo && githubOriginRepository(root) !== repo.toLowerCase()) throw changed();
+    };
+    check();
+    if ("revision" in input) {
+      if (!matchedCapable()) throw new PreEffectToolRefusal("This AREV lacks conductor actions. Check ahub status and update both packages to a supported core (3.2 or later).");
+      if (task.state === "approved" || input.pr !== (pr ?? "none") || !safe(input.rationale)
+        || input.op === "resolve" && !safe(input.finding)) throw changed();
+    }
+    try {
+      assertArevContract(CORE_CONTRACT);
+      const pins = async (afterLaunch = false) => {
+        check(afterLaunch);
+        const live = pr === undefined
+          ? { headRefOid: await (this.d.headOf ?? defaultHeadOf)(root, undefined, this.abort.signal), baseRefOid: undefined, state: "OPEN" }
+          : await liveReviewPr(this.d.gh ?? sdlcGh, repo!, pr, changed());
+        check(afterLaunch);
+        if (live.state !== "OPEN" || live.headRefOid !== head) throw changed();
+        const range = resolveReviewRange(root, head, live.baseRefOid);
+        if ("unavailable" in range || "base" in input && range.baseHead !== input.base) throw changed();
+        return range;
+      };
+      const range = await pins();
+      const base = range.baseHead;
+      const groups = changedPathGroups(root, head, base, range.mergeBase, "repository");
+      if (!groups || privateReviewPaths(this.d, task, groups, range.prefix)) throw changed();
+      const subject = { task: id, op, pr: pr ?? "none", head, base };
+      if (op === "host") {
+        const installed = new Set(core.HOST_ORDER.filter(name => Bun.which(name)));
+        const preview = core.chooseHost(pr ?? 0, owner, installed, core.HOST_ORDER);
+        return { ...subject, rotation: preview.host ?? "unavailable" };
+      }
+      if (op === "packet") {
+        const { packet } = buildPacket(root, { kind: "range", base, head, pr });
+        return { ...subject, packet: packet.id, units: packet.units.length, excluded: packet.excluded.length };
+      }
+      const snapshot = (op === "gate" || op === "show") && matchedCapable() && readLedger(root).length ? core.conductorSnapshot(root) : undefined;
+      const read = readArevRecord(root, head, pr, owner);
+      const valid = (result: typeof read) => result && result.record.reviewer.implementer === owner
+        && result.record.packet.subject.base === base
+        && (result.record.packet.subject.mergeBase ?? result.record.packet.subject.base) === range.mergeBase;
+      if (read && !valid(read)) throw changed();
+      if ("revision" in input) {
+        if ((read?.id ?? null) !== input.record) throw changed();
+        await pins();
+        check();
+        const status = matchedDecision(board, task, root, input, check);
+        return { ...subject, status, record: input.record };
+      }
+      const held = !!activeReviewStop(task) || !!(pr && localLatchedRounds(root, head, pr)?.latched);
+      if (op === "run") {
+        if (held || task.state !== "in_review") throw changed();
+        const key = id + ":" + head;
+        if (read || this.inflight.has(key) || this.failures.has(key))
+          return { ...subject, status: read ? "recorded" : this.inflight.has(key) ? "running" : "attempted" };
+        // Hand off only after the live session and pins survive the slot wait. After launch
+        // the regular daemon job owns the result, even if the requesting CLI disconnects.
+        const started = await new Promise<boolean>(resolve => {
+          this.start(id, head, { base, pins, current: check, started: () => resolve(true) }).then(() => resolve(false));
+        });
+        if (!started) throw new PreEffectToolRefusal(`AREV did not start. Check ahub task show ${id} and the hub notices before retrying.`);
+        return { ...subject, status: "started" };
+      }
+      if (op === "record") {
+        if (held || task.state !== "in_review" || !read || read.id !== input.record) throw changed();
+        await pins();
+        const verdict = verdictOf(task, head, root, read);
+        verdict.currentRecord = () => {
+          check();
+          const now = readArevRecord(root, head, pr, owner);
+          return !!valid(now) && JSON.stringify(now) === JSON.stringify(read);
+        };
+        if (!verdict.currentRecord()) throw changed();
+        await this.d.apply(verdict);
+        const state = this.d.get(id)?.state;
+        return { ...subject, status: verdict.verdict === "carried" ? "carried" : state, record: read.id };
+      }
+      if (snapshot ? core.conductorSnapshot(root).revision !== snapshot.revision : matchedCapable() && readLedger(root).length) throw changed();
+      const summary = { ...subject, held, revision: snapshot?.revision, record: read?.id ?? null,
+        verdict: read?.record.verdict, gate: read ? read.ok ? "passed" : "open" : "absent",
+        causes: read?.open.slice(0, 8).map(arevGateCause), findings: read?.important.filter(item => FEED_ID.test(item) && safe(item)).slice(0, 20) };
+      if (!safe(JSON.stringify(summary))) throw changed();
+      return summary;
+    } catch (error) {
+      if (error instanceof PreEffectToolRefusal || error instanceof PostEffectFailure) throw error;
+      throw new PreEffectToolRefusal("AREV could not confirm this operation. Inspect ahub status and the local AREV ledger before issuing a fresh command.");
+    }
+  }
+
 
   /**
    * #2124: one more run for a head AREV stopped on. Throws the reason it cannot start, before any write; the returned function starts the run once
@@ -432,7 +562,7 @@ export class ArevReviewer {
     return task && task.state === "in_review" && task.refs.commit === head && !this.d.isPrivate(task) ? task : undefined;
   }
 
-  private async execute(id: number, head: string): Promise<void> {
+  private async execute(id: number, head: string, launch?: CommandLaunch): Promise<void> {
     let task = this.current(id, head);
     if (!task) return;
     const pr = task.sdlc?.pr, root = this.d.root(task), repository = task.sdlc?.repo, created = task.created, owner = task.owner;
@@ -454,6 +584,7 @@ export class ArevReviewer {
       this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}). The hub retries the ledger check on its next pass; hub_review is the override.`);
       return;
     }
+    if (launch && read) return;
     if (!read) {
       const rounds = pr === undefined ? undefined : localLatchedRounds(root, head, pr);
       if (rounds?.latched) {
@@ -495,9 +626,7 @@ export class ArevReviewer {
           this.tell(task, head, "range-unavailable", `AREV cannot verify the changed paths at ${head}; check the local default branch and filed head, then retry or use hub_review.`);
           return;
         }
-        const privatePaths = (reviewing: Task) => groups.some(group => group.paths.some(path =>
-          this.d.privatePath(reviewing, path) || (range.prefix !== "" && path.startsWith(range.prefix)
-            && this.d.privatePath(reviewing, path.slice(range.prefix.length)))));
+        const privatePaths = (reviewing: Task) => privateReviewPaths(this.d, reviewing, groups, range.prefix);
         let privateDiff: boolean;
         try {
           // AREV packs the whole repository even when the task runs from a subdirectory.
@@ -510,6 +639,12 @@ export class ArevReviewer {
         if (privateDiff) {
           this.d.log(`arev-private-diff ${head}`);
           return;
+        }
+        if (launch) {
+          if (range.baseHead !== launch.base) return;
+          await launch.pins();
+          launch.current();
+          if (readArevRecord(root, head, pr, owner ?? undefined)) return;
         }
         // The stop may have landed while git, GitHub or the path screen was awaited. Recheck at the last point before the paid child starts.
         task = this.current(id, head);
@@ -524,7 +659,12 @@ export class ArevReviewer {
         // Pass expected base and head for local runs when STAIxBWLB/agent-review#222 ships.
         const pins = pr === undefined ? [] : ["--expect-base", range.baseHead, "--expect-head", head];
         const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run"), ...pins];
-        try { result = await (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal }); }
+        try {
+          launch?.current();
+          const running = (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal });
+          launch?.started();
+          result = await running;
+        }
         catch (error) { result = { code: null, stderr: oneLine(error) }; }
         // A stopped child may leave partial output. Recheck the task and changed paths after a completed failure.
         if (result.code !== null && result.code !== 0 && this.d.failedRoot && !this.stopped && !this.abort.signal.aborted) {
@@ -572,13 +712,17 @@ export class ArevReviewer {
         return;
       }
     }
+    if (launch) {
+      await launch.pins(true);
+      if (read.record.packet.subject.base !== launch.base || read.record.reviewer.implementer !== owner) return;
+    }
     const latest = stillCurrent();
-    if (!latest || this.stopped) return;
+    if (!latest || this.stopped || launch && activeReviewStop(latest)) return;
     const verdict = verdictOf(latest, head, root, read);
-    if (verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head)) {
+    if (launch || verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head)) {
       const original = read;
       verdict.currentRecord = () => {
-        if (this.stopped || !stillCurrent() || !repository || githubOriginRepository(root) !== repository.toLowerCase()) return false;
+        if (this.stopped || !stillCurrent() || (pr !== undefined && (!repository || githubOriginRepository(root) !== repository.toLowerCase()))) return false;
         try {
           const confirmed = readArevRecord(root, head, pr, owner ?? undefined);
           return !!confirmed && confirmed.id === original.id && confirmed.ok === original.ok
@@ -588,6 +732,7 @@ export class ArevReviewer {
         } catch { return false; }
       };
     }
+    if (launch && !verdict.currentRecord?.()) return;
     task = latest;
     try {
       await this.d.apply(verdict);

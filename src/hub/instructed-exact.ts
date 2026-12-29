@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { parseModelCommand } from "../cli/model.ts";
 import { parseStudyArgs } from "../cli/study.ts";
 import { SCREEN_TIMEOUT_MS } from "./screen-deadline.ts";
+import { arevInstruction } from "./arev-command.ts";
 import { LABELS } from "./research.ts";
 
 export const INSTRUCTION_CHILD_TIMEOUT_MS = 30_000;
@@ -33,6 +34,10 @@ export interface ExactForm { goal?: GoalOperation; release?: ReleaseInstruction;
 /** Typed operands shared by classification and host-only dispatch. Screen cancellation text before admission. */
 export function instructedTaskOperation(argv: readonly string[]) {
   const [command, sub, id, slot, verdict] = argv;
+  if (command === "arev") {
+    const input = arevInstruction(argv.slice(1));
+    return input ? { op: "arev", taskId: input.id, input: Object.freeze(input) } as const : undefined;
+  }
   if (command !== "task") return;
   if (sub === "assign" || sub === "unassign") return assignmentOperation(sub, argv.slice(2));
   if (!id || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return;
@@ -184,7 +189,7 @@ export function exactForm(argv: readonly string[]): ExactForm | undefined {
     return release ? { argv: [...argv], screen: true, release } : undefined;
   }
   const operation = instructedTaskOperation(argv);
-  if (operation) return { argv: [...argv], taskId: operation.taskId, ...(operation.op === "cancel" ? { screen: true } : {}) };
+  if (operation) return { argv: [...argv], taskId: operation.taskId, ...(operation.op === "cancel" || operation.op === "arev" ? { screen: true } : {}) };
   if (command === "backlog" && (sub === "pull" || sub === "return") && tail.length === 1 && /^[1-9]\d*$/.test(tail[0]!) && Number.isSafeInteger(Number(tail[0]))) return { argv: [...argv], taskId: Number(tail[0]) };
   if (command === "backlog" && (sub === "pin" || sub === "pull-ready")) {
     const [id, revision, ...rest] = tail;

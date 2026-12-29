@@ -3895,6 +3895,7 @@ export async function startDaemon(opts: DaemonOptions) {
     initJcodeHome: async () => { await homeSwitch.init(true); return homeSwitch.reason; },
     get activeRouting() { return activeRouting; },
     get admit() { return admit; },
+    get arevReviewer() { return arevReviewer; },
     get admitOperational() { return admitOperational; },
     get board() { return board; },
     get boundedSafe() { return boundedSafe; },
