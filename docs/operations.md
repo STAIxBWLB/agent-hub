@@ -1926,6 +1926,24 @@ causal coverage remains unverified. See [the address contract](design/execution-
 
 ## A task and its AREV review
 
+With AREV enabled, the person or the configured conductor can inspect a public filing
+with `ahub arev <id> show --json`. The result identifies the PR (or `none`), head,
+base, record and ledger revision. `host` previews rotation from installed executables.
+The actual run also checks availability and cooldowns. `packet` reports the local
+range packet id and counts without showing the diff. `gate` exits nonzero for a
+missing or open gate. Read `held` separately for a review stop.
+
+Use `ahub arev <id> run --head <sha> --base <sha>` to request the normal review.
+It uses the existing slot and attempt limit. `record` takes the same pins and
+`--record <digest>` to apply a result already in AREV through the normal verdict checks.
+A missing record, changed range or active stop cannot grant approval.
+
+For an exact acceptance or stop decision, the person uses the
+[one-use instruction forms](specs/2026-12-17-arev-conductor-contract.md) in the
+attested Claude conductor's session. The rationale goes into AREV and must be public.
+Check `show` again after a lost reply. A decision cannot mark a draft ready, post
+a status, merge or release. The separate reported-choice path stays available.
+
 Choose an owner explicitly. AREV reviews each submitted task head; no peer reviewer
 is assigned automatically. The person can record a verdict with `hub_review` after
 `arev resolve` or when the AREV run is unavailable. A configured conductor can

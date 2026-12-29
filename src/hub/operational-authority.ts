@@ -40,7 +40,7 @@ type ConductorLocalAction = typeof CONDUCTOR_LOCAL_ACTIONS[number];
 const conductorLocalAction = (value:unknown): value is ConductorLocalAction => typeof value==="string" && (CONDUCTOR_LOCAL_ACTIONS as readonly string[]).includes(value);
 /** Daemon-authorized labels. Recovery labels pass the initial role check, then require their separate per-operation proof. */
 export const CONDUCTOR_DAEMON_OPERATIONS = ["roster add","roster remove","stop","queue show","queue resolve","queue discard","settings set","doctor orphans kill","logs","export",
-  "sdlc configure","release list",
+  "sdlc configure","release list","arev",
   "board import","intake approve","schedule run","schedule pause","schedule resume","goal link","task unassign","task handoff","task handoff sync","roadmap sync","roadmap export","guidance probe register","guidance probe start","guidance probe show","guidance probe receipts","guidance probe cancel","restart","upgrade","recovery resume","recovery abort","sdlc survey start","sdlc survey show","sdlc audit start","sdlc audit show",
   // #2252: the backlog decisions the configured conductor runs as the person's delegate. `backlog list|groom|add` stay the person's, and so do
   // `backlog pin` (only the person plans pinned work) and `backlog person` (#1176 keeps the person-run mark the person's): a conductor can never
@@ -89,6 +89,7 @@ const conductorBacklogForm = (value:unknown): value is typeof CONDUCTOR_BACKLOG_
 export function conductorOperation(command:string,args:readonly string[]): ConductorOperation | undefined {
   const words=args.filter(arg=>!arg.startsWith("--"));
   const sub=words[0];
+  if (command === "arev") return "arev";
   if (command === "release" && sub === "list" && words.length === 1 && args.every(a => a === "list" || a === "--json" || a === "--ascii" || /^--color=(auto|always|never)$/.test(a))) return "release list";
   if (command === "roadmap" && args.includes("--apply") && (sub === "sync" || sub === "export")) return `roadmap ${sub}`;
   if (command === "sdlc" && args[0] === "survey" && (args[1] === "start" || args[1] === "show")) return `sdlc survey ${args[1]}`;
@@ -155,7 +156,7 @@ export function instructedOwnerOperation(operation: InstructedTaskOperation | un
  * and `backlog person` send `hub_backlog_plan` too, and that op is admitted: Tasks refuses a pinned or person-run write from every agent, so each
  * such form is kept out at `conductorOperation` and keeps its console guidance instead.
  */
-export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export",
+export const CONDUCTOR_TASK_OPS: Readonly<Record<string,ConductorOperation>> = {arev:"arev",github_import:"board import",intake_approve:"intake approve",schedule_run:"schedule run",schedule_pause:"schedule pause",schedule_resume:"schedule resume",task_unassign:"task unassign",roadmap_sync_apply:"roadmap sync",roadmap_export_apply:"roadmap export",
   backlog_pull:"backlog pull",backlog_return:"backlog return",hub_backlog_plan:"backlog plan",hub_backlog_pull:"backlog pull-ready",hub_backlog_split:"backlog split",hub_backlog_undo:"backlog undo",hub_backlog_return_untouched:"backlog return"};
 /**
  * #2252: the `CONDUCTOR_TASK_OPS` entries whose authority is not the conductor's alone. These keep the pre-#2252 route for everyone else: the

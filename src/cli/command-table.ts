@@ -78,6 +78,7 @@ const commandLoaders: Readonly<Partial<Record<string, Loader>>> = Object.freeze(
   intake: () => import("./commands/intake.ts"),
   deliverables: () => import("./commands/deliverables.ts"),
   board: () => import("./commands/board.ts"),
+  arev: () => import("./commands/arev.ts"),
   review: () => import("./commands/review.ts"),
   remember: () => import("./commands/remember.ts"),
   ask: () => import("./commands/ask.ts"),

@@ -12,6 +12,9 @@ tags: [agent-hub, dogfood]
 paths:
   - src/hub/ci-check-runs.ts
   - src/hub/review-decision.ts
+  - src/hub/arev-command.ts
+  - src/hub/arev-review.ts
+  - src/cli/commands/arev.ts
   - src/hub/review-budget.ts
   - src/hub/tasks.ts
   - src/hub/private-receipts.ts
@@ -239,6 +242,8 @@ Cancellation uses current state only. A past unassignment, an agent reservation,
 | `/agent-hub:ahub run task escalate 7` | Route to an eligible alternative under the class policy | Conductor and receipt |
 
 In a project with a conductor, an instructed review consumes a fresh intent receipt for one verdict. The task ID, verdict and full SHA must appear in the person's instruction. The selected `review` command must name that commit with `--head`. The daemon checks the task revision and ownership, the person as assigned reviewer and the filed commit through the write. A linked PR must still report that head. `Tasks.review` applies the peer's review scope, coverage and lifecycle checks. The assigned reviewer stays the same. Neither exact mode nor an ordinary peer call provides this authority. Projects without a conductor keep the existing instructed console path.
+
+The [task-bound AREV commands](../specs/2026-12-17-arev-conductor-contract.md) (#2255) inspect one public filing. The person or the configured conductor can request the existing counted run or apply its recorded result. Neither operation chooses a verdict. The receipt path binds an exact, screened `resolve` or `decide` instruction to the attested Claude conductor, task, execution root, thread, pins and ledger snapshot. Only the provider can append a disposition. The board records the actual peer and receipt, and a matching stop decision releases only that hold. The normal review path checks the record and gate separately.
 
 The person decides how to dispose of a review stop. Only a configured Claude conductor in its own attested session may report that choice through `hub_review_decide` (#2465). The hub checks the live PR and local review again, writes any AREV decision first, then saves the quote privately and releases the matching board hold in one board transaction. A retry requires the same choice and reason and uses the original ledger receipt. A newer decision for the same PR prevents replay of an interrupted stop release. Stop notices give the terminal commands when the live session lacks launcher attestation. An acceptance checks later settlements on every head of the PR, including when retrying an interrupted board write. Other conductors and in-process callers keep the terminal route (#2579). The owner stays put. Accepting one finding or coverage skip never releases a hold. For a matching open finding on the filed head, that same transaction records the accepted disposition, the review record id and the conductor who reported the person's decision. Reopening it follows the existing reason and notification rules. Ordinary conductor escalation still leaves the hold in place. The person can instead release task 7 with `ahub task escalate 7` and settle any AREV latch separately.
 

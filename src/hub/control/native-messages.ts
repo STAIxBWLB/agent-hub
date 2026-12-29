@@ -391,7 +391,7 @@ export function nativeFactsMessage(scope: DaemonScope, m: ControlMessage): void 
 export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage): void {
   const { sock, c, msg, reply } = m;
   const words = (value: unknown) => Array.isArray(value) && value.every(word => typeof word === "string") && Buffer.byteLength(JSON.stringify(value)) <= MAX_PROMPT_BYTES;
-  if (c.role !== "tools" || !c.peer || c.toolsOwner || c.externalOwner || Object.keys(msg).some(key => !["t", "rid", "session", "argv", "handoff"].includes(key)) || typeof msg.session !== "string"
+  if (c.role !== "tools" || !c.peer || c.toolsOwner || c.externalOwner || Object.keys(msg).some(key => !["t", "rid", "session", "argv", "handoff", "arev"].includes(key)) || typeof msg.session !== "string"
     || msg.argv !== undefined && !words(msg.argv) || msg.handoff !== undefined && (msg.argv !== undefined || !words(msg.handoff))) return void reply({ ok: false, error: "instruction unavailable" });
   const peer = c.peer, session = msg.session, socket = sock;
   const originatingTurn = scope.turns.get(peer);
@@ -428,6 +428,14 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const typedExact = /^run(?:\s|$)/u.test(receipt.args);
       if (typedExact && msg.argv !== undefined) return { ok: false, error: "the person typed an exact command; run it without an agent-selected command" };
       const argv: string[] | undefined = typedExact || initialMode === "exact" ? parseExactInstruction(receipt.args) : msg.argv;
+      // A CLI selector only narrows the transcript command. It cannot supply its
+      // operands or execute a different instruction. Never echo invalid AREV words.
+      if (msg.arev !== undefined || argv?.[0] === "arev" || /^run +arev(?: |$)/.test(receipt.args)) {
+        const action = typedExact && argv ? instructedTaskOperation(argv) : undefined;
+        if (!action || action.op !== "arev" || msg.handoff !== undefined || c.claudeSessionId !== session
+          || msg.arev !== undefined && msg.arev !== action.taskId + ":" + action.input.op)
+          return { ok: false, error: "AREV requires the matching exact instruction. Check ahub help arev and confirm one current action." };
+      }
       const handoff = typedExact && argv ? exactHandoff(argv, msg.handoff) : undefined;
       if (msg.handoff !== undefined && !handoff) return { ok: false, error: "handoff does not match an exact instruction, type /agent-hub:ahub run task handoff again with the intended target and operands" };
       const form = argv && (handoff ? { argv, screen: true, taskId: handoff.taskId } as ExactForm : typedExact || initialMode === "exact" ? exactForm(argv) : intentForm(argv));
@@ -452,7 +460,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       conductor?.current();
       const targets = handoff ? bindHandoff(scope, handoff) : undefined;
       const screened = "screen" in form && form.screen === true;
-      const screenRefusal = hostWrite?.screenRefusal ?? (taskChange ? taskChangeScreenRefusal(form.taskId) : commandScreenRefusal(scope.opts.cwd, argv));
+      const screenRefusal = operation?.op === "arev" ? "The AREV instruction failed the privacy screen. Remove sensitive text and confirm again." : hostWrite?.screenRefusal ?? (taskChange ? taskChangeScreenRefusal(form.taskId) : commandScreenRefusal(scope.opts.cwd, argv));
       const titleOwner = (form as ExactForm).titleTarget && form.targetPeer ? scope.bus.peers.get(form.targetPeer) : undefined;
       const previousTitle = titleOwner?.sessionTitle;
       const titleSession = titleOwner?.titleSession;
