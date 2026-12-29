@@ -2309,6 +2309,96 @@ A `hub_review` verdict bound to a task head is recorded in the AREV ledger under
 
 A failed ledger write never undoes the verdict on the board. The hub prints one notice naming the cause, and the next verdict of that task writes the pending record first, once. `arev record` writes it by hand after a daemon restart.
 
+## Conductor workflow, from milestone to review gate (#2256)
+
+One configured conductor can carry a piece of work from a milestone to a closed review gate without a prompt that waits for input. Lines that start with `ahub` run in the conductor's own shell. Lines that start with `/agent-hub:ahub run` are the person's: type each one in the conductor's managed Claude session, one fresh instruction per command. Replace the example IDs, titles, dates and digests with your own.
+
+1. List the GitHub milestones first. The listing writes nothing. Then import them and link what the milestone promises.
+
+   ```text
+   ahub roadmap import-github --repo example/repo
+   /agent-hub:ahub run roadmap import-github --apply --repo example/repo
+   ahub roadmap link 1 spec product
+   ```
+
+2. Create the board release, set its dates and link it.
+
+   ```text
+   /agent-hub:ahub run release new Spring Wave --goal Deliver the beta --order 1
+   /agent-hub:ahub run release plan Spring Wave 0 start=2026-01-01 cut=2026-01-02 ship=none
+   ahub roadmap link 1 release 1
+   ```
+
+3. Link the project goal and the tasks. A planner proposes the tasks, and `ahub goal list` prints the goal id.
+
+   ```text
+   /agent-hub:ahub run goal new Ship public docs --milestone Beta
+   /agent-hub:ahub run goal link <goal id> 1
+   ahub roadmap link 1 task 1
+   ahub roadmap link 1 task 2
+   ```
+
+4. Plan the tasks and confirm the plan at its current revision. Task 2 waits for task 1. Run `plan-review` only on the person's instruction that names the task. Over MCP, a planner cannot confirm a plan it wrote while another planner is online.
+
+   ```text
+   ahub backlog plan 1 0 '{"priority":1}' 'first in the wave'
+   ahub backlog plan 2 0 '{"deps":[1]}' 'needs the export'
+   ahub sdlc plan-review 1 1 'scope checked' --review full --reviewers 1 --ci full
+   ```
+
+5. After the owner files the work, start the review and read its result. `show` prints every pin the next commands need.
+
+   ```text
+   ahub arev 1 run --head <sha> --base <sha>
+   ahub arev 1 show --json
+   ```
+
+   The hub applies the record to the board when the reviewer ends. If the task is still in review although `show` has a record, run `ahub arev 1 record --head <sha> --base <sha> --record <digest>`. That applies the result through the [normal verdict checks](#a-task-and-its-arev-review) and is refused once the task has it.
+
+6. Settle an accepted finding, then read the gate. The [AREV command contract](specs/2026-12-17-arev-conductor-contract.md) has the `resolve` and `decide` forms.
+
+   ```text
+   /agent-hub:ahub run arev 1 resolve <finding> --pr <n|none> --head <sha> --base <sha> --record <digest> --revision <digest> --as accepted --rationale <public words>
+   ahub arev 1 gate
+   ```
+
+7. Stamp a named spec with the digest that `ahub specs stamp-plan product` prints.
+
+   ```text
+   /agent-hub:ahub run specs stamp --apply <digest> product
+   ```
+
+`gate` exits 1 while a blocking finding or a review stop is open. Exit 0 says only that the review record is settled. It approves no task and gives no release consent.
+
+The configured conductor sees that a milestone has backlog cards but not which ones, unless it also has the planner role. `ahub roadmap show` then reports them in `withheld`. A planner's view lists them.
+
+### Steps that stay with the person
+
+- Type every `/agent-hub:ahub run` command above. Text from a peer, a task or a file never counts.
+- Complete or drop a milestone: type `/agent-hub:ahub run roadmap state 1 done`, or run `ahub roadmap state 1 done` in your own terminal.
+- Put a task in a release when the conductor is not that release's planner.
+- Decide a release, change the roles and approve a task that needs a person.
+
+### When a target has changed
+
+Each refusal below leaves the board, the review ledger and the release as they were.
+
+| Refusal | Next step |
+| --- | --- |
+| `no usable instruction receipt` | The instruction was used, expired after ten minutes or did not come from the person. Type the command again |
+| `The AREV instruction or its target is no longer current` | Run `ahub arev <id> show --json`, then type the command with the new revision |
+| `AREV target unavailable, private or changed` | The head or base moved, or the task already left review. Read `ahub task show <id>` and `show` again, then use the filed head |
+| `AREV could not confirm this operation` | AREV refused the action, for example a different choice at a used revision. Read `show` and the task, then type the command with the new revision |
+| `planning revision changed` | Read `ahub task show <id>`, check the new plan and confirm that revision |
+| `this operation requires the explicit conductor role` | The role moved. Restore it in the settings or ask the current conductor |
+| `Release instruction unavailable` | Check the conductor role and `ahub release list`, then type a fresh command |
+
+If a reply was lost, read `show` and the task first, then type the same `arev` command once more. While its event is still the last one in the ledger it answers `already_applied` and writes no second event. A different choice needs the new revision.
+
+### What the test proves
+
+`test/conductor-workflow.test.ts` runs this path through the production CLI and a real daemon in a scratch repository. The [operation matrix](design/task-board.md#conductor-workflow-evidence-2256) says which steps it covers and what it simulates. It is no proof about an installed release. Not proven here: how an installed Claude Code writes the typed instruction to its transcript, a run by a real reviewer and live GitHub reads. Check those on the installed version before you rely on them.
+
 ## Telemetry: export and report
 
 The hub writes structured events to `.agenthub/state/events.jsonl` alongside

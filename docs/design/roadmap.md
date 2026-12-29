@@ -164,6 +164,11 @@ refs are spec ids. Parsing refuses unknown flags and extra operands before a
 connection. Normal agent shells keep peer identity; terminal states stay
 person-only, and live-test delegation cannot write milestone content.
 
+A caller without the planner role, the configured conductor included, gets backlog tasks only as a count in `withheld`. They
+are missing from `tasks`, the links and the roll-up, and `readyToClose` names the withheld count. The planner's and the
+person's views list them. The [conductor walkthrough](../operations.md#conductor-workflow-from-milestone-to-review-gate-2256)
+uses this view.
+
 ## Recovery
 
 Rows are preserved in the same hub database through restart. Retained milestone

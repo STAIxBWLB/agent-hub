@@ -291,6 +291,26 @@ change. No board state authorizes a tag, publication or train cut.
 
 The conductor reaches these forms through the same admission primitive as its other operations, whose classifier names the exact subcommand and whose task-op map routes it through the ordinary `Tasks` write. Each admitted command keeps its one `agent_cli` row and one conduct notice in the conductor's name. A planner that is not the conductor keeps its own tool authority and gains nothing here, and `pull`/`pull-ready` still need `assign` while `split` still needs `propose` when the peer has an explicit capabilities list. Every path records the conductor peer as the actor, never the person. `pin` and `person` keep the person's console guidance because a backlog decision that marks work person-only or pins it has no agent path at all, so admitting it would only produce a form the board refuses.
 
+## Conductor workflow evidence (#2256)
+
+`test/conductor-workflow.test.ts` connects the conductor operations end to end. The conductor in it holds no planner role. The [operator walkthrough](../operations.md#conductor-workflow-from-milestone-to-review-gate-2256) has the commands.
+
+| Operation | Confirmation it needs | Evidence in the test |
+| --- | --- | --- |
+| List GitHub milestones | Conductor role | Production CLI and board. The listing writes nothing |
+| Import a milestone, create and plan a board release, create and link a goal | The person's exact instruction, one receipt each | Production daemon and board. GitHub reads come from a local program |
+| Link a spec, release or task to a milestone | Conductor role | Production CLI and board |
+| Plan priority and dependencies | Conductor role and the current planning revision | Production CLI and board. A stale revision is refused |
+| Set a task's release | The release's planner or the person | The conductor is refused, the planner's write is recorded |
+| Review a plan | The person's instruction by rule. The hub checks only the conductor role and the current planning revision | Production CLI and board. The plan's author is refused over MCP |
+| Stamp a named spec | The person's exact instruction with the plan digest | Production writer. A wrong digest changes nothing |
+| Run a review | Conductor role and the filed head and base | Real packet, ledger and board. A local program stands in for the reviewer |
+| Resolve a finding, decide a review stop | The person's exact instruction with every pin | CLI, board, ledger and log name the same actor, head and record |
+| Read the gate | Conductor role | Exit 1 while a blocker is open, exit 0 after its resolution, no approval and no release authorization |
+| Complete a milestone | The person's exact instruction or terminal | The direct conductor command is refused |
+
+Direct board writes stand in for the implementer: they file the work, latch the review stop and approve the task for the roll-up check. The person's typed text comes from a synthetic session transcript. The test starts no real model, review or release. Support in an installed version needs its own live check.
+
 ## Source-backed plans and request intake
 
 For a profile that supports `plan.sources`, `Tasks` validates every retained source ID against the source registry at proposal and acceptance, before board writes, admission effects or peer notices. Unknown IDs are refused with the ID and `ahub source list` guidance. Overlap notices compare the registry IDs; private task plans remain withheld by the shared public view.
