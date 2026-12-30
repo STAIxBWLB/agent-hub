@@ -1361,6 +1361,73 @@ test("#2646 AC3 seventy untouched legacy cards with lower ids cannot crowd an or
   } finally { await finish(); }
 });
 
+test("#2667 a status request is answered between the first and last withdrawals at startup", async () => {
+  const f = await cardDaemon([], { source: false });
+  let daemon: Awaited<ReturnType<typeof f.start>> | undefined, client: ControlClient | undefined;
+  try {
+    f.read(board => {
+      for (let n = 1; n <= 70; n++) {
+        const card = driftCards(driftedAgents([row("jcode", "in-line", `1.0.${n}`)]))[0]!;
+        board.propose("hub", { title: card.title, detail: card.detail, refs: {}, class: "plan", backlog: true, signals: [] });
+      }
+    });
+    daemon = await f.start();
+    client = await ControlClient.connect(f.stateDir, { role: "console" });
+    expect((await client.request({ t: "status" })).t).toBe("status");
+    const cards = f.cards();
+    expect(cards[0]?.state).toBe("cancelled");
+    expect(cards.at(-1)?.state).toBe("backlog");
+    await until(() => f.state.probes > 0, "the version probe follows withdrawal");
+    expect(f.cards().filter(card => card.state === "cancelled")).toHaveLength(70);
+  } finally { client?.close(); await daemon?.stop(); f.done(); }
+});
+
+test("#2667 a hold between cancellations leaves the remaining withdrawal and planner notice hold owed", async () => {
+  for (const hold of ["storage", "busRecovery", "recovery", "stopping"] as const) {
+    const f = await ownedTasks(), g = earlyRuntime();
+    try {
+      await f.tasks.syncAgentDriftCards(driftedAgents(TWO), true);
+      g.world.syncResult = () => f.tasks.syncAgentDriftCards([], false, new Set(), "other");
+      const set = (on: boolean) => {
+        if (hold === "storage") f.bus.storageError = g.world.storage = on ? "disk full" : undefined;
+        else if (hold === "busRecovery") f.holds.recovery = g.world.busRecovery = on;
+        else f.holds.sweep = f.holds.cancellation = g.world[hold] = on;
+      };
+      // Queue this turn before the withdrawal queues its own continuation.
+      const pause = new Promise<void>(resolve => setImmediate(resolve));
+      const attempt = g.runtime.earlyWithdrawal();
+      await pause;
+      const noticesHeld = g.runtime.holdUntouchedDriftNotices();
+      set(true);
+      await attempt;
+      expect(noticesHeld, hold).toBe(true);
+      expect(f.board.list().map(card => card.state), hold).toEqual(["cancelled", "backlog"]);
+      expect(g.runtime.holdUntouchedDriftNotices(), hold).toBe(true);
+      expect(g.world.logs, hold).toEqual([]);
+      set(false);
+      await g.runtime.earlyWithdrawal();
+      expect(f.board.list().map(card => card.state), hold).toEqual(["cancelled", "cancelled"]);
+      expect(g.runtime.holdUntouchedDriftNotices(), hold).toBe(false);
+    } finally { g.done(); f.done(); }
+  }
+});
+
+test("#2667 a planner starts the next card during the pause and no cancellation is attempted for it", async () => {
+  const f = await ownedTasks();
+  try {
+    const { filed } = await f.tasks.syncAgentDriftCards(driftedAgents(TWO), true);
+    const attempted: unknown[] = [], cancel = f.tasks.cancel.bind(f.tasks);
+    f.tasks.cancel = (id, by, input) => { attempted.push(id); return cancel(id, by, input); };
+    const pause = new Promise<void>(resolve => setImmediate(resolve));
+    const attempt = f.tasks.syncAgentDriftCards([], false, new Set(), "other");
+    await pause;
+    f.board.update(filed[1]!, "claude", "backlog pulled", { state: "proposed", owner: "codex" });
+    expect(await attempt).toEqual({ filed: [], withdrawn: [filed[0]] });
+    expect(attempted).toEqual([filed[0]]);
+    expect(f.board.get(filed[1]!)).toMatchObject({ state: "proposed", owner: "codex" });
+  } finally { f.done(); }
+});
+
 test("#2646 a withdrawal the tick started is shared: a sweep waits for it before its probe, and the sync after the probe waits for a retry still running", async () => {
   const f = earlyRuntime();
   try {
