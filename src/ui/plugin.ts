@@ -625,7 +625,7 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
         const rows = (await list() as { projects: ProjectRow[] }).projects;
         const counters = await Promise.all(rows.filter((row) => row.state === "running" && row.instanceId).map(async (row) => ({ id: row.id, counter: await boardRevision({ projectId: row.id, instanceId: row.instanceId }) })));
         if (counters.length && counters.every(({ counter }) => counter !== undefined))
-          out[key] = createHash("sha256").update(JSON.stringify([rows, counters])).digest("hex").slice(0, 32);
+          out[key] = createHash("sha256").update(JSON.stringify([rows, counters])).digest("hex");
       }
       return out;
     },

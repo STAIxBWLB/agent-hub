@@ -146,7 +146,7 @@ export default (host) => {
       const result = await host.snapshot({ panel: 'lineage', ...target });
       if (!active(token)) return;
       if (!result || result.ok !== true || !result.lineage || !Array.isArray(result.lines) || result.lines.some(line => typeof line !== 'string')) {
-        const error = result?.ok === false && typeof result.error === 'string' ? result.error.replace(/\s+/g, ' ').replace(/[ .]+$/, '') : '';
+        const error = result?.ok === false && typeof result.error === 'string' ? result.error.replace(/\s+/g, ' ').slice(0, 200).replace(/[ .]+$/, '') : '';
         // A console without non-navigation reads (agent-console 0.2.x) refuses the route itself with these words (#1632).
         state(error === 'unknown panel' ? 'Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or use ahub lineage show.'
           : 'Lineage unavailable: ' + (error || 'refresh the task scope or check access') + '.');

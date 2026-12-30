@@ -270,6 +270,7 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
     for (const [value, notice] of [
       [{ ok: false, error: "unknown panel" }, "this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or use ahub lineage show."],
       [{ ok: false, error: "the hub did not answer\nin time.", lines: [marker] }, "Lineage unavailable: the hub did not answer in time."],
+      [{ ok: false, error: "x".repeat(200) + marker }, "Lineage unavailable: " + "x".repeat(200) + "."],
       [reply({ lines: [marker, {}] }), "Lineage unavailable: refresh"], [reply({ lineage: undefined, lines: [marker] }), "Lineage unavailable: refresh"],
       [{ ok: false, error: { marker } }, "Lineage unavailable: refresh"], [null, "Lineage unavailable: refresh"],
     ] as const) {

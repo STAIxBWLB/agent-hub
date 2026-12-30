@@ -24,6 +24,7 @@ paths:
   - test/guidance-views.test.ts
   - test/guidance-control.test.ts
   - test/guidance-console.test.ts
+  - test/helpers/panel-element.ts
   - test/guidance-pagination.test.ts
 verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
