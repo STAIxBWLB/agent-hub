@@ -12,7 +12,7 @@ import { USER } from "../src/hub/envelope.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { ProbeReceiptExport } from "../src/hub/guidance-probes.ts";
 import { probeTasksFixture, runProbeExperiment } from "./helpers/guidance-probe-tasks.ts";
-import { Element } from "./helpers/panel-element.ts";
+import { PanelElement } from "./helpers/panel-element.ts";
 import { rejectableDeferred as deferred } from "./helpers/shared-fns.ts";
 
 // #1226 T4: the producer's probe status through the REAL generated panel and the REAL provider, against a scripted loopback hub that serves a REAL export taken
@@ -134,7 +134,7 @@ describe("the provider's probe read over a scripted control port", () => {
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const projects = [{ id: "p1", state: "running", instanceId: "i1" }, { id: "p2", state: "running", instanceId: "i2" }];
 function panelFixture() {
-  const document = { createElement: (tag: string): Element => new Element(tag, document) };
+  const document = { createElement: (tag: string): PanelElement => new PanelElement(tag, document) };
   const mount = document.createElement("div");
   const requests: { input: Record<string, unknown>; reply: ReturnType<typeof deferred> }[] = [], effects: unknown[] = [];
   const forbidden = (kind: string) => (...args: unknown[]) => { effects.push({ kind, args }); throw new Error("forbidden fixture port"); };

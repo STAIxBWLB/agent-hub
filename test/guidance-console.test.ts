@@ -12,7 +12,7 @@ import { DASHBOARD_VIEWS } from "../src/hub/ui.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { GuidanceDiffResult, GuidancePageResult, GuidancePublicRecord } from "../src/hub/guidance-variants.ts";
-import { Element } from "./helpers/panel-element.ts";
+import { PanelElement } from "./helpers/panel-element.ts";
 import { rejectableDeferred as deferred } from "./helpers/shared-fns.ts";
 
 // Only scripted loopback control and a fake console DOM: no model, native session, accounts or actual handoff.
@@ -203,7 +203,7 @@ describe("read-only Guidance console provider", () => {
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const projects = [{ id: "p1", state: "running", instanceId: "i1" }, { id: "p2", state: "running", instanceId: "i2" }];
 function panelFixture() {
-  const document = { createElement: (tag: string): Element => new Element(tag, document) };
+  const document = { createElement: (tag: string): PanelElement => new PanelElement(tag, document) };
   const mount = document.createElement("div");
   const requests: { input: Record<string, unknown>; reply: ReturnType<typeof deferred> }[] = [], effects: unknown[] = [];
   const forbidden = (kind: string) => (...args: unknown[]) => { effects.push({ kind, args }); throw new Error("forbidden fixture port"); };
@@ -216,7 +216,7 @@ function panelFixture() {
   const root = mount.children[0]!;
   const form = root.all().find(node => node.tag === "form")!;
   const project = root.all().find(node => node.tag === "select")!;
-  const [task, epoch] = root.all().filter(node => node.tag === "input") as [Element, Element];
+  const [task, epoch] = root.all().filter(node => node.tag === "input") as [PanelElement, PanelElement];
   const output = root.all().find(node => node.tag === "pre")!;
   const notice = root.all().find(node => node.attributes.get("role") === "status")!;
   const button = (text: string) => root.all().find(node => node.tag === "button" && node.textContent === text)!;

@@ -12,7 +12,7 @@ import type { ConsoleProvider } from "@staix/agent-console/contract";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { renderExecutionLineage, validateLineageReply } from "../src/cli/lineage.ts";
-import { Element } from "./helpers/panel-element.ts";
+import { PanelElement } from "./helpers/panel-element.ts";
 import { until500TriesAt10Ms as until } from "./helpers/until.ts";
 
 // #1220 T3: the acon console reads the same admitted lineage page the CLI prints, over the console role's own
@@ -178,7 +178,7 @@ async function openConsole(specifier: string) {
 }
 /** Clicks "Read lineage" in the plugin's own generated panels, mounted on the shipped shell's own `hostFor` over the console's real routes. */
 async function readLineageInPanel(acon: Awaited<ReturnType<Awaited<ReturnType<typeof openConsole>>["start"]>>) {
-  const document = { createElement: (tag: string): Element => new Element(tag, document) };
+  const document = { createElement: (tag: string): PanelElement => new PanelElement(tag, document) };
   const body = document.createElement("div"), sent: Record<string, unknown>[] = [];
   const host = runInNewContext(await acon.shellSource("function hostFor(tool, p)", "async function showTool(") + "\nhostFor(tool, p)", {
     tool: { tool: "ahub" }, p: { body, panel: "guidance", snapListeners: [], themeListeners: [] }, NODE: "local", kitFor: () => ({}), hashFor: () => "", pluginPath: (path: string) => path, staticTransport: undefined, closeSheet: () => {},
