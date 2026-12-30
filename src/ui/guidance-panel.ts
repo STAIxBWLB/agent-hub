@@ -157,9 +157,11 @@ export default (host) => {
       }
       output.textContent = result.lines.join('\n');
       // The hub signs the cursor for the same root and default bounds this command uses. It is shown for pasting into a shell, so only the CLI's own cursor alphabet is.
-      const page = typeof result.lineage.cursor === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(result.lineage.cursor) ? show + ' --cursor ' + result.lineage.cursor + ' in the project directory' : command;
+      // Without a usable cursor no command reads the next page, so none is named.
+      const page = result.lineage.cursor, more = typeof page === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(page)
+        ? 'For the next page run ' + show + ' --cursor ' + page + ' in the project directory.' : 'More pages follow, but their cursor is not usable. Read lineage again.';
       state(result.lineage.state !== 'available' ? 'Lineage unavailable for this task.'
-        : result.lineage.truncated ? 'First lineage page read. For the next page run ' + page + '.' : 'Lineage read.');
+        : result.lineage.truncated ? 'First lineage page read. ' + more : 'Lineage read.');
     } catch { if (active(token)) state('Lineage unavailable: refresh the task scope or check access.' + retry); }
     finally { if (active(token)) { busy = false; update(); } }
   }

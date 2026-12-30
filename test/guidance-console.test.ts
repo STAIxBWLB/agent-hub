@@ -8,6 +8,7 @@ import { guidancePanelAssets } from "../src/ui/guidance-panel.ts";
 import { guidanceLines } from "../src/ui/guidance-view.ts";
 import { personEvidence } from "../src/ui/plugin-questions.ts";
 import { receiptEvidence } from "../src/ui/plugin-results.ts";
+import { parseLineageCommand } from "../src/cli/lineage.ts";
 import { DASHBOARD_VIEWS } from "../src/hub/ui.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
@@ -249,10 +250,13 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
     expect(f.root.all().some(node => node.tag === "img")).toBe(false); expect(f.button("Read lineage").disabled).toBe(false);
     read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor: "c" } })); await turn();
     expect(f.notice.textContent).toBe("First lineage page read. For the next page run ahub lineage show --task 7 --cursor c in the project directory.");
-    // The command is there to be pasted into a shell: a cursor outside the CLI's alphabet never reaches it.
-    for (const cursor of ["c; id", "$(id)", "", "x".repeat(513), 7]) {
+    // The CLI parses the named command into the same task and default bounds, so the hub accepts the cursor.
+    const [, command] = /run ahub lineage (.+) in the project directory/.exec(f.notice.textContent)!;
+    expect(parseLineageCommand(command!.split(" "))).toEqual({ op: "show", json: false, taskId: 7, cursor: "c" });
+    // It is there to be pasted into a shell: a cursor outside the CLI's alphabet names no command at all.
+    for (const cursor of ["c; id", "$(id)", "", "x".repeat(513), 7, undefined]) {
       read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor } })); await turn();
-      expect(f.notice.textContent).toBe("First lineage page read. For the next page run ahub lineage show --task 7 in the project directory.");
+      expect(f.notice.textContent).toBe("First lineage page read. More pages follow, but their cursor is not usable. Read lineage again.");
     }
     read(f).reply.resolve(reply({ lineage: { state: "unavailable" }, lines: ["Lineage unavailable; check the root reference."] })); await turn();
     expect(f.notice.textContent).toBe("Lineage unavailable for this task."); expect(f.output.textContent).toContain("check the root reference");
