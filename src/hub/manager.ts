@@ -327,7 +327,7 @@ export function projectConsole(options: { registry: Registry; lifecycle: Lifecyc
     finally { client?.close(); }
   };
   // #1635: the acon provider's cheap board change token. A port of its own like `lineage`, never an `act` action: it sends the console-role `board_revision` message and gets one bare number back,
-  // instead of the full board snapshot. An older hub answers an unknown message with ok:false, and any failure is `undefined` so the caller serves "always fetch".
+  // instead of the full board snapshot. An older hub answers an unknown message with ok:false, and any failure is `undefined` so the caller answers a value that never repeats (always fetch).
   const boardRevision = async (target: { projectId: unknown; instanceId: unknown }): Promise<number | undefined> => {
     if (options.stopping?.()) return undefined;
     const project = typeof target.projectId === "string" ? registry.get(target.projectId) : undefined;

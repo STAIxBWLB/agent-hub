@@ -12,7 +12,7 @@ import { guidanceLines, guidanceProbeStatusLines } from "./guidance-view.ts";
  * shapes below stay structural so agent-hub keeps zero runtime dependencies.
  */
 import type { VisualPayload, VisualSide, ActionMeta, ConsolePanelManifest } from "@staix/agent-console/contract";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { Registry } from "../hub/registry.ts";
 import { projectConsole, type Lifecycle, type ManagerOptions } from "../hub/manager.ts";
@@ -49,7 +49,7 @@ export interface ConsoleProvider {
   snapshot(input: { after: number; panel: string } & Record<string, unknown>): Promise<Record<string, unknown>>;
   action(input: { action: string; confirmed?: true; fingerprint?: string } & Record<string, unknown>, meta?: ActionMeta): Promise<ActionResult>;
   asset?(input: { id: string }): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
-  /** #1635: an opaque change token per scope, so a console polls cheaply. `board` changes on every task-board write across the running projects; any other scope is "0". */
+  /** #1635: an opaque change token per scope, so a console polls cheaply. `board` changes on every task-board write across the running projects; a declared panel without a cheap revision answers a value that never repeats, and any other scope is "0". */
   revision?(scopes: string[]): Promise<Record<string, string>>;
   close?(): Promise<void>;
 }
@@ -609,17 +609,23 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
       }
     },
     async revision(scopes) {
-      const out: Record<string, string> = {};
+      // No prototype: a scope named `__proto__` must come back as a key of its own, or the console refuses the whole answer.
+      const out: Record<string, string> = Object.create(null);
+      const { panels, capabilities } = plugin.manifest;
+      const declared = new Set([...panels.map((panel) => panel.id), ...(capabilities?.reads ?? []), ...(capabilities?.inbox ? ["inbox"] : []), ...(capabilities?.space ? ["space"] : [])]);
       for (const scope of scopes.slice(0, REVISION_MAX_SCOPES)) {
         const key = typeof scope === "string" ? scope.slice(0, 200) : "";
-        out[key] = "0";
+        // The shell compares values for equality only: a repeated "0" means "unchanged" and skips its fetch. So "0" is for scopes the console would refuse to read,
+        // and a declared panel or read whose state has no cheap counter gets a value that never repeats.
+        out[key] = declared.has(key) ? `uncached:${randomUUID()}` : "0";
         if (key !== "board") continue;
-        const projects = await running();
-        // A bare number per running project from the cheap console-role `board_revision` read, never the board snapshot. Only ids and numbers are folded, never a title or any task text.
-        // One unknown counter (an older hub, a failed read, a project that vanished) makes the whole value "0": the console fetches, instead of believing the board never changes.
-        const counters = await Promise.all(projects.map(async (project) => ({ project, counter: await boardRevision({ projectId: project.id, instanceId: project.instanceId }) })));
-        out[key] = counters.length && counters.every(({ counter }) => counter !== undefined)
-          ? createHash("sha256").update(counters.map(({ project, counter }) => `${project.id}:${project.instanceId}:${counter}`).sort().join("|")).digest("hex").slice(0, 32) : "0";
+        // The console's own Board poll names no project, so it gets the listing: every project's state, peers and task counts. Those rows are folded whole,
+        // with one bare number per running project from the cheap console-role `board_revision` read, never the board snapshot. Only a digest leaves.
+        // One unknown counter (an older hub, a failed read, a project that vanished), or no running project, keeps the value that never repeats: the console fetches, instead of believing the board never changes.
+        const rows = (await list() as { projects: ProjectRow[] }).projects;
+        const counters = await Promise.all(rows.filter((row) => row.state === "running" && row.instanceId).map(async (row) => ({ id: row.id, counter: await boardRevision({ projectId: row.id, instanceId: row.instanceId }) })));
+        if (counters.length && counters.every(({ counter }) => counter !== undefined))
+          out[key] = createHash("sha256").update(JSON.stringify([rows, counters])).digest("hex");
       }
       return out;
     },
@@ -680,12 +686,12 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
  */
 const POLL_MS = 2_000, INBOX_MAX_AGE_MS = 1_000, SPACE_MAX_AGE_MS = POLL_MS;
 
-// The pinned console contract accepts extra manifest fields and continues using panels as its route allowlist.
+// `reads` admits a snapshot route that is not a panel (#1632). A 0.2.x console ignores `reads` and `revision`, and keeps panels as its route allowlist.
 const capabilities = {
   actions: [...FORWARDED, ...INBOX_VERBS, ...QUESTION_ACTIONS, ...RESULT_ADVERTISED, ...REVIEW_ACTIONS],
   reads: ["lineage"], confirm: true, multiProject: true, inbox: true, inboxMaxAgeMs: INBOX_MAX_AGE_MS,
   space: true, spaceMaxAgeMs: SPACE_MAX_AGE_MS,
-  // ponytail: `revision: true` is not declared. The pinned @staix/agent-console 0.2.0 has no revision contract (agent-console#123); the provider answers revision() already. Ceiling: a console that never asks. Upgrade: declare it when the pin moves to the 0.3.x that ships the contract.
+  revision: true, // #1635: the shell asks `revision()` before its own panel poll and skips the snapshot when the value is unchanged, for at most 60 s.
 };
 
 const plugin: ConsolePlugin = {

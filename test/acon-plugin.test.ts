@@ -22,11 +22,12 @@ const PERMISSION = { t: "permission", id: "perm-1", peer: "kimi", title: "execut
   options: [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Deny" }] };
 
 function fixture(o: { stallSnapshots?: boolean; spaceBudgetMs?: number; features?: readonly string[]; stallReview?: boolean; forwardTimeoutMs?: (action:string, nominalMs:number)=>number; olderHub?: boolean } = {}) {
-  const board = { revision: 3 }, boardReads: Record<string, unknown>[] = [];
+  const board = { revision: 3 }, peers: Record<string, unknown> = { codex: { state: "idle" } }, boardReads: Record<string, unknown>[] = [];
   const home = mkdtempSync(join(tmpdir(), "ahub-acon-")); dirs.push(home);
   const project: ProjectRecord = { id: "p1", root: "/tmp/acon-project", stateDir: join(home, "state"), basePort: 4700, instanceId: "i1", pid: 42 };
-  const registry = { get: (id: string) => id === project.id ? project : undefined, list: () => [project], close() {} } as any;
-  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: "running", status: { instanceId: "i1", peers: {} } }), startProject: async () => ({}), stopProject: async () => {} };
+  const projects = [project], run = { state: "running" };
+  const registry = { get: (id: string) => projects.find((row) => row.id === id), list: () => projects, close() {} } as any;
+  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: run.state as "running", status: { instanceId: "i1", peers } }), startProject: async () => ({}), stopProject: async () => {} };
   const controls: Record<string, unknown>[] = [];
   const actions: Record<string, unknown>[] = [], snapshots: Record<string, unknown>[] = [];
   let permissions = [PERMISSION];
@@ -49,7 +50,7 @@ function fixture(o: { stallSnapshots?: boolean; spaceBudgetMs?: number; features
   writeFileSync(join(project.stateDir, "status.json"), JSON.stringify({ pid: process.pid, controlPort: hub.port, protocol: PROTOCOL, cwd: project.root, projectId: project.id, instanceId: "i1" }));
   writeFileSync(join(project.stateDir, "control-token"), "scripted-token");
   const provider = createProvider({ home, registry, lifecycle, features: o.features, forwardTimeoutMs:o.forwardTimeoutMs, ...(o.spaceBudgetMs ? { spaceBudgetMs: o.spaceBudgetMs } : {}) });
-  return { home, provider, actions, snapshots, controls, board, boardReads };
+  return { home, provider, actions, snapshots, controls, board, peers, boardReads, project, projects, run };
 }
 
 describe("acon plugin manifest", () => {
@@ -61,17 +62,31 @@ describe("acon plugin manifest", () => {
 });
 
 describe("acon plugin provider (D1)", () => {
-  test("revision('board') changes on a board write and is stable without one, other scopes are 0 (#1635 AC2)", async () => {
+  test("revision('board') changes on a board write and is stable without one, an undeclared scope is 0 (#1635 AC2)", async () => {
     const { provider, board } = fixture();
     const first = await provider.revision!(["board", "inbox", "nope"]);
     const again = await provider.revision!(["board"]);
     expect(again.board).toBe(first.board);
     expect(first.board).not.toBe("0");
     expect(first.board!.length).toBeLessThanOrEqual(200);
-    expect(first.inbox).toBe("0");
     expect(first.nope).toBe("0");
     board.revision++; // a task-board write bumps the hub's counter
     expect((await provider.revision!(["board"])).board).not.toBe(first.board);
+  });
+  test("revision('board') changes whenever the Board poll's own answer changes, with no board write (#1635)", async () => {
+    const { provider, peers } = fixture();
+    const read = async () => ({ poll: JSON.stringify(await provider.snapshot({ after: 0, panel: "board" })), value: (await provider.revision!(["board"])).board });
+    const idle = await read();
+    expect(await read()).toEqual(idle);
+    peers.codex = { state: "busy" };
+    const busy = await read();
+    expect(busy.poll).not.toBe(idle.poll);
+    expect(busy.value).not.toBe(idle.value);
+  });
+  test("revision() answers every scope it is asked for as a key of its own, `__proto__` included (#1635)", async () => {
+    const out = await fixture().provider.revision!(["board", "__proto__", "constructor"]);
+    expect(Object.keys(out).sort()).toEqual(["__proto__", "board", "constructor"]);
+    expect(Object.values(out).every((value) => typeof value === "string")).toBe(true);
   });
   test("revision() answers at most 20 scopes and cuts each key to 200 characters (#1635)", async () => {
     const { provider } = fixture();
@@ -89,16 +104,31 @@ describe("acon plugin provider (D1)", () => {
     expect(boardReads).toHaveLength(2);
     expect(snapshots).toEqual([]);
   });
-  test("an older hub that does not know board_revision, or a failed read, makes the board revision \"0\" (always fetch), never a stable value (#1635)", async () => {
+  test("an older hub that does not know board_revision, or a failed read, makes a board revision that never repeats (always fetch) (#1635)", async () => {
     const older = fixture({ olderHub: true });
-    expect((await older.provider.revision!(["board"])).board).toBe("0");
+    const values = [await older.provider.revision!(["board"]), await older.provider.revision!(["board"])].map((out) => out.board);
+    expect(new Set(values).size).toBe(2);
+    expect(values).not.toContain("0");
     expect(older.snapshots).toEqual([]);
     const stalled = fixture({ stallSnapshots: true });
     expect((await stalled.provider.snapshot({ after: 0, panel: "board" })).ok).toBe(true); // a console without the revision route keeps working (AC3)
   });
-  test("the manifest does not declare revision until the pinned acon ships the contract (#1635)", () => {
-    expect(plugin.manifest.capabilities).not.toHaveProperty("revision");
-    expect(plugin.manifest.panels.map((p) => p.id)).toEqual([...DASHBOARD_VIEWS, "guidance"]);
+  test("one unknown counter among several projects, or no running project, makes a board revision that never repeats (#1635)", async () => {
+    const f = fixture();
+    const read = async () => (await f.provider.revision!(["board"])).board!;
+    const never = async () => { const first = await read(); expect(first).toStartWith("uncached:"); expect(await read()).not.toBe(first); };
+    const known = await read(); expect(await read()).toBe(known);
+    f.projects.push({ ...f.project, id: "p2", root: "/tmp/acon-project-2", stateDir: join(f.home, "state-2") }); // running, but its hub cannot be read
+    await never(); expect(f.boardReads.length).toBeGreaterThan(2); // p1's counter was still read
+    f.projects.pop(); expect(await read()).toBe(known);
+    f.run.state = "stopped"; await never();
+  });
+  test("the manifest declares revision, and a declared panel or read without a cheap revision never repeats a value (#1635)", async () => {
+    expect(plugin.manifest.capabilities).toMatchObject({ revision: true });
+    const { provider } = fixture();
+    const scopes = [...plugin.manifest.panels.map((panel) => panel.id).filter((id) => id !== "board"), ...plugin.manifest.capabilities!.reads!, "inbox", "space"];
+    const first = await provider.revision!(scopes), again = await provider.revision!(scopes);
+    for (const scope of scopes) { expect(first[scope]).not.toBe("0"); expect(again[scope], scope).not.toBe(first[scope]); }
   });
   test("intake forwards through the existing manager action boundary without confirmation (#1144)", async () => {
     const { provider, actions } = fixture();

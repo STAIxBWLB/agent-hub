@@ -6,10 +6,14 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import plugin, { createProvider } from "../src/ui/plugin.ts";
+import { guidancePanelAssets } from "../src/ui/guidance-panel.ts";
 import { DASHBOARD_VIEWS, renderDashboard } from "../src/hub/ui.ts";
+import type { ConsoleProvider } from "@staix/agent-console/contract";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { renderExecutionLineage, validateLineageReply } from "../src/cli/lineage.ts";
+import { PanelElement } from "./helpers/panel-element.ts";
+import { until500TriesAt10Ms as until } from "./helpers/until.ts";
 
 // #1220 T3: the acon console reads the same admitted lineage page the CLI prints, over the console role's own
 // control message, and nothing here links, probes or executes.
@@ -19,8 +23,8 @@ const page = { state: "available" as const, nodes: [{ ref: task, state: "in_prog
   edges: [{ from: task, to: attempt, relation: "attempted" as const, strength: "host-observed" as const }], truncated: false };
 
 const dirs: string[] = [];
-const servers: { stop(force?: boolean): void }[] = [];
-afterEach(() => { for (const s of servers.splice(0)) s.stop(true); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const servers: { stop(force?: boolean): unknown }[] = [];
+afterEach(async () => { for (const s of servers.splice(0).reverse()) await s.stop(true); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), "ahub-lineage-console-")); dirs.push(home);
@@ -35,6 +39,7 @@ function fixture() {
       if (m.t === "hello") { hellos.push(m); return void ws.send(JSON.stringify({ rid: m.rid, t: "welcome", cwd: project.root, projectId: project.id, instanceId: "i1" })); }
       if (m.t === "lineage_show") { requests.push(m); return void ws.send(JSON.stringify({ rid: m.rid, ...reply })); }
       if (m.t === "ui_action") { actions.push(m.action); return void ws.send(JSON.stringify({ rid: m.rid, ok: true })); }
+      if (m.t === "board_revision") return void ws.send(JSON.stringify({ rid: m.rid, ok: true, boardRevision: 3 }));
       return void ws.send(JSON.stringify({ rid: m.rid, ok: true, cursor: 1, peers: {}, permissions: [], tasks: [], events: [] }));
     },
   } });
@@ -131,10 +136,10 @@ describe("acon lineage provider port (#1220 T3)", () => {
   });
 });
 
-test("acon 0.2.0 loads the lineage read declaration and renders its route refusal (#1632)", async () => {
-  const contract = import.meta.resolve("@staix/agent-console/contract");
+/** The published console at `specifier`, serving this plugin's own module and manifest through its real loader and routes. */
+async function openConsole(specifier: string) {
+  const contract = import.meta.resolve(`${specifier}/contract`);
   const { version } = JSON.parse(readFileSync(new URL("../package.json", contract), "utf8"));
-  expect(version).toBe("0.2.0");
   const { loadPlugins } = await import(new URL("./plugins.ts", contract).href);
   const { startServer } = await import(new URL("./server.ts", contract).href);
   const home = mkdtempSync(join(tmpdir(), "ahub-lineage-acon-"));
@@ -142,10 +147,9 @@ test("acon 0.2.0 loads the lineage read declaration and renders its route refusa
   const module = fileURLToPath(new URL("../src/ui/plugin.ts", import.meta.url));
   const sha256 = createHash("sha256").update(readFileSync(module)).digest("hex");
   const plugins = await loadPlugins({ dir: home, entries: [{ tool: "ahub", file: module, module, sha256, status: "verified" }] }, { home, log: () => {} });
-  expect(plugins[0]?.status).toBe("ready");
-  expect(plugins[0]?.manifest.capabilities).toMatchObject({ reads: ["lineage"] });
-  const acon = startServer({ home, plugins, pluginsDir: home, version, log: () => {} });
-  try {
+  const start = async () => {
+    const acon = startServer({ home, plugins, pluginsDir: home, version, log: () => {} });
+    servers.push(acon);
     const headers = { "Content-Type": "application/json", Origin: acon.origin };
     const login = await fetch(acon.origin + "/session", { method: "POST", headers,
       body: JSON.stringify({ ticket: new URL(acon.issue()).hash.slice(1) }) });
@@ -153,28 +157,114 @@ test("acon 0.2.0 loads the lineage read declaration and renders its route refusa
     const cookie = login.headers.get("Set-Cookie")?.split(";")[0];
     expect(cookie).toBeDefined();
     await login.json();
-    const refusal = await fetch(acon.origin + "/p/ahub/snapshot", { method: "POST",
-      headers: { ...headers, Cookie: cookie! }, body: JSON.stringify({ panel: "lineage", projectId: "p1", instanceId: "i1", taskId: 7 }) });
-    const data = await refusal.json();
-    expect(refusal.status).toBe(400);
-    expect(data).toEqual({ ok: false, error: "unknown panel" });
+    return {
+      post: async (path: string, body: unknown, extra: Record<string, string> = {}) => {
+        const response = await fetch(acon.origin + path, { method: "POST", headers: { ...headers, ...extra, Cookie: cookie! }, body: JSON.stringify(body) });
+        return { status: response.status, data: await response.json() as any };
+      },
+      /** One part of the shipped shell, so a test runs its real poll gate or panel transport. */
+      shellSource: async (first: string, next: string) => {
+        const shell = await (await fetch(acon.origin + "/shell.js")).text();
+        const from = shell.indexOf(first), end = shell.indexOf(next, from);
+        expect(from).toBeGreaterThanOrEqual(0);
+        expect(end).toBeGreaterThan(from);
+        return shell.slice(from, end);
+      },
+    };
+  };
+  /** The real manifest and routes over a scripted hub; the provider the loader opened is closed first. */
+  const script = async (provider: ConsoleProvider) => { await plugins[0].provider.close?.(); plugins[0].provider = provider; };
+  return { version, plugins, start, script };
+}
+/** Clicks "Read lineage" in the plugin's own generated panels, mounted on the shipped shell's own `hostFor` over the console's real routes. */
+async function readLineageInPanel(acon: Awaited<ReturnType<Awaited<ReturnType<typeof openConsole>>["start"]>>) {
+  const document = { createElement: (tag: string): PanelElement => new PanelElement(tag, document) };
+  const body = document.createElement("div"), sent: Record<string, unknown>[] = [];
+  const host = runInNewContext(await acon.shellSource("function hostFor(tool, p)", "async function showTool(") + "\nhostFor(tool, p)", {
+    tool: { tool: "ahub" }, p: { body, panel: "guidance", snapListeners: [], themeListeners: [] }, NODE: "local", kitFor: () => ({}), hashFor: () => "", pluginPath: (path: string) => path, staticTransport: undefined, closeSheet: () => {},
+    post: async (path: string, input: Record<string, unknown>) => {
+      if (input.panel === "board") return { status: 200, data: { ok: true, projects: [{ id: "p1", state: "running", instanceId: "i1" }] } };
+      sent.push(input);
+      return await acon.post(path, input);
+    },
+  });
+  const panel = runInNewContext(guidancePanelAssets().js.replace("export default", "globalThis.factory =") + "\n;globalThis.factory;")(host);
+  const root = body.children[0]!;
+  const busy = () => root.attributes.get("aria-busy") === "true";
+  panel.show("guidance", { project: "p1", taskId: "7" });
+  await until(() => !busy());
+  root.all().find((node) => node.tag === "button" && node.textContent === "Read lineage")!.dispatch("click");
+  expect(busy()).toBe(true);
+  await until(() => !busy());
+  expect(sent).toEqual([{ after: 0, ...LINEAGE }]);
+  return { notice: root.all().find((node) => node.attributes.get("role") === "status")!.textContent, output: root.all().find((node) => node.tag === "pre")!.textContent };
+}
+const LINEAGE = { panel: "lineage", projectId: "p1", instanceId: "i1", taskId: 7 };
 
-    // Exercise the pinned shell's actual failure renderer with the route response.
-    const shell = await (await fetch(acon.origin + "/shell.js")).text();
-    const from = shell.indexOf("async function pollPanel()");
-    const end = shell.indexOf("// ---------- actions and confirm", from);
-    expect(from).toBeGreaterThanOrEqual(0);
-    expect(end).toBeGreaterThan(from);
-    const parts: string[] = [];
-    const banner = { hidden: true, replaceChildren: (...nodes: string[]) => parts.push(...nodes) };
-    const panel = { instance: {}, banner, gen: 0, cursor: 0, next: 0 };
-    await runInNewContext(shell.slice(from, end) + "\npollPanel()", {
-      state: { route: { area: "tool", tool: "ahub", panel: "lineage" }, panels: new Map([["ahub", panel]]) },
-      document: { visibilityState: "visible" }, toolById: () => ({ title: "agent-hub" }),
-      adaptivePollMs: () => 1000, post: async () => ({ status: refusal.status, data }),
-      icon: () => "", h: (_tag: string, node: { text: string }) => node.text, hashFor: () => "#system",
-    });
-    expect(banner.hidden).toBe(false);
-    expect(parts.join("")).toBe("agent-hub could not refresh. Details in System");
-  } finally { await acon.stop(); }
+test("acon 0.4.4 admits the lineage read and serves the provider's lineage page, with no lineage tab (#1632)", async () => {
+  const { version, plugins, start, script } = await openConsole("@staix/agent-console");
+  expect(version).toBe("0.4.4");
+  expect(plugins[0]?.status).toBe("ready");
+  const scripted = fixture();
+  await script(scripted.provider);
+  const acon = await start();
+  const reply = await acon.post("/p/ahub/snapshot", LINEAGE);
+  expect(reply.status).toBe(200);
+  expect(reply.data).toMatchObject({ ok: true, panel: "lineage", lineage: page });
+  expect(reply.data.lines).toEqual(renderExecutionLineage(page));
+  expect(scripted.requests).toHaveLength(1);
+  expect(await readLineageInPanel(acon)).toEqual({ notice: "Lineage read.", output: renderExecutionLineage(page).join("\n") });
+  expect((await acon.post("/p/ahub/snapshot", { ...LINEAGE, panel: "not-declared" })).status).toBe(400);
+  const tool = (await acon.post("/tools", {})).data.tools.find((value: { tool: string }) => value.tool === "ahub");
+  expect(tool.panels.map((panel: { id: string }) => panel.id)).toEqual([...DASHBOARD_VIEWS, "guidance"]);
+});
+
+test("acon 0.4.4 skips a panel fetch on a repeated revision, \"0\" included, so a declared panel without one never repeats (#1635)", async () => {
+  const { start, script } = await openConsole("@staix/agent-console");
+  await script(fixture().provider);
+  const acon = await start();
+  const source = await acon.shellSource("async function pollPanel()", "// ---------- actions and confirm");
+  const polls = async (panel: string, revision?: string) => {
+    let snapshots = 0;
+    const revisions: { status: number; data: any }[] = [];
+    const state = { instance: {}, banner: { hidden: true }, gen: 0, cursor: 0, next: 0, version: "", lastSig: "", lastFullAt: 0, snapListeners: [] };
+    const context = {
+      state: { route: { area: "tool", tool: "ahub", panel, params: {} }, panels: new Map([["ahub", state]]) },
+      document: { visibilityState: "visible" }, toolById: () => ({ title: "agent-hub", capabilities: plugin.manifest.capabilities }),
+      adaptivePollMs: () => 0, safe: () => {}, queueMicrotask,
+      post: async (path: string, body: unknown, headers?: Record<string, string>) => {
+        if (path.endsWith("/revision")) { revisions.push(revision === undefined ? await acon.post(path, body) : { status: 200, data: { [panel]: revision } }); return revisions.at(-1)!; }
+        snapshots++;
+        return await acon.post(path, body, headers);
+      },
+    };
+    for (let i = 0; i < 2; i++) { state.next = 0; await runInNewContext(source + "\npollPanel()", context); }
+    expect(state.lastSig).not.toBe("");
+    return { snapshots, revisions };
+  };
+  expect((await polls("settings", "0")).snapshots).toBe(1); // the shell has no special "0": answering it would freeze the panel for up to 60 s
+  for (const [panel, fetches] of [["settings", 2], ["board", 1]] as const) {
+    const real = await polls(panel); // the plugin's own answers over the console's real revision route
+    expect(real.snapshots).toBe(fetches);
+    expect(real.revisions.map((answer) => answer.status)).toEqual([200, 200]);
+    const values = real.revisions.map((answer) => answer.data[panel]);
+    expect(values.every((value) => typeof value === "string" && value !== "0")).toBe(true);
+    expect(new Set(values).size).toBe(fetches);
+  }
+});
+
+test("acon 0.2.0 still loads the manifest and the Guidance panel shows its lineage refusal in one line (#1632)", async () => {
+  const { version, plugins, start } = await openConsole("acon-0-2");
+  expect(version).toBe("0.2.0");
+  expect(plugins[0]?.status).toBe("ready");
+  expect(plugins[0]?.manifest.capabilities).toMatchObject({ reads: ["lineage"], revision: true });
+  const acon = await start();
+  const refusal = await acon.post("/p/ahub/snapshot", LINEAGE);
+  expect(refusal.status).toBe(400);
+  expect(refusal.data).toEqual({ ok: false, error: "unknown panel" });
+
+  // AC3: the Guidance panel that issues the read, through this shell's own transport, shows the refusal as one line.
+  const panel = await readLineageInPanel(acon);
+  expect(panel.notice).toBe("Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or run ahub lineage show --task 7 in the project directory.");
+  expect(panel.output).toBe("");
 });

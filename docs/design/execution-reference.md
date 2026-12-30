@@ -292,10 +292,14 @@ adds no protocol message, panel id or action id, and leaves `DASHBOARD_VIEWS` an
 the advertised actions unchanged. Independent features, such as the read-only
 Guidance panel, may append their own panels to `manifest.panels` under their own
 contracts. The provider advertises `capabilities.reads: ["lineage"]` for consoles
-that support non-navigation reads (#1632). Agent-console 0.2.0 loads the manifest
-and refuses the lineage route with HTTP 400. Its shell renders a one-line refresh
-error for the refused request. End-to-end route admission awaits a published
-agent-console 0.3.x. Equivalent admitted views share the same read path.
+that support non-navigation reads (#1632). The pinned agent-console 0.4.4 admits
+the lineage route and adds no navigation tab for it. The existing Guidance panel
+issues the read: "Read lineage" sends the selected project, its instance and the
+task ID, and shows the provider's lines as text. It needs no creation epoch, reads
+the first page only and points to `ahub lineage show` for later pages. Agent-console
+0.2.0 loads the same manifest and refuses the route with HTTP 400; the panel shows
+that refusal, like any other failed lineage read, as one line in its status notice
+and never as a blank view. Equivalent admitted views share the same read path.
 
 `src/ui/plugin.ts` answers `snapshot({panel: "lineage", ...})` with
 `{ok: true, panel: "lineage", lineage, lines}`. The lines come from
@@ -322,7 +326,9 @@ as a complete graph.
 `test/execution-lineage-console.test.ts` pins the equivalence (the console's lines
 equal `renderExecutionLineage` of the same page), the exact control message, the
 absence of lineage-added panels or actions while retaining the independent
-Guidance panel, the drop of an unnamed selector, and the refusals above.
+Guidance panel, the drop of an unnamed selector, the refusals above, and the
+Guidance panel's lineage read through the shipped 0.4.4 and 0.2.0 shells. The
+panel's own states are in `test/guidance-console.test.ts`.
 `test/execution-lineage-performance.test.ts`
 is the AC6 receipt on a synthetic board: 200 samples per point at 0, 200 and 2000
 filler tasks, a p95 under 250 ms, the same page and byte size at every board size

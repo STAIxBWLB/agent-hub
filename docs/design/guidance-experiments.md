@@ -24,6 +24,7 @@ paths:
   - test/guidance-views.test.ts
   - test/guidance-control.test.ts
   - test/guidance-console.test.ts
+  - test/helpers/panel-element.ts
   - test/guidance-pagination.test.ts
 verified-against: 8592cad91d0d18272112ee57559d8e94d9fff1d5
 ---
@@ -431,7 +432,11 @@ existing question/person/receipt helpers remain unchanged. A future console
 withdrawal requires its own contract. Fixed CLI instructions do not execute
 anything. Existing dashboard panels and their behavior stay available. The
 panel renders the provider's shared lines as text, not HTML, and late responses
-cannot replace a newly selected project/task view.
+cannot replace a newly selected project/task view. The panel also hosts one
+independent read (#1632): "Read lineage" shows the selected task's execution
+lineage under the contract in `docs/design/execution-reference.md`. It uses the
+panel's project and task selection only, returns no declaration and changes no
+guidance contract.
 
 Source fixtures compare all three ports, field withholding, immutable legacy
 records, SQL/keyset/reply bounds, source callbacks, actor/session/private guards,

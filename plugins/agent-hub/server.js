@@ -2266,9 +2266,10 @@ var init_package = __esm(() => {
     },
     devDependencies: {
       "@modelcontextprotocol/sdk": "^1.27.1",
-      "@staix/agent-console": "0.2.0",
+      "@staix/agent-console": "0.4.4",
       "@staix/repo-tools": "0.1.3",
       "@types/bun": "^1.5.0",
+      "acon-0-2": "npm:@staix/agent-console@0.2.0",
       typescript: "^5.8.0",
       zod: "4.6.5"
     },

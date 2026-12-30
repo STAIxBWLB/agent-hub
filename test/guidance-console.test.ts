@@ -12,6 +12,7 @@ import { DASHBOARD_VIEWS } from "../src/hub/ui.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import type { GuidanceDiffResult, GuidancePageResult, GuidancePublicRecord } from "../src/hub/guidance-variants.ts";
+import { PanelElement } from "./helpers/panel-element.ts";
 import { rejectableDeferred as deferred } from "./helpers/shared-fns.ts";
 
 // Only scripted loopback control and a fake console DOM: no model, native session, accounts or actual handoff.
@@ -198,30 +199,11 @@ describe("read-only Guidance console provider", () => {
   });
 });
 
-class Element {
-  children: Element[] = []; parent?: Element;
-  private ownText = "";
-  className = ""; type = ""; value = ""; inputMode = ""; required = false; autocomplete = ""; pattern = "";
-  disabled = false; hidden = false; tabIndex = -1;
-  attributes = new Map<string, string>(); listeners = new Map<string, (event: { preventDefault(): void }) => void>();
-  constructor(readonly tag: string, readonly ownerDocument: { createElement(tag: string): Element }) {}
-  get textContent(): string { return this.ownText + this.children.map(child => child.textContent).join(""); }
-  set textContent(value: string) { this.ownText = String(value); this.children = []; }
-  get options(): Element[] { return this.children.filter(child => child.tag === "option"); }
-  append(...nodes: Element[]) { for (const child of nodes) { child.parent = this; this.children.push(child); } }
-  replaceChildren(...nodes: Element[]) { for (const child of this.children) child.parent = undefined; this.ownText = ""; this.children = []; this.append(...nodes); }
-  setAttribute(key: string, value: string) { this.attributes.set(key, value); }
-  addEventListener(name: string, listener: (event: { preventDefault(): void }) => void) { this.listeners.set(name, listener); }
-  dispatch(name: string) { this.listeners.get(name)?.({ preventDefault() {} }); }
-  all(): Element[] { return [this, ...this.children.flatMap(child => child.all())]; }
-  querySelectorAll(selector: string): Element[] { return this.all().slice(1).filter(child => child.tag === selector); }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); this.parent = undefined; }
-}
 // One I/O turn drains the promises whose responses this fixture explicitly releases. No polling or timer assertions.
 const turn = () => new Promise<void>(resolve => setImmediate(resolve));
 const projects = [{ id: "p1", state: "running", instanceId: "i1" }, { id: "p2", state: "running", instanceId: "i2" }];
 function panelFixture() {
-  const document = { createElement: (tag: string): Element => new Element(tag, document) };
+  const document = { createElement: (tag: string): PanelElement => new PanelElement(tag, document) };
   const mount = document.createElement("div");
   const requests: { input: Record<string, unknown>; reply: ReturnType<typeof deferred> }[] = [], effects: unknown[] = [];
   const forbidden = (kind: string) => (...args: unknown[]) => { effects.push({ kind, args }); throw new Error("forbidden fixture port"); };
@@ -234,7 +216,7 @@ function panelFixture() {
   const root = mount.children[0]!;
   const form = root.all().find(node => node.tag === "form")!;
   const project = root.all().find(node => node.tag === "select")!;
-  const [task, epoch] = root.all().filter(node => node.tag === "input") as [Element, Element];
+  const [task, epoch] = root.all().filter(node => node.tag === "input") as [PanelElement, PanelElement];
   const output = root.all().find(node => node.tag === "pre")!;
   const notice = root.all().find(node => node.attributes.get("role") === "status")!;
   const button = (text: string) => root.all().find(node => node.tag === "button" && node.textContent === text)!;
@@ -250,6 +232,77 @@ function panelFixture() {
   };
   return { assets, panel, mount, root, form, project, task, epoch, output, notice, button, requests, effects, select, initial, answer };
 }
+
+describe("actual generated Guidance panel: lineage read (#1632)", () => {
+  const lines = ["Execution lineage (metadata only)", "<img src=x onerror=bad()>", "Page complete."];
+  const read = (f: ReturnType<typeof panelFixture>) => { f.button("Read lineage").dispatch("click"); return f.requests.at(-1)!; };
+  const reply = (extra: Record<string, unknown> = {}) => ({ ok: true, panel: "lineage", lineage: { state: "available", truncated: false }, lines, ...extra });
+
+  test("reads the selected task without a creation epoch and shows the provider's lines as literal text", async () => {
+    const f = panelFixture(); await f.initial(); f.select("p1", "7", "");
+    f.form.dispatch("submit"); expect(f.requests).toHaveLength(1); // listing declarations still needs the epoch
+    const request = read(f);
+    expect(request.input).toEqual({ panel: "lineage", projectId: "p1", instanceId: "i1", taskId: 7 });
+    expect(f.button("Read lineage").disabled).toBe(true);
+    request.reply.resolve(reply()); await turn();
+    expect(f.output.textContent).toBe(lines.join("\n")); expect(f.notice.textContent).toBe("Lineage read.");
+    expect(f.root.all().some(node => node.tag === "img")).toBe(false); expect(f.button("Read lineage").disabled).toBe(false);
+    read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor: "c" } })); await turn();
+    expect(f.notice.textContent).toContain("For later pages run ahub lineage show --task 7 in the project directory.");
+    read(f).reply.resolve(reply({ lineage: { state: "unavailable" }, lines: ["Lineage unavailable; check the root reference."] })); await turn();
+    expect(f.notice.textContent).toBe("Lineage unavailable for this task."); expect(f.output.textContent).toContain("check the root reference");
+    expect(f.effects).toEqual([]);
+  });
+
+  test("replaces a listed page, and a missing project or an invalid task ID sends nothing", async () => {
+    const f = panelFixture(); await f.initial(); f.form.dispatch("submit");
+    await f.answer({ state: "available", current, records: [record], truncated: true, cursor: "fixture_cursor" });
+    expect(f.button("Next page").hidden).toBe(false);
+    read(f).reply.resolve(reply()); await turn();
+    expect(f.button("Next page").hidden).toBe(true); expect(f.button("Show diff")).toBeUndefined();
+    const sent = f.requests.length;
+    for (const [project, task] of [["", "7"], ["p1", ""], ["p1", "0"], ["p1", "7x"]] as const) { f.select(project, task); read(f); expect(f.notice.textContent).toContain("valid task ID"); }
+    expect(f.requests).toHaveLength(sent);
+  });
+
+  test("a refusal, a malformed reply and a thrown error are one line in the notice, never a blank view", async () => {
+    const f = panelFixture(); await f.initial();
+    for (const [value, notice] of [
+      [{ ok: false, error: "unknown panel" }, "this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or run ahub lineage show --task 7 in the project directory."],
+      [{ ok: false, error: "the hub did not answer\nin time.", lines: [marker] }, "Lineage unavailable: the hub did not answer in time. Use Refresh projects and read again, or run ahub lineage show --task 7 in the project directory."],
+      [{ ok: false, error: "x".repeat(200) + marker }, "Lineage unavailable: " + "x".repeat(200) + "."],
+      [reply({ lines: [marker, {}] }), "Lineage unavailable: refresh"], [reply({ lineage: undefined, lines: [marker] }), "Lineage unavailable: refresh"],
+      [{ ok: false, error: { marker } }, "Lineage unavailable: refresh"], [null, "Lineage unavailable: refresh"],
+    ] as const) {
+      read(f).reply.resolve(value); await turn();
+      expect(f.notice.textContent).toContain(notice); expect(f.notice.textContent).not.toContain("\n");
+      expect(f.output.textContent).toBe(""); expect(f.root.textContent).not.toContain(marker);
+    }
+    read(f).reply.reject(new Error(marker)); await turn();
+    expect(f.notice.textContent).toContain("Lineage unavailable: refresh"); expect(f.root.textContent).not.toContain(marker);
+    expect(f.button("Read lineage").disabled).toBe(false);
+  });
+
+  test("typing a creation epoch or a probe ID during a lineage read does not cancel it", async () => {
+    const f = panelFixture(); await f.initial();
+    const probe = f.root.all().find(node => node.tag === "input" && node.maxLength === 64)!;
+    for (const edit of [() => { f.epoch.value = "200"; f.epoch.dispatch("input"); }, () => { probe.value = "a"; probe.dispatch("input"); }]) {
+      const request = read(f); edit();
+      expect(f.button("Read lineage").disabled).toBe(true);
+      request.reply.resolve(reply()); await turn();
+      expect(f.output.textContent).toBe(lines.join("\n")); expect(f.notice.textContent).toBe("Lineage read.");
+      expect(f.button("Read lineage").disabled).toBe(false);
+    }
+  });
+
+  test("a late lineage reply cannot replace a new task scope or a hidden panel", async () => {
+    const f = panelFixture(); await f.initial();
+    const old = read(f); f.select("p1", "8", "200"); old.reply.resolve(reply()); await turn();
+    expect(f.output.textContent).toBe(""); expect(f.notice.textContent).toContain("Task scope changed");
+    const hidden = read(f); f.panel.hide(); hidden.reply.resolve(reply()); await turn();
+    expect(f.output.textContent).toBe("");
+  });
+});
 
 describe("actual generated Guidance panel", () => {
   test("reads only an explicit scope, pages only on a click, and selects a withheld-label declaration by variant id", async () => {

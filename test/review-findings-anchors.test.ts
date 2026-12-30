@@ -7,7 +7,8 @@ import { Bus } from "../src/hub/bus.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
-import type { ReviewAnchor, ReviewSelector } from "@staix/agent-console/contract";
+import type { ReviewSelector as ConsoleSelector } from "@staix/agent-console/contract";
+import type { ReviewAnchor, ReviewSelector } from "../src/hub/review-anchor.ts";
 import type { ReviewFinding } from "../src/hub/review-findings.ts";
 
 const HEAD = "a".repeat(40), cleanup: (() => void)[] = [];
@@ -47,6 +48,14 @@ test("Tasks.review stores every published selector and retains the Important obl
     expect((await r.tasks.lifecycleStatus(task.id)).findings?.openImportant).toBe(1);
   }
   expect(r.observers.join("\n")).not.toContain("QUOTE_REVIEW_CANARY");
+});
+
+test("Tasks.review refuses the console's page selector, which the hub's anchor contract does not admit (#1632)", async () => {
+  const r = rig(), task = r.create(), before = r.board.get(task.id);
+  const pageSelector: ConsoleSelector = {kind: "page", page: 1};
+  await expect(r.tasks.review("claude", task.id, "changes_requested", undefined, undefined, HEAD, undefined,
+    [finding({path: "report.md", selectors: [pageSelector]})])).rejects.toThrow();
+  expect(r.board.get(task.id)).toEqual(before);
 });
 
 test("Tasks.review rejects malformed anchors before effects and removes private-path quote selectors", async () => {

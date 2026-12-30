@@ -1145,7 +1145,8 @@ so. Renderings distinguish fixture evidence from a sealed live receipt. Neither 
 - **Producer panel.** The existing Guidance panel gains a probe read, not a new panel: `DASHBOARD_VIEWS` and the manifest's actions are unchanged. The provider
   forwards exactly one field, the 64-hex probe id, through a producer-only read port on `projectConsole` (`guidanceProbe`) that pins the instance, checks the feature
   and writes nothing. The panel shows the provider's own lines for exactly the probe it asked about as literal text; a reply that is malformed, for another probe, or
-  late (the project or id changed, the panel was hidden or destroyed) shows nothing of itself.
+  late (the project or id changed, the panel was hidden or destroyed) shows nothing of itself. The panel's separate lineage read (#1632) shares only the project
+  selection and the one-read-at-a-time state; it neither reads nor changes a probe.
 - **One text.** The panel and the CLI print the same lines, `guidanceProbeStatusLines`.
 
 ### The focused check gate (AC7, fake-provider leg)
