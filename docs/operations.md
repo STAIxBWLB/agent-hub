@@ -1905,6 +1905,9 @@ with `--task-scope <id> --task-created <epoch-ms>`; the hub verifies exact
 membership in that task. A missing owner scope is unavailable, not a board scan.
 Use `--json` for the wire document; `--cursor` continues the same source snapshot.
 A changed source or restart invalidates the cursor, so refresh the root.
+The console's Guidance panel shows the first page for a selected project and task
+with **Read lineage**. A console without support for non-navigation reads, such as
+agent-console 0.2.0, refuses that read, and the panel says so in one line.
 
 `ahub lineage link --task <id> --task-created <epoch-ms> --revision <flow-revision>
 --ref '<ExecutionReferenceV1 JSON>' [--from '<local source reference JSON>']` admits inert, deduplicated declared metadata

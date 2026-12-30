@@ -4,7 +4,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
-- The console plugin targets agent-console 0.4.4. A console that supports non-navigation reads can now show execution lineage, and the plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and still refuse the lineage read with a one-line error (Refs #1632, #1635).
+- The console plugin targets agent-console 0.4.4. The Guidance panel has a Read lineage button that shows the selected task's execution lineage in a console that supports non-navigation reads. The plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and refuse the lineage read, which the panel shows as a one-line error (Refs #1632, #1635).
 
 ## 0.75.0
 
