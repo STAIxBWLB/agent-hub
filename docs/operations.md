@@ -5490,6 +5490,12 @@ but refuses configuration reloads and settings writes that validate the
 configuration files while it is present. A 0.75.0 CLI with a 0.74.0 daemon has
 two limits: `ahub task receipt-propose` and `ahub task receipt-show` need a
 daemon that advertises `private_receipts`, and `ahub arev` is not available.
+Naming the conductor on an instructed review verdict, and refusing the verdict
+when the PR's current head cannot be read, both need a 0.75.0 daemon. 0.74.0
+records the verdict under the person and can accept an approval without that
+read. After a rollback, record reviews with `ahub review` in your own terminal
+until a 0.75.0 daemon runs again. Peers in `ahub roles --json` have no `worker`
+field from a 0.74.0 daemon: the preview is missing, not negative.
 Look up every receipt whose outcome is unknown before rolling back.
 The new daemon files agent CLI drift cards only in the agent-hub source project.
 0.74.0 files them in every project again after a rollback. See the
