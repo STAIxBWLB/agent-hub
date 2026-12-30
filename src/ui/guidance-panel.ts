@@ -51,7 +51,7 @@ export default (host) => {
   output.tabIndex = 0; output.setAttribute('aria-label', 'Guidance or lineage public details');
   root.append(title, introduction, instructions, scopeForm, notice, recordList, next, output, probeForm, probeNote, probeOutput);
   host.mount.append(root);
-  let generation = 0, disposed = false, visible = false, projects = [], cursor, busy = false;
+  let generation = 0, disposed = false, visible = false, projects = [], cursor, busy = false, lineageToken = 0;
   const state = (message) => { notice.textContent = message; };
   const update = () => {
     listButton.disabled = busy;
@@ -81,6 +81,8 @@ export default (host) => {
   };
   const active = (token) => !disposed && visible && token === generation;
   const failure = () => state('Guidance unavailable. Refresh the selected task scope or check access and guidance_views support.');
+  // A lineage read depends on the project and task ID only, so typing a creation epoch or a probe ID must not cancel it.
+  const readingLineage = () => busy && lineageToken === generation;
   const track = (work) => { void work.catch(() => {}); };
   async function refreshProjects(wanted) {
     invalidate();
@@ -139,7 +141,8 @@ export default (host) => {
   async function readLineage() {
     const target = taskTarget();
     if (!target) { state('Select a running project and enter a valid task ID.'); return; }
-    const token = ++generation;
+    const token = lineageToken = ++generation, command = 'ahub lineage show --task ' + target.taskId + ' in the project directory';
+    const retry = ' Use Refresh projects and read again, or run ' + command + '.';
     busy = true; next.hidden = true; cursor = undefined; recordList.replaceChildren(); output.textContent = '';
     update(); state('Reading lineage...');
     try {
@@ -148,14 +151,14 @@ export default (host) => {
       if (!result || result.ok !== true || !result.lineage || !Array.isArray(result.lines) || result.lines.some(line => typeof line !== 'string')) {
         const error = result?.ok === false && typeof result.error === 'string' ? result.error.replace(/\s+/g, ' ').slice(0, 200).replace(/[ .]+$/, '') : '';
         // A console without non-navigation reads (agent-console 0.2.x) refuses the route itself with these words (#1632).
-        state(error === 'unknown panel' ? 'Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or use ahub lineage show.'
-          : 'Lineage unavailable: ' + (error || 'refresh the task scope or check access') + '.');
+        state(error === 'unknown panel' ? 'Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or run ' + command + '.'
+          : 'Lineage unavailable: ' + (error || 'refresh the task scope or check access') + '.' + retry);
         return;
       }
       output.textContent = result.lines.join('\n');
       state(result.lineage.state !== 'available' ? 'Lineage unavailable for this task.'
-        : result.lineage.truncated ? 'First lineage page read. Use ahub lineage show for the next page.' : 'Lineage read.');
-    } catch { if (active(token)) state('Lineage unavailable: refresh the task scope or check access.'); }
+        : result.lineage.truncated ? 'First lineage page read. For later pages run ' + command + '.' : 'Lineage read.');
+    } catch { if (active(token)) state('Lineage unavailable: refresh the task scope or check access.' + retry); }
     finally { if (active(token)) { busy = false; update(); } }
   }
   async function readProbe() {
@@ -183,9 +186,10 @@ export default (host) => {
   projectsButton.addEventListener('click', () => track(refreshProjects()));
   next.addEventListener('click', () => { if (cursor) track(read('list', undefined, cursor)); });
   for (const input of [project, task, epoch]) input.addEventListener('input', () => {
+    if (input === epoch && readingLineage()) return;
     invalidate(); state('Task scope changed. List declarations or read lineage for the selected scope.');
   });
-  probeId.addEventListener('input', () => { generation++; busy = false; probeOutput.textContent = ''; update(); state('Probe id changed. Read probe status to refresh.'); });
+  probeId.addEventListener('input', () => { probeOutput.textContent = ''; if (readingLineage()) return; generation++; busy = false; update(); state('Probe id changed. Read probe status to refresh.'); });
   return {
     show(_panel, params) {
       if (disposed) return;

@@ -265,6 +265,6 @@ test("acon 0.2.0 still loads the manifest and the Guidance panel shows its linea
 
   // AC3: the Guidance panel that issues the read, through this shell's own transport, shows the refusal as one line.
   const panel = await readLineageInPanel(acon);
-  expect(panel.notice).toBe("Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or use ahub lineage show.");
+  expect(panel.notice).toBe("Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or run ahub lineage show --task 7 in the project directory.");
   expect(panel.output).toBe("");
 });

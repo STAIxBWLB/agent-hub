@@ -227,6 +227,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   immutable advisory role proposals and private task-local lifecycle storage.
   `ahub guidance create|list|show|withdraw` and the MCP tools share task authority
   and public projections; the producer console's Guidance panel is read-only.
+  Its **Read lineage** button shows a selected task's
+  [execution lineage](docs/operations.md#execution-lineage-1220-t2) in agent-console 0.4.4.
   Section diffs remain advisory, without activation, permissions or probes.
   `ahub guidance probe register|start|show|cancel` (the person or the configured
   conductor) records a bounded private probe declaration. Live start is off by

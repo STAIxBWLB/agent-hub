@@ -248,7 +248,7 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
     expect(f.output.textContent).toBe(lines.join("\n")); expect(f.notice.textContent).toBe("Lineage read.");
     expect(f.root.all().some(node => node.tag === "img")).toBe(false); expect(f.button("Read lineage").disabled).toBe(false);
     read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor: "c" } })); await turn();
-    expect(f.notice.textContent).toContain("Use ahub lineage show for the next page.");
+    expect(f.notice.textContent).toContain("For later pages run ahub lineage show --task 7 in the project directory.");
     read(f).reply.resolve(reply({ lineage: { state: "unavailable" }, lines: ["Lineage unavailable; check the root reference."] })); await turn();
     expect(f.notice.textContent).toBe("Lineage unavailable for this task."); expect(f.output.textContent).toContain("check the root reference");
     expect(f.effects).toEqual([]);
@@ -268,8 +268,8 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
   test("a refusal, a malformed reply and a thrown error are one line in the notice, never a blank view", async () => {
     const f = panelFixture(); await f.initial();
     for (const [value, notice] of [
-      [{ ok: false, error: "unknown panel" }, "this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or use ahub lineage show."],
-      [{ ok: false, error: "the hub did not answer\nin time.", lines: [marker] }, "Lineage unavailable: the hub did not answer in time."],
+      [{ ok: false, error: "unknown panel" }, "this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or run ahub lineage show --task 7 in the project directory."],
+      [{ ok: false, error: "the hub did not answer\nin time.", lines: [marker] }, "Lineage unavailable: the hub did not answer in time. Use Refresh projects and read again, or run ahub lineage show --task 7 in the project directory."],
       [{ ok: false, error: "x".repeat(200) + marker }, "Lineage unavailable: " + "x".repeat(200) + "."],
       [reply({ lines: [marker, {}] }), "Lineage unavailable: refresh"], [reply({ lineage: undefined, lines: [marker] }), "Lineage unavailable: refresh"],
       [{ ok: false, error: { marker } }, "Lineage unavailable: refresh"], [null, "Lineage unavailable: refresh"],
@@ -281,6 +281,18 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
     read(f).reply.reject(new Error(marker)); await turn();
     expect(f.notice.textContent).toContain("Lineage unavailable: refresh"); expect(f.root.textContent).not.toContain(marker);
     expect(f.button("Read lineage").disabled).toBe(false);
+  });
+
+  test("typing a creation epoch or a probe ID during a lineage read does not cancel it", async () => {
+    const f = panelFixture(); await f.initial();
+    const probe = f.root.all().find(node => node.tag === "input" && node.maxLength === 64)!;
+    for (const edit of [() => { f.epoch.value = "200"; f.epoch.dispatch("input"); }, () => { probe.value = "a"; probe.dispatch("input"); }]) {
+      const request = read(f); edit();
+      expect(f.button("Read lineage").disabled).toBe(true);
+      request.reply.resolve(reply()); await turn();
+      expect(f.output.textContent).toBe(lines.join("\n")); expect(f.notice.textContent).toBe("Lineage read.");
+      expect(f.button("Read lineage").disabled).toBe(false);
+    }
   });
 
   test("a late lineage reply cannot replace a new task scope or a hidden panel", async () => {

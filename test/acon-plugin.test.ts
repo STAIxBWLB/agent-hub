@@ -25,8 +25,9 @@ function fixture(o: { stallSnapshots?: boolean; spaceBudgetMs?: number; features
   const board = { revision: 3 }, peers: Record<string, unknown> = { codex: { state: "idle" } }, boardReads: Record<string, unknown>[] = [];
   const home = mkdtempSync(join(tmpdir(), "ahub-acon-")); dirs.push(home);
   const project: ProjectRecord = { id: "p1", root: "/tmp/acon-project", stateDir: join(home, "state"), basePort: 4700, instanceId: "i1", pid: 42 };
-  const registry = { get: (id: string) => id === project.id ? project : undefined, list: () => [project], close() {} } as any;
-  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: "running", status: { instanceId: "i1", peers } }), startProject: async () => ({}), stopProject: async () => {} };
+  const projects = [project], run = { state: "running" };
+  const registry = { get: (id: string) => projects.find((row) => row.id === id), list: () => projects, close() {} } as any;
+  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: run.state as "running", status: { instanceId: "i1", peers } }), startProject: async () => ({}), stopProject: async () => {} };
   const controls: Record<string, unknown>[] = [];
   const actions: Record<string, unknown>[] = [], snapshots: Record<string, unknown>[] = [];
   let permissions = [PERMISSION];
@@ -49,7 +50,7 @@ function fixture(o: { stallSnapshots?: boolean; spaceBudgetMs?: number; features
   writeFileSync(join(project.stateDir, "status.json"), JSON.stringify({ pid: process.pid, controlPort: hub.port, protocol: PROTOCOL, cwd: project.root, projectId: project.id, instanceId: "i1" }));
   writeFileSync(join(project.stateDir, "control-token"), "scripted-token");
   const provider = createProvider({ home, registry, lifecycle, features: o.features, forwardTimeoutMs:o.forwardTimeoutMs, ...(o.spaceBudgetMs ? { spaceBudgetMs: o.spaceBudgetMs } : {}) });
-  return { home, provider, actions, snapshots, controls, board, peers, boardReads };
+  return { home, provider, actions, snapshots, controls, board, peers, boardReads, project, projects, run };
 }
 
 describe("acon plugin manifest", () => {
@@ -111,6 +112,16 @@ describe("acon plugin provider (D1)", () => {
     expect(older.snapshots).toEqual([]);
     const stalled = fixture({ stallSnapshots: true });
     expect((await stalled.provider.snapshot({ after: 0, panel: "board" })).ok).toBe(true); // a console without the revision route keeps working (AC3)
+  });
+  test("one unknown counter among several projects, or no running project, makes a board revision that never repeats (#1635)", async () => {
+    const f = fixture();
+    const read = async () => (await f.provider.revision!(["board"])).board!;
+    const never = async () => { const first = await read(); expect(first).toStartWith("uncached:"); expect(await read()).not.toBe(first); };
+    const known = await read(); expect(await read()).toBe(known);
+    f.projects.push({ ...f.project, id: "p2", root: "/tmp/acon-project-2", stateDir: join(f.home, "state-2") }); // running, but its hub cannot be read
+    await never(); expect(f.boardReads.length).toBeGreaterThan(2); // p1's counter was still read
+    f.projects.pop(); expect(await read()).toBe(known);
+    f.run.state = "stopped"; await never();
   });
   test("the manifest declares revision, and a declared panel or read without a cheap revision never repeats a value (#1635)", async () => {
     expect(plugin.manifest.capabilities).toMatchObject({ revision: true });

@@ -1907,7 +1907,9 @@ Use `--json` for the wire document; `--cursor` continues the same source snapsho
 A changed source or restart invalidates the cursor, so refresh the root.
 The console's Guidance panel shows the first page for a selected project and task
 with **Read lineage**. A console without support for non-navigation reads, such as
-agent-console 0.2.0, refuses that read, and the panel says so in one line.
+agent-console 0.2.0, refuses that read, and the panel says so in one line. For
+later pages, or when the panel cannot read, run `ahub lineage show --task <id>` in
+the project directory.
 
 `ahub lineage link --task <id> --task-created <epoch-ms> --revision <flow-revision>
 --ref '<ExecutionReferenceV1 JSON>' [--from '<local source reference JSON>']` admits inert, deduplicated declared metadata
