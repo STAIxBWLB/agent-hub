@@ -1534,6 +1534,7 @@
   "src/hub/bus.ts:configureScheduling:inline:queueCap < 1=1#0": "contract",
   "src/hub/bus.ts:configureScheduling:inline:queueCap > 2_147_483_647=2_147_483_647#0": "contract",
   "src/hub/bus.ts:fenceRecovery:inline:timeoutMs=5_000#0": "test seam",
+  "src/hub/check-receipt-identity.ts:DEFERRED_EXIT:constant:DEFERRED_EXIT=75#0": "contract",
   "src/hub/check-runner.ts:<anonymous>:inline:(stdout + data.toString()).slice=-1_048_576#0": "operational",
   "src/hub/check-runner.ts:<anonymous>:inline:name.slice=-5#0": "operational",
   "src/hub/check-runner.ts:<anonymous>:inline:setTimeout=5#0": "operational",

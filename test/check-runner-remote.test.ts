@@ -558,3 +558,157 @@ test("sweep leaves exact bounded probes to expire but still reports malformed an
   }
   expect(calls.some(args => args[0] === "kill" || args[0] === "rm")).toBe(false);
 });
+
+// #2505 T2: a remote run's identity and the disposition of its receipt, judged on saved sanitized launch and completion fixtures. Nothing here launches a run or names a real host or account.
+import { runCheck, checkOutcome } from "../src/hub/checks.ts";
+import type { RunReceipt } from "../src/hub/check-runner.ts";
+import { attemptCost, commandDigest, filesDigest, judgeRun, nativeConsumption, type CurrentBinding, type RunCompletion, type RunIdentity, type RunPreflight } from "../src/hub/check-receipt-identity.ts";
+const hex = (ch: string, n = 64) => ch.repeat(n);
+const IDENTITY: RunIdentity = {
+  repo: "example/project", task: 7, goalRevision: 2, owner: "peer-a", generation: 3, attempt: 1, base: hex("b", 40), head: hex("c", 40), tree: hex("d", 40),
+  lockfile: hex("e"), contract: hex("f"), verifier: "bun-test", files: filesDigest(["test/a.test.ts"]), command: commandDigest(["bun", "test", "test/a.test.ts"]), image: `registry.reserved.invalid/check@sha256:${hex("a")}`,
+};
+const preflight = (over: Partial<RunPreflight> = {}): RunPreflight => ({ run: "run-1", identity: IDENTITY, environment: "env-host-1", authorization: "grant-1", outcome: "ready", ...over });
+const completion = (exit: number | null, over: Partial<RunCompletion> = {}): RunCompletion => ({ identity: IDENTITY, environment: "env-host-1", authorization: "grant-1", execution: { run: "run-1", exit, timedOut: false, cancelled: false, interrupted: false }, ...over });
+const current = (over: Partial<CurrentBinding> = {}): CurrentBinding => ({ identity: IDENTITY, cancelled: false, ...over });
+const frozen = <T>(value: T): T => { if (value && typeof value === "object") { Object.freeze(value); for (const inner of Object.values(value)) frozen(inner); } return value; };
+const judge = (c: RunCompletion | undefined, p: RunPreflight | undefined = preflight(), cur = current()) => judgeRun(frozen({ preflight: p, completion: c, current: cur }));
+
+test("identical plans with exit 0 and exit 7 never credit each other, and one run's completion never pairs with another's launch", () => {
+  expect(judge(completion(0))).toMatchObject({ disposition: "ran", admission: { admitted: true } });
+  expect(judge(completion(7))).toMatchObject({ disposition: "ran", admission: { admitted: false, reason: "nonzero-exit" } });
+  const foreign = completion(0, { execution: { run: "run-2", exit: 0, timedOut: false, cancelled: false, interrupted: false } });
+  expect(judge(foreign)).toMatchObject({ disposition: "contradictory", admission: { admitted: false } });
+});
+
+test("a change of any one of command, checkout, image, goal, owner or attempt makes the receipt unusable", () => {
+  const changes: [keyof RunIdentity, string | number, string][] = [
+    ["command", commandDigest(["bun", "test", "other"]), "unusable"], ["head", hex("9", 40), "unusable"], ["tree", hex("8", 40), "unusable"], ["image", `registry.reserved.invalid/check@sha256:${hex("7")}`, "unusable"],
+    ["goalRevision", 3, "late"], ["owner", "peer-b", "late"], ["attempt", 2, "late"], ["generation", 4, "late"],
+    ["repo", "example/other", "unusable"], ["base", hex("6", 40), "unusable"], ["lockfile", hex("5"), "unusable"], ["contract", hex("4"), "unusable"], ["verifier", "equality-grid", "unusable"], ["files", filesDigest(["test/b.test.ts"]), "unusable"], ["task", 8, "late"],
+  ];
+  for (const [field, value, disposition] of changes) {
+    const result = judge(completion(0), preflight(), current({ identity: { ...IDENTITY, [field]: value } }));
+    expect(result.disposition, field).toBe(disposition as never);
+    expect(result.admission.admitted, field).toBe(false);
+    expect(result.changed, field).toEqual([field]);
+  }
+});
+
+test("a deferral consumes no corrective attempt, and a mismatch before launch is not a command that exited 78", () => {
+  const deferred = judge(undefined, preflight({ outcome: "deferred" }));
+  const mismatch = judge(undefined, preflight({ outcome: "mismatch" }));
+  const ran78 = judge(completion(78));
+  expect([deferred.disposition, mismatch.disposition, ran78.disposition]).toEqual(["deferred", "prelaunch-mismatch", "ran"]);
+  expect([attemptCost(deferred.disposition), attemptCost(mismatch.disposition), attemptCost(ran78.disposition)]).toEqual([0, 0, 1]);
+  for (const result of [deferred, mismatch, ran78]) expect(result.admission.admitted).toBe(false);
+  // a completion that follows a deferral contradicts it
+  expect(judge(completion(0), preflight({ outcome: "deferred" })).disposition).toBe("contradictory");
+});
+
+test("missing, lost, cancelled, timed-out and contradictory results never pass", () => {
+  const flags = (over: object) => completion(null, { execution: { run: "run-1", exit: null, timedOut: false, cancelled: false, interrupted: false, ...over } });
+  const rows: [string, ReturnType<typeof judge>, string][] = [
+    ["no completion", judge(undefined), "missing"], ["nothing at all", judgeRun({ current: current() }), "incomplete"],
+    ["no execution record", judge(completion(0, { execution: undefined })), "lost"], ["exit unknown", judge(flags({})), "lost"], ["interrupted", judge(flags({ interrupted: true })), "lost"],
+    ["cancelled", judge(flags({ cancelled: true })), "cancelled"], ["timed out", judge(flags({ timedOut: true })), "timed-out"],
+    ["exit 0 and cancelled", judge(completion(0, { execution: { run: "run-1", exit: 0, timedOut: false, cancelled: true, interrupted: false } })), "contradictory"],
+    ["exit 0 and timed out", judge(completion(0, { execution: { run: "run-1", exit: 0, timedOut: true, cancelled: false, interrupted: false } })), "contradictory"],
+    ["exit 0 and interrupted", judge(completion(0, { execution: { run: "run-1", exit: 0, timedOut: false, cancelled: false, interrupted: true } })), "contradictory"],
+    ["fractional exit", judge(completion(0.5)), "lost"],
+  ];
+  for (const [name, result, disposition] of rows) { expect(result.disposition, name).toBe(disposition as never); expect(result.admission.admitted, name).toBe(false); }
+});
+
+test("a receipt that arrives after cancellation or reassignment is rejected as late, even when the command exited 0", () => {
+  expect(judge(completion(0), preflight(), current({ cancelled: true }))).toMatchObject({ disposition: "late", admission: { admitted: false, reason: "cancelled-before-receipt" } });
+  const reassigned = judge(completion(0), preflight(), current({ identity: { ...IDENTITY, owner: "peer-b", generation: 4 } }));
+  expect(reassigned).toMatchObject({ disposition: "late", admission: { admitted: false } });
+});
+
+test("an identity field blank, missing or of the wrong type on either side is incomplete, never equal: every field, expected only, observed only and both", () => {
+  const numbers = ["task", "goalRevision", "generation", "attempt"];
+  const bad = (field: string) => numbers.includes(field) ? [undefined, -1, 1.5, "1", Number.NaN] : [undefined, "", "   ", 7];
+  for (const field of Object.keys(IDENTITY)) for (const value of bad(field)) {
+    const broken = { ...IDENTITY, [field]: value } as RunIdentity;
+    const cases: [string, ReturnType<typeof judge>][] = [
+      ["expected only", judge(completion(0), preflight(), current({ identity: broken }))],
+      ["observed completion only", judge(completion(0, { identity: broken }), preflight(), current())],
+      ["observed preflight only", judge(completion(0), preflight({ identity: broken }), current())],
+      ["both", judge(completion(0, { identity: broken }), preflight({ identity: broken }), current({ identity: broken }))],
+    ];
+    for (const [where, result] of cases) {
+      expect(result.disposition, `${field}=${String(value)} ${where}`).toBe("incomplete");
+      expect(result.admission.admitted, `${field} ${where}`).toBe(false);
+      expect(result.unbound, `${field} ${where}`).toContain(field);
+    }
+  }
+  // a command that is not a digest is unbound too: raw arguments are never an identity
+  expect(judge(completion(0), preflight(), current({ identity: { ...IDENTITY, command: "bun test --token=secret" } })).disposition).toBe("incomplete");
+});
+
+test("environment identity, actual execution and authorization are separate: a shared environment id proves nothing, and each is required", () => {
+  // the same environment id under opposite exits: only the execution differs, and only exit 0 is admitted
+  expect([judge(completion(0)).admission.admitted, judge(completion(7)).admission.admitted]).toEqual([true, false]);
+  for (const field of ["environment", "authorization"] as const) for (const value of ["", "  ", undefined]) {
+    expect(judge(completion(0, { [field]: value })).disposition, field).toBe("incomplete");
+    expect(judge(completion(0), preflight({ [field]: value })).disposition, field).toBe("incomplete");
+  }
+  expect(judge(completion(0), preflight({ run: "" })).disposition).toBe("incomplete");
+  // another host's environment id on the completion does not change the verdict of an identical, authorized run
+  expect(judge(completion(0, { environment: "env-host-2" })).admission.admitted).toBe(true);
+});
+
+test("the judgment keeps no raw argument, the digests are stable and one-way, and the input is never mutated", () => {
+  const digest = commandDigest(["bun", "test", "--token=secret-value"]);
+  expect(digest).toMatch(/^[0-9a-f]{64}$/); expect(digest).toBe(commandDigest(["bun", "test", "--token=secret-value"]));
+  expect(commandDigest(["bun", "test"])).not.toBe(commandDigest(["bun test"]));
+  expect(filesDigest(undefined)).toMatch(/^[0-9a-f]{64}$/); expect(filesDigest(["b", "a"])).toBe(filesDigest(["a", "b"]));
+  const result = judge(completion(0), preflight(), current({ identity: { ...IDENTITY, command: digest }, }));
+  expect(JSON.stringify(result)).not.toContain("secret-value");
+});
+
+test("a stored receipt without identity stays readable and is reported incomplete, never guessed", () => {
+  const legacy = { task: 7, owner: "peer-a", generation: 3, updated: 1, ref: "HEAD", check: "test", run: "run-1", sha: hex("c", 40), tree: hex("d", 40), lockfile: hex("e"), runner: "remote", image: IDENTITY.image, exit: 0, status: "finished" } as const;
+  const result = nativeConsumption(legacy);
+  expect(result).toMatchObject({ disposition: "ran", admitted: false, reason: "identity-incomplete" });
+  expect(result.unbound).toEqual(expect.arrayContaining(["goalRevision", "attempt", "command", "contract", "verifier", "files", "base", "repo"]));
+  expect(result.unbound).not.toContain("head");
+  expect(nativeConsumption({})).toMatchObject({ disposition: "missing", admitted: false });
+  expect(nativeConsumption({ ...legacy, status: "stale" }).disposition).toBe("late");
+  expect(nativeConsumption({ ...legacy, exit: 75 }).disposition).toBe("deferred");
+  expect(nativeConsumption({ ...legacy, exit: 78 }).disposition).toBe("ran");
+  expect(nativeConsumption({ ...legacy, exit: 0, cancelled: true }).disposition).toBe("contradictory");
+  expect(nativeConsumption({ ...legacy, exit: null, timed_out: true }).disposition).toBe("timed-out");
+});
+
+test("consumer: a finished check reports its disposition apart from its exit, exit 75 is a deferral and exit 78 a command result", async () => {
+  const outcomes: [number | null, string][] = [[0, "ran"], [7, "ran"], [78, "ran"], [75, "deferred"], [null, "lost"]];
+  expect(outcomes.map(([code]) => checkOutcome({ code, timedOut: false }))).toEqual(outcomes.map(([, disposition]) => disposition) as never);
+  expect(checkOutcome({ code: null, timedOut: true })).toBe("timed-out");
+  expect(checkOutcome({ code: null, timedOut: false, interrupted: true })).toBe("lost");
+  expect(await runCheck("exit 78", process.cwd(), 5000)).toEqual({ code: 78, timedOut: false, tail: "" });   // the existing result keeps its shape and meaning
+  expect(checkOutcome(await runCheck("exit 75", process.cwd(), 5000))).toBe("deferred");
+  expect(checkOutcome(await runCheck("exit 78", process.cwd(), 5000))).toBe("ran");
+});
+
+test("consumer: a native remote receipt is handed on with its disposition, reads as identity incomplete, and the stored receipt and its exit are unchanged", async () => {
+  for (const [code, disposition] of [[0, "ran"], [7, "ran"], [78, "ran"], [75, "deferred"]] as const) {
+    const delivered: RunReceipt[] = [];
+    const base = await fixture();
+    const settings = { ...base.settings, onResult: (receipt: RunReceipt) => { delivered.push(receipt); }, command: async (args: string[], opt?: Parameters<ContainerCommand>[1]) => {
+      const result = await base.command(args, opt);
+      const isCheck = args[0] === "exec" && !opt?.input && !args.includes("install") && !args.at(-1)?.includes("AHUB_REMOTE_READY") && !args.at(-1)?.includes("agenthub-deps-ready");
+      return isCheck ? { code, stdout: "" } : result;
+    } };
+    const runner = new ContainerRunner(settings, remoteRunnerTransport(settings)); cleanup.push(() => runner.stopAll());
+    const stored = await runner.start(base.request).done;
+    expect(stored.exit, String(code)).toBe(code);
+    expect(stored.consumption).toBeUndefined();
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({ exit: code, consumption: { disposition, admitted: false, reason: "identity-incomplete" } });
+    expect(delivered[0]!.consumption!.unbound).toEqual(expect.arrayContaining(["goalRevision", "attempt", "command"]));
+    expect(JSON.stringify(delivered[0]!.consumption)).not.toContain(remote.host);
+    expect(await runner.result(stored.run)).toEqual(stored);
+  }
+});
