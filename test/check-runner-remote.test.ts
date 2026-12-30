@@ -655,8 +655,12 @@ test("environment identity, actual execution and authorization are separate: a s
     expect(judge(completion(0), preflight({ [field]: value })).disposition, field).toBe("incomplete");
   }
   expect(judge(completion(0), preflight({ run: "" })).disposition).toBe("incomplete");
-  // another host's environment id on the completion does not change the verdict of an identical, authorized run
-  expect(judge(completion(0, { environment: "env-host-2" })).admission.admitted).toBe(true);
+  // a completion from another environment, or under another grant, is refused even at exit 0; the reason names the field and never its value
+  const otherEnv = judge(completion(0, { environment: "env-host-2" })), otherGrant = judge(completion(0, { authorization: "grant-2" }));
+  expect(otherEnv).toMatchObject({ disposition: "contradictory", admission: { admitted: false, reason: "environment-differs" } });
+  expect(otherGrant).toMatchObject({ disposition: "contradictory", admission: { admitted: false, reason: "authorization-differs" } });
+  expect(JSON.stringify([otherEnv, otherGrant])).not.toMatch(/env-host-|grant-/);
+  expect(attemptCost(otherEnv.disposition)).toBe(1);
 });
 
 test("the judgment keeps no raw argument, the digests are stable and one-way, and the input is never mutated", () => {

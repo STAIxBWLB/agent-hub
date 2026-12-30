@@ -82,6 +82,9 @@ export function judgeRun(input: { preflight?: RunPreflight; completion?: RunComp
   if (unbound.length) return incomplete([...new Set(unbound)]);
   if (!preflight) return incomplete(["preflight"]);
   if (completion && FIELDS.some(field => completion.identity[field] !== preflight.identity[field])) return refused("contradictory", "pair-disagrees");
+  // the environment and the grant are separate from the identity, but a completion from another environment or under another grant is not this launch's
+  if (completion && completion.environment !== preflight.environment) return refused("contradictory", "environment-differs");
+  if (completion && completion.authorization !== preflight.authorization) return refused("contradictory", "authorization-differs");
   if (preflight.outcome === "deferred") return completion ? refused("contradictory", "completion-after-deferral") : refused("deferred", "deferred-before-launch");
   if (preflight.outcome === "mismatch") return completion ? refused("contradictory", "completion-after-mismatch") : refused("prelaunch-mismatch", "mismatch-before-launch");
   if (!completion) return refused("missing", "no-completion");
