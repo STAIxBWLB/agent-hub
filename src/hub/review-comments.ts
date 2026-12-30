@@ -1,7 +1,7 @@
-import type { ActionMeta, ReviewAnchor, ReviewThread } from "@staix/agent-console/contract";
+import type { ActionMeta } from "@staix/agent-console/contract";
 import { types } from "node:util";
 import { sanitize } from "./envelope.ts";
-import { parseReviewAnchor, type ReviewAnchorStatus as AnchorPlacement } from "./review-anchor.ts";
+import { parseReviewAnchor, type ReviewAnchor, type ReviewAnchorStatus as AnchorPlacement, type ReviewThread } from "./review-anchor.ts";
 
 export const REVIEW_COMMENT_LIMIT = 64;
 const REVIEW_COMMENT_BODY_BYTES = 2048;

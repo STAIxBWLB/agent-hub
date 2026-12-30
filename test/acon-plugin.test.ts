@@ -89,16 +89,21 @@ describe("acon plugin provider (D1)", () => {
     expect(boardReads).toHaveLength(2);
     expect(snapshots).toEqual([]);
   });
-  test("an older hub that does not know board_revision, or a failed read, makes the board revision \"0\" (always fetch), never a stable value (#1635)", async () => {
+  test("an older hub that does not know board_revision, or a failed read, makes a board revision that never repeats (always fetch) (#1635)", async () => {
     const older = fixture({ olderHub: true });
-    expect((await older.provider.revision!(["board"])).board).toBe("0");
+    const values = [await older.provider.revision!(["board"]), await older.provider.revision!(["board"])].map((out) => out.board);
+    expect(new Set(values).size).toBe(2);
+    expect(values).not.toContain("0");
     expect(older.snapshots).toEqual([]);
     const stalled = fixture({ stallSnapshots: true });
     expect((await stalled.provider.snapshot({ after: 0, panel: "board" })).ok).toBe(true); // a console without the revision route keeps working (AC3)
   });
-  test("the manifest does not declare revision until the pinned acon ships the contract (#1635)", () => {
-    expect(plugin.manifest.capabilities).not.toHaveProperty("revision");
-    expect(plugin.manifest.panels.map((p) => p.id)).toEqual([...DASHBOARD_VIEWS, "guidance"]);
+  test("the manifest declares revision, and a declared panel without a cheap revision never repeats a value (#1635)", async () => {
+    expect(plugin.manifest.capabilities).toMatchObject({ revision: true });
+    const { provider } = fixture();
+    const scopes = plugin.manifest.panels.map((panel) => panel.id).filter((id) => id !== "board");
+    const first = await provider.revision!(scopes), again = await provider.revision!(scopes);
+    for (const scope of scopes) { expect(first[scope]).not.toBe("0"); expect(again[scope], scope).not.toBe(first[scope]); }
   });
   test("intake forwards through the existing manager action boundary without confirmation (#1144)", async () => {
     const { provider, actions } = fixture();

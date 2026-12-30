@@ -292,10 +292,10 @@ adds no protocol message, panel id or action id, and leaves `DASHBOARD_VIEWS` an
 the advertised actions unchanged. Independent features, such as the read-only
 Guidance panel, may append their own panels to `manifest.panels` under their own
 contracts. The provider advertises `capabilities.reads: ["lineage"]` for consoles
-that support non-navigation reads (#1632). Agent-console 0.2.0 loads the manifest
-and refuses the lineage route with HTTP 400. Its shell renders a one-line refresh
-error for the refused request. End-to-end route admission awaits a published
-agent-console 0.3.x. Equivalent admitted views share the same read path.
+that support non-navigation reads (#1632). The pinned agent-console 0.4.4 admits
+the lineage route and adds no navigation tab for it. Agent-console 0.2.0 loads
+the same manifest and refuses the route with HTTP 400; its shell renders a
+one-line refresh error. Equivalent admitted views share the same read path.
 
 `src/ui/plugin.ts` answers `snapshot({panel: "lineage", ...})` with
 `{ok: true, panel: "lineage", lineage, lines}`. The lines come from

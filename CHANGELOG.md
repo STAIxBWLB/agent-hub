@@ -4,6 +4,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 ## Unreleased
 
+- The console plugin targets agent-console 0.4.4. A console that supports non-navigation reads can now show execution lineage, and the plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and still refuse the lineage read with a one-line error (Refs #1632, #1635).
+
 ## 0.75.0
 
 - Release N-1 for 0.75.x is published 0.74.0. Both declare agent-mem `>=0.70.0 <1.0.0` and agent-review `>=0.37.0 <1.0.0`, use protocol 17 with descriptor floor 16 and have the same MCP tool names. The board gains one table, `receipt_rows`, which 0.74.0 does not read. Configuration gains one key, `tools`. 0.74.0 starts with that key present but refuses configuration reloads and settings writes that validate the configuration files, so remove it before rolling back, even if both guides are off. A 0.75.0 CLI with a 0.74.0 daemon has two limits: `ahub task receipt-propose` and `ahub task receipt-show` need a daemon that advertises `private_receipts`, and `ahub arev` is not available. A 0.74.0 daemon records an instructed review verdict under the person instead of the conductor and can accept an approval when the PR's current head cannot be read, so record reviews in your own terminal until a 0.75.0 daemon runs again. Its `ahub roles --json` answer has no `worker` data. Look up every receipt whose outcome is unknown before rolling back. After a rollback, 0.74.0 can file agent CLI drift cards in every project again. See the [upgrade notes](docs/quickstart.md#upgrading-to-0750) (Refs #2659).

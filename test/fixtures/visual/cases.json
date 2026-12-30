@@ -12,15 +12,15 @@
       "test/shell.test.ts": "fbdd4dc8c34ac09236bd4f1db6b0045f52d08882"
     },
     "recheckedAgainst": {
-      "version": "0.2.0",
+      "version": "0.4.4",
       "sources": {
-        "src/contract.ts": "532058cc010a56aebdeaa6491049c9ed5d8a60bc",
-        "src/conformance.ts": "023b09082cb07d6c227bf90f9d42f5454f9ed42d",
-        "shell/shell.js": "ac907a15a7eae6d6a047051785c83fa5bf53b509",
+        "src/contract.ts": "ec5c7cc4e7d6d29a676a7f1927392e2af338f999",
+        "src/conformance.ts": "6eb198d5c8c7f7562c0eb14c10b78803a4ab9c5f",
+        "shell/shell.js": "0e9fc73b26f60feb854d4a5f02dd00df5224c33f",
         "src/visual-cases.ts": "391cb0a8b463fb83301f2653f3325edfce4448ca"
       }
     },
-    "scope": "Originally derived from the recorded 0.1.3 shell tests: Mermaid/table/beforeAfter reproduce their payloads; comparison adapts the over-bound clipping example to ten points. These remain extra hub-owned cases, rechecked against 0.2.0, not copies of its canonical VISUAL_CASES. The canonical published cases are imported directly in visual-conformance.test.ts. No renderer/native qualification is claimed."
+    "scope": "Originally derived from the recorded 0.1.3 shell tests: Mermaid/table/beforeAfter reproduce their payloads; comparison adapts the over-bound clipping example to ten points. These remain extra hub-owned cases, rechecked against 0.4.4, not copies of its canonical VISUAL_CASES. The canonical published cases are imported directly in visual-conformance.test.ts. No renderer/native qualification is claimed."
   },
   "valid": [
     { "id": "acon-mermaid", "payload": { "kind": "mermaid", "source": "flowchart LR\n  A[Start] --> B{Ok?}\n  B -->|yes| C[Ship]", "title": "Release flow" } },

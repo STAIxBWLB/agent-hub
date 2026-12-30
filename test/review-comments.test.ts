@@ -9,7 +9,7 @@ import { DeliveryJournal } from "../src/hub/delivery-journal.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { Tasks, type TasksDeps } from "../src/hub/tasks.ts";
 import type { Envelope } from "../src/hub/envelope.ts";
-import type { ReviewAnchor } from "@staix/agent-console/contract";
+import type { ReviewAnchor } from "../src/hub/review-anchor.ts";
 import { reviewCommentFields, reviewCommentIds, reviewCommentBody, parseStoredReviewComment, type ReviewCommentFence, type ReviewCommentPackage } from "../src/hub/review-comments.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";

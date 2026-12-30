@@ -99,7 +99,7 @@ const handlers = Object.freeze({
   permit: permitMessage,
   answer: answerMessage,
   questions: questionsMessage,
-  // #1635: the board's write counter alone, for acon's revision polling. A console-role read of one bare number: no task, title or text, and no board write. An older hub answers an unknown message with ok:false, which the plugin maps to "0" (always fetch).
+  // #1635: the board's write counter alone, for acon's revision polling. A console-role read of one bare number: no task, title or text, and no board write. An older hub answers an unknown message with ok:false, which the plugin turns into a value that never repeats (always fetch).
   board_revision: boardRevision,
   result_seen: resultSeenMessage,
   results: resultsMessage,
