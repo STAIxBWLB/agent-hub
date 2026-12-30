@@ -1416,13 +1416,14 @@ test("#2667 a planner starts the next card during the pause and no cancellation 
   const f = await ownedTasks();
   try {
     const { filed } = await f.tasks.syncAgentDriftCards(driftedAgents(TWO), true);
+    expect(filed).toHaveLength(2);
     const attempted: unknown[] = [], cancel = f.tasks.cancel.bind(f.tasks);
     f.tasks.cancel = (id, by, input) => { attempted.push(id); return cancel(id, by, input); };
     const pause = new Promise<void>(resolve => setImmediate(resolve));
     const attempt = f.tasks.syncAgentDriftCards([], false, new Set(), "other");
     await pause;
     f.board.update(filed[1]!, "claude", "backlog pulled", { state: "proposed", owner: "codex" });
-    expect(await attempt).toEqual({ filed: [], withdrawn: [filed[0]] });
+    expect(await attempt).toEqual({ filed: [], withdrawn: [filed[0]!] });
     expect(attempted).toEqual([filed[0]]);
     expect(f.board.get(filed[1]!)).toMatchObject({ state: "proposed", owner: "codex" });
   } finally { f.done(); }
