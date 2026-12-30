@@ -123,19 +123,19 @@ Change or remove that local key before retrying.
 
 Run `ahub upgrade --to 0.75.0` in the project and verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. The agent-mem and agent-review requirements are the same as for 0.74.0. No configuration change is needed. The [changelog](../CHANGELOG.md#0750) lists every change.
 
+`ahub upgrade` does not update the global CLI or the shared Claude plugin, and the new commands and flags below need the 0.75.0 CLI. Without a Suite installation, run `bun add -g @staix/agent-hub@0.75.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
+
 One change applies on upgrade without new use. Agent CLI drift cards now belong only to the agent-hub source project (#2633). In any other project the hub files none and withdraws the ones nobody has touched before its first version check, without announcing them to planners (#2646). A card that someone started or edited stays open for you to finish or cancel.
 
 Five features need a step from you:
 
 - To add code lookup or review guidance to `AGENTS.md`, run `ahub init --alean --arev --dry-run`, check the plan and apply it with `--yes` ([project instructions](#refresh-project-instructions), #2540). If teammates share the tracked `config.json`, have them all upgrade first.
 - To follow a task's review from one place, use `ahub arev <id> show` and the related commands ([a task and its AREV review](operations.md#a-task-and-its-arev-review), #2255).
-- To have the configured conductor record your review of another peer's task, set `instructed.mode` to `intent` and name the task and its full commit in the conductor's own session (#2252).
+- To have the configured conductor record your review of another peer's task, set `instructed.mode` to `intent`, be the task's assigned reviewer, and give the task, one literal verdict (`approved` or `changes_requested`) and the full commit in the conductor's own managed Claude session. When the review brief requires path coverage, the verdict is refused and the reply gives you the terminal command ([worked instruction](operations.md#claude-plugin-skills), #2252).
 - To get a private receipt when you create a task, add the owner-only `receipt-scope.key` ([private creation receipts](operations.md#private-creation-receipts-2597-1824)). It stays off without that file.
 - To see how each worker would start next, run `ahub roles` (#2589).
 
-`ahub upgrade` does not update the global CLI or the shared Claude plugin. Without a Suite installation, run `bun add -g @staix/agent-hub@0.75.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
-
-Rolling back to 0.74.0 keeps the board readable: this release adds one table, `receipt_rows`, which 0.74.0 does not read, and does not change the hub protocol. If you selected a guide, first remove the whole `tools` key from `.agenthub/config.json` and `.agenthub/config.local.json`: 0.74.0 starts with the key but refuses every settings change and configuration reload as an unknown key. After a rollback the hub can file drift cards in every project again.
+Rolling back to 0.74.0 keeps the board readable: this release adds one table, `receipt_rows`, which 0.74.0 does not read, and does not change the hub protocol. First remove the whole `tools` key from `.agenthub/config.json` and `.agenthub/config.local.json` wherever it appears, even if both guides are off (`--no-alean` and `--no-arev` also write it): 0.74.0 starts with the key but refuses configuration reloads and settings writes that validate those files. Also look up every private receipt whose outcome is unknown with `ahub task receipt-show` before rolling back: a 0.75.0 CLI cannot create or look up receipts through a 0.74.0 daemon, and `ahub arev` is not available there. After a rollback the hub can file drift cards in every project again.
 
 ## Upgrading to 0.74.0
 

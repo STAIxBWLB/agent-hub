@@ -1562,9 +1562,12 @@ A running hub accepts these two guide choices without confirmation or a
 restart, even when Git tracks the shared file.
 
 Version 0.74.0 was the last release without the `tools` key. It starts with
-the key present but refuses every settings change and configuration reload
-as an unknown key. Before rolling back, remove the entire `tools` key
-wherever it appears in `config.json` or `config.local.json`. Teammates on
+the key present but refuses configuration reloads and settings writes that
+validate the configuration files, because the key is unknown to it. A runtime
+change can still take effect: `ahub settings set instructed.mode off` turns
+instructed execution off even though its display copy cannot be saved.
+Before rolling back, remove the entire `tools` key wherever it appears in
+`config.json` or `config.local.json`, even if both guides are off. Teammates on
 0.74.0 or earlier must upgrade before using a shared `config.json` that
 contains the key.
 
@@ -5483,7 +5486,11 @@ the latest published patch of 0.74.x. Both declare `@staix/agent-mem`
 pins agent-mem 0.70.0. Both use protocol 17 with descriptor floor 16 and the same
 MCP tool names. The board gains one table, `receipt_rows`, which 0.74.0 does not
 read, and the configuration gains one key, `tools`. 0.74.0 starts with that key
-but refuses every settings change and configuration reload while it is present.
+but refuses configuration reloads and settings writes that validate the
+configuration files while it is present. A 0.75.0 CLI with a 0.74.0 daemon has
+two limits: `ahub task receipt-propose` and `ahub task receipt-show` need a
+daemon that advertises `private_receipts`, and `ahub arev` is not available.
+Look up every receipt whose outcome is unknown before rolling back.
 The new daemon files agent CLI drift cards only in the agent-hub source project.
 0.74.0 files them in every project again after a rollback. See the
 [upgrade notes](quickstart.md#upgrading-to-0750).
