@@ -40,6 +40,8 @@ interface RunJudgment {
   disposition: RunDisposition;
   /** Whether it may be taken as evidence of a passing run. Only a run that exited 0 under the current identity is admitted. */
   admission: { admitted: boolean; reason?: string };
+  /** The command did not run (a deferral), whatever else is wrong with the receipt: a late or unusable deferral still costs no attempt. */
+  deferred?: true;
   /** Identity fields that differ from the current binding. Names only, never values. */
   changed?: (keyof RunIdentity)[];
   /** Fields that are blank, missing or of the wrong type on some side. Names only. */
@@ -89,13 +91,17 @@ export function judgeRun(input: { preflight?: RunPreflight; completion?: RunComp
   if (preflight.outcome === "mismatch") return completion ? refused("contradictory", "completion-after-mismatch") : refused("prelaunch-mismatch", "mismatch-before-launch");
   if (!completion) return refused("missing", "no-completion");
   const changed = FIELDS.filter(field => completion.identity[field] !== current.identity[field]);
-  if (current.cancelled) return refused("late", "cancelled-before-receipt", changed.length ? { changed } : {});
-  if (changed.length) return refused(changed.some(field => REPLACED_BY.includes(field)) ? "late" : "unusable", "identity-changed", { changed });
+  const nothingRan = isDeferral(completion.execution) ? { deferred: true as const } : {};
+  if (current.cancelled) return refused("late", "cancelled-before-receipt", { ...(changed.length ? { changed } : {}), ...nothingRan });
+  if (changed.length) return refused(changed.some(field => REPLACED_BY.includes(field)) ? "late" : "unusable", "identity-changed", { changed, ...nothingRan });
   return executionJudgment(completion.execution, preflight.run);
 }
 
 /** Exit 75 is a deferral (host admission was busy): the command did not run. */
 const DEFERRED_EXIT = 75;
+
+/** An exit 75 with no stop flag: host admission deferred the command, so it never ran. */
+const isDeferral = (execution: RunExecution | undefined): boolean => !!execution && execution.exit === DEFERRED_EXIT && !execution.cancelled && !execution.timedOut && !execution.interrupted;
 
 /** The disposition and admission of the observed execution alone. */
 function executionJudgment(execution: RunExecution | undefined, run?: string): RunJudgment {
@@ -113,9 +119,9 @@ function executionJudgment(execution: RunExecution | undefined, run?: string): R
 
 /** What a corrective attempt costs: a deferral and a mismatch before launch cost none, a run that started costs one, and an unreadable receipt is unknown. */
 // used-by: test/check-runner-remote.test.ts
-export function attemptCost(disposition: RunDisposition): 0 | 1 | null {
-  if (disposition === "deferred" || disposition === "prelaunch-mismatch") return 0;
-  return disposition === "incomplete" ? null : 1;
+export function attemptCost(judgment: { disposition: RunDisposition; deferred?: boolean }): 0 | 1 | null {
+  if (judgment.deferred || judgment.disposition === "deferred" || judgment.disposition === "prelaunch-mismatch") return 0;
+  return judgment.disposition === "incomplete" ? null : 1;
 }
 
 /** The disposition of one finished check from its observed result alone, for a reader that has no identity. The exit code keeps its meaning: 78 is a command result. */
@@ -124,7 +130,7 @@ export function checkDisposition(result: { code: number | null; timedOut?: boole
 }
 
 /** What a native receipt can say when it is consumed. */
-export interface NativeConsumption { disposition: RunDisposition; admitted: false; reason: "identity-incomplete"; unbound: string[] }
+export interface NativeConsumption { disposition: RunDisposition; deferred?: true; admitted: false; reason: "identity-incomplete"; unbound: string[] }
 const NATIVE_HAS: Partial<Record<keyof RunIdentity, keyof RunReceipt>> = { task: "task", owner: "owner", generation: "generation", head: "sha", tree: "tree", lockfile: "lockfile", image: "image" };
 
 /**
@@ -142,5 +148,6 @@ export function nativeConsumption(receipt: Partial<RunReceipt>): NativeConsumpti
   const started = receipt.status === "finished" || receipt.status === "stale";
   const disposition: RunDisposition = stale ? "late" : !started ? "missing"
     : executionJudgment({ run: "", exit: receipt.exit ?? null, timedOut: !!receipt.timed_out, cancelled: !!receipt.cancelled, interrupted: !!receipt.interrupted }).disposition;
-  return { disposition, admitted: false, reason: "identity-incomplete", unbound: lacks };
+  const nothingRan = receipt.exit === DEFERRED_EXIT && !receipt.cancelled && !receipt.timed_out && !receipt.interrupted && (started || stale);
+  return { disposition, ...(nothingRan && disposition !== "deferred" ? { deferred: true as const } : {}), admitted: false, reason: "identity-incomplete", unbound: lacks };
 }

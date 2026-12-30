@@ -600,10 +600,27 @@ test("a deferral consumes no corrective attempt, and a mismatch before launch is
   const mismatch = judge(undefined, preflight({ outcome: "mismatch" }));
   const ran78 = judge(completion(78));
   expect([deferred.disposition, mismatch.disposition, ran78.disposition]).toEqual(["deferred", "prelaunch-mismatch", "ran"]);
-  expect([attemptCost(deferred.disposition), attemptCost(mismatch.disposition), attemptCost(ran78.disposition)]).toEqual([0, 0, 1]);
+  expect([attemptCost(deferred), attemptCost(mismatch), attemptCost(ran78)]).toEqual([0, 0, 1]);
   for (const result of [deferred, mismatch, ran78]) expect(result.admission.admitted).toBe(false);
   // a completion that follows a deferral contradicts it
   expect(judge(completion(0), preflight({ outcome: "deferred" })).disposition).toBe("contradictory");
+});
+
+test("a deferral costs no attempt even when it arrives late or under another identity, and a stale command that did run keeps its cost", () => {
+  const exit75 = completion(75), exit78 = completion(78);
+  const changes: [string, CurrentBinding][] = [["cancelled", current({ cancelled: true })]];
+  for (const field of Object.keys(IDENTITY) as (keyof RunIdentity)[]) changes.push([field, current({ identity: { ...IDENTITY, [field]: typeof IDENTITY[field] === "number" ? (IDENTITY[field] as number) + 1 : hex("1", 64) } })]);
+  for (const [name, binding] of changes) {
+    const deferral = judge(exit75, preflight(), binding), ran = judge(exit78, preflight(), binding);
+    expect(deferral.admission.admitted, name).toBe(false);
+    expect(["late", "unusable"], name).toContain(deferral.disposition);
+    expect(deferral.deferred, name).toBe(true);
+    expect(attemptCost(deferral), name).toBe(0);
+    expect(ran.deferred, name).toBeUndefined();
+    expect(attemptCost(ran), name).toBe(1);   // a stale receipt of a command that did run keeps its cost
+  }
+  // a deferral that carries a stop flag is not a deferral
+  expect(attemptCost(judge(completion(75, { execution: { run: "run-1", exit: 75, timedOut: false, cancelled: true, interrupted: false } })))).toBe(1);
 });
 
 test("missing, lost, cancelled, timed-out and contradictory results never pass", () => {
@@ -660,7 +677,7 @@ test("environment identity, actual execution and authorization are separate: a s
   expect(otherEnv).toMatchObject({ disposition: "contradictory", admission: { admitted: false, reason: "environment-differs" } });
   expect(otherGrant).toMatchObject({ disposition: "contradictory", admission: { admitted: false, reason: "authorization-differs" } });
   expect(JSON.stringify([otherEnv, otherGrant])).not.toMatch(/env-host-|grant-/);
-  expect(attemptCost(otherEnv.disposition)).toBe(1);
+  expect(attemptCost(otherEnv)).toBe(1);
 });
 
 test("the judgment keeps no raw argument, the digests are stable and one-way, and the input is never mutated", () => {
@@ -681,6 +698,11 @@ test("a stored receipt without identity stays readable and is reported incomplet
   expect(nativeConsumption({})).toMatchObject({ disposition: "missing", admitted: false });
   expect(nativeConsumption({ ...legacy, status: "stale" }).disposition).toBe("late");
   expect(nativeConsumption({ ...legacy, exit: 75 }).disposition).toBe("deferred");
+  // a stale exit-75 receipt is late and still nothing ran: no attempt is charged; a stale command that did run is not marked
+  expect(nativeConsumption({ ...legacy, status: "stale", exit: 75 })).toMatchObject({ disposition: "late", deferred: true });
+  expect(nativeConsumption({ ...legacy, status: "stale", exit: 78 }).deferred).toBeUndefined();
+  expect(nativeConsumption({ ...legacy, status: "stale", exit: 75, cancelled: true }).deferred).toBeUndefined();
+  expect(nativeConsumption({ ...legacy, exit: 75 }).deferred).toBeUndefined();
   expect(nativeConsumption({ ...legacy, exit: 78 }).disposition).toBe("ran");
   expect(nativeConsumption({ ...legacy, exit: 0, cancelled: true }).disposition).toBe("contradictory");
   expect(nativeConsumption({ ...legacy, exit: null, timed_out: true }).disposition).toBe("timed-out");
