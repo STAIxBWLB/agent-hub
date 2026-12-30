@@ -219,12 +219,15 @@ export async function withdrawUntouchedDriftCards(io: { held(): boolean; list():
   const withdrawn: number[] = [];
   let failure: unknown;
   const current = (id: number) => { const row = io.list().find(item => item.id === id); return row && driftCardOf(row) && !closed(row.state) ? row : undefined; };
-  for (const id of io.list().filter(row => driftCardOf(row) && !closed(row.state)).map(row => row.id)) {
+  const ids = io.list().filter(row => driftCardOf(row) && !closed(row.state)).map(row => row.id);
+  for (const id of ids) {
     if (io.held()) break;
     const row = current(id);
     if (!row || !driftCardUntouched(row)) continue;
     try { await io.cancel(id, NOT_SOURCE_REASON); withdrawn.push(id); }
     catch (error) { const now = current(id); if (now && driftCardUntouched(now)) failure ??= error; }
+    // A cancel can settle entirely in microtasks. Let the control socket run before checking holds and rereading the next card.
+    if (id !== ids.at(-1)) await new Promise<void>(resolve => setImmediate(resolve));
   }
   return { filed: [], withdrawn, ...(failure === undefined ? {} : { failure }) };
 }
