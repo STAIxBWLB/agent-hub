@@ -248,7 +248,12 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
     expect(f.output.textContent).toBe(lines.join("\n")); expect(f.notice.textContent).toBe("Lineage read.");
     expect(f.root.all().some(node => node.tag === "img")).toBe(false); expect(f.button("Read lineage").disabled).toBe(false);
     read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor: "c" } })); await turn();
-    expect(f.notice.textContent).toContain("For later pages run ahub lineage show --task 7 in the project directory.");
+    expect(f.notice.textContent).toBe("First lineage page read. For the next page run ahub lineage show --task 7 --cursor c in the project directory.");
+    // The command is there to be pasted into a shell: a cursor outside the CLI's alphabet never reaches it.
+    for (const cursor of ["c; id", "$(id)", "", "x".repeat(513), 7]) {
+      read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor } })); await turn();
+      expect(f.notice.textContent).toBe("First lineage page read. For the next page run ahub lineage show --task 7 in the project directory.");
+    }
     read(f).reply.resolve(reply({ lineage: { state: "unavailable" }, lines: ["Lineage unavailable; check the root reference."] })); await turn();
     expect(f.notice.textContent).toBe("Lineage unavailable for this task."); expect(f.output.textContent).toContain("check the root reference");
     expect(f.effects).toEqual([]);

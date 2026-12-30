@@ -296,7 +296,8 @@ that support non-navigation reads (#1632). The pinned agent-console 0.4.4 admits
 the lineage route and adds no navigation tab for it. The existing Guidance panel
 issues the read: "Read lineage" sends the selected project, its instance and the
 task ID, and shows the provider's lines as text. It needs no creation epoch, reads
-the first page only and points to `ahub lineage show` for later pages. Agent-console
+the first page only and, when more follow, names the `ahub lineage show --cursor`
+command that reads the next page. Agent-console
 0.2.0 loads the same manifest and refuses the route with HTTP 400; the panel shows
 that refusal, like any other failed lineage read, as one line in its status notice
 and never as a blank view. Equivalent admitted views share the same read path.

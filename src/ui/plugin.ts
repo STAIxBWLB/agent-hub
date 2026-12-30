@@ -49,7 +49,7 @@ export interface ConsoleProvider {
   snapshot(input: { after: number; panel: string } & Record<string, unknown>): Promise<Record<string, unknown>>;
   action(input: { action: string; confirmed?: true; fingerprint?: string } & Record<string, unknown>, meta?: ActionMeta): Promise<ActionResult>;
   asset?(input: { id: string }): Promise<{ bytes: Uint8Array; mime: string; name: string } | null>;
-  /** #1635: an opaque change token per scope, so a console polls cheaply. `board` changes on every task-board write across the running projects; a declared panel without a cheap revision answers a value that never repeats, and any other scope is "0". */
+  /** #1635: an opaque change token per scope, so a console polls cheaply. `board` changes on every task-board write across the running projects; any other declared panel, and a declared read that is not a panel (`lineage`, `inbox`, `space`), answers a value that never repeats; an undeclared scope is "0". */
   revision?(scopes: string[]): Promise<Record<string, string>>;
   close?(): Promise<void>;
 }
