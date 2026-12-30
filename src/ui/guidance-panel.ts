@@ -156,9 +156,9 @@ export default (host) => {
         return;
       }
       output.textContent = result.lines.join('\n');
-      // The hub signs the cursor for the same root and default bounds this command uses. It is shown for pasting into a shell, so only the CLI's own cursor alphabet is.
+      // The hub signs the cursor for the same root and default bounds this command uses. It is shown for pasting into a shell, so only a value the CLI accepts is: its cursor alphabet, and no leading --, which it reads as a flag.
       // Without a usable cursor no command reads the next page, so none is named.
-      const page = result.lineage.cursor, more = typeof page === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(page)
+      const page = result.lineage.cursor, more = typeof page === 'string' && /^(?!--)[A-Za-z0-9_-]{1,512}$/.test(page)
         ? 'For the next page run ' + show + ' --cursor ' + page + ' in the project directory.' : 'More pages follow, but their cursor is not usable. Read lineage again.';
       state(result.lineage.state !== 'available' ? 'Lineage unavailable for this task.'
         : result.lineage.truncated ? 'First lineage page read. ' + more : 'Lineage read.');

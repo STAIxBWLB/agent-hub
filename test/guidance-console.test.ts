@@ -253,8 +253,9 @@ describe("actual generated Guidance panel: lineage read (#1632)", () => {
     // The CLI parses the named command into the same task and default bounds, so the hub accepts the cursor.
     const [, command] = /run ahub lineage (.+) in the project directory/.exec(f.notice.textContent)!;
     expect(parseLineageCommand(command!.split(" "))).toEqual({ op: "show", json: false, taskId: 7, cursor: "c" });
-    // It is there to be pasted into a shell: a cursor outside the CLI's alphabet names no command at all.
-    for (const cursor of ["c; id", "$(id)", "", "x".repeat(513), 7, undefined]) {
+    // It is there to be pasted into a shell: a cursor the CLI refuses names no command at all.
+    expect(() => parseLineageCommand(["show", "--task", "7", "--cursor", "--abc"])).toThrow();
+    for (const cursor of ["--abc", "c; id", "$(id)", "", "x".repeat(513), 7, undefined]) {
       read(f).reply.resolve(reply({ lineage: { state: "available", truncated: true, cursor } })); await turn();
       expect(f.notice.textContent).toBe("First lineage page read. More pages follow, but their cursor is not usable. Read lineage again.");
     }
