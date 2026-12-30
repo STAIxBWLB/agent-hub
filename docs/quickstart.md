@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.74.0
+bun add -g github:STAIxBWLB/agent-hub#v0.75.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -118,6 +118,24 @@ one guide. These settings leave tool installation to each developer.
 If a guide flag conflicts with the corresponding `tools.alean.enabled` or
 `tools.arev.enabled` in `.agenthub/config.local.json`, even the preview stops.
 Change or remove that local key before retrying.
+
+## Upgrading to 0.75.0
+
+Run `ahub upgrade --to 0.75.0` in the project and verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. The agent-mem and agent-review requirements are the same as for 0.74.0. No configuration change is needed. The [changelog](../CHANGELOG.md#0750) lists every change.
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin, and the new commands and flags below need the 0.75.0 CLI. Without a Suite installation, run `bun add -g @staix/agent-hub@0.75.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
+
+One change applies on upgrade without new use. Agent CLI drift cards now belong only to the agent-hub source project (#2633). In any other project the hub files none and withdraws the ones nobody has touched before its first version check, without announcing them to planners (#2646). A card that someone started or edited stays open for you to finish or cancel.
+
+Five features need a step from you:
+
+- To add code lookup or review guidance to `AGENTS.md`, run `ahub init --alean --arev --dry-run`, check the plan and apply it with `--yes` ([project instructions](#refresh-project-instructions), #2540). If teammates share the tracked `config.json`, have them all upgrade first.
+- To follow a task's review from one place, use `ahub arev <id> show` and the related commands ([a task and its AREV review](operations.md#a-task-and-its-arev-review), #2255).
+- To have the configured conductor record your review of another peer's task, set `instructed.mode` to `intent`, be the task's assigned reviewer, and give the task, one literal verdict (`approved` or `changes_requested`) and the full commit in the conductor's own managed Claude session. When the review brief requires path coverage, the verdict is refused and the reply gives you the terminal command ([worked instruction](operations.md#claude-plugin-skills), #2252).
+- To get a private receipt when you create a task, add the owner-only `receipt-scope.key` ([private creation receipts](operations.md#private-creation-receipts-2597-1824)). It stays off without that file.
+- To see how each worker would start next, run `ahub roles` (#2589).
+
+Rolling back to 0.74.0 keeps the board readable: this release adds one table, `receipt_rows`, which 0.74.0 does not read, and does not change the hub protocol. First remove the whole `tools` key from `.agenthub/config.json` and `.agenthub/config.local.json` wherever it appears, even if both guides are off (`--no-alean` and `--no-arev` also write it): 0.74.0 starts with the key but refuses configuration reloads and settings writes that validate those files. Also look up every private receipt whose outcome is unknown with `ahub task receipt-show` before rolling back: a 0.75.0 CLI cannot create or look up receipts through a 0.74.0 daemon, and `ahub arev` is not available there. Do not have the conductor record your reviews while a 0.74.0 daemon runs: it records the verdict under your name and can accept an approval when the PR's current head cannot be read. Run `ahub review` in your own terminal instead, after checking the PR's current commit. `ahub roles --json` still answers but leaves out each peer's `worker` data. After a rollback the hub can file drift cards in every project again.
 
 ## Upgrading to 0.74.0
 
@@ -699,7 +717,7 @@ The restarted Claude planner gets the release-train tools (`hub_release_new`, `h
 
 Jcode accepts the 0.98.0 to below 1.1.0 compatibility line and [exact 1.5.0](verification/2026-12-10-jcode-1.5.0-followup.md). `ahub doctor` flags a version outside these gates unless you have trusted it locally (#529). Every owned jcode process runs with `JCODE_NO_TELEMETRY=1`.
 
-Since 0.12.37 the hub opens a split memory home through its shards (#534); the current exact `@staix/agent-mem` pin is in `package.json`. Before anyone runs `amem migrate --shards` on a memory home, every hub using that home must run 0.12.37 or later: an older hub does not see the split and keeps writing the old layout. `ahub memory profile-check` is split-aware and compares each hub with its own project's shard (#536). See [memory profiles and rollout](memory.md#selected-memory-profile).
+Since 0.12.37 the hub opens a split memory home through its shards (#534); the supported `@staix/agent-mem` range is in `package.json`. Before anyone runs `amem migrate --shards` on a memory home, every hub using that home must run 0.12.37 or later: an older hub does not see the split and keeps writing the old layout. `ahub memory profile-check` is split-aware and compares each hub with its own project's shard (#536). See [memory profiles and rollout](memory.md#selected-memory-profile).
 
 From 0.12.30 or earlier, existing Jcode project MCP entries need one refresh before conductor or dashboard starts. Once per project, the person runs:
 

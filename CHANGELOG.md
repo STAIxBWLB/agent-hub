@@ -3,6 +3,10 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+
+## 0.75.0
+
+- Release N-1 for 0.75.x is published 0.74.0. Both declare agent-mem `>=0.70.0 <1.0.0` and agent-review `>=0.37.0 <1.0.0`, use protocol 17 with descriptor floor 16 and have the same MCP tool names. The board gains one table, `receipt_rows`, which 0.74.0 does not read. Configuration gains one key, `tools`. 0.74.0 starts with that key present but refuses configuration reloads and settings writes that validate the configuration files, so remove it before rolling back, even if both guides are off. A 0.75.0 CLI with a 0.74.0 daemon has two limits: `ahub task receipt-propose` and `ahub task receipt-show` need a daemon that advertises `private_receipts`, and `ahub arev` is not available. A 0.74.0 daemon records an instructed review verdict under the person instead of the conductor and can accept an approval when the PR's current head cannot be read, so record reviews in your own terminal until a 0.75.0 daemon runs again. Its `ahub roles --json` answer has no `worker` data. Look up every receipt whose outcome is unknown before rolling back. After a rollback, 0.74.0 can file agent CLI drift cards in every project again. See the [upgrade notes](docs/quickstart.md#upgrading-to-0750) (Refs #2659).
 - The hub can answer requests at startup while it withdraws old agent CLI drift cards, so a long backlog no longer blocks peer connections for the whole batch (Refs #2667).
 - The review brief and the quality check no longer show `alean delta unknown` when the provider adds fields to its `lean.delta/v1` answer: every listed field is still required and checked, and unfamiliar ones are ignored (#2660).
 - `ahub arev` shows the review for a filed task, requests a counted run and applies the existing result. In a managed Claude conductor session the person can confirm one exact finding acceptance or stop decision. The normal approval and readiness checks still apply (Refs #2255).
@@ -10,18 +14,15 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Agent CLI drift cards are filed only in the agent-hub source project. Other projects get none, and the untouched ones they already have are withdrawn on the next daily check (#2633).
 - Private creation receipts accept a detail of 8000 characters in any script: the request limit is 64 KiB of UTF-8 instead of 16 KiB, and a request over it gets its own message that names the limit and echoes nothing. The key example in the operations guide now runs in a subshell and leaves your shell as it was (Refs #2597).
 - Release authorization checks document paths in batches and reports whether the checker timed out, crashed or returned unreadable evidence. A second consent check now shows the guard's reason when the hub cannot be reached (Refs #2570).
-
 - Optional private creation receipts for an explicit-class proposal: `ahub task receipt-propose` creates the task and prints a receipt bound to your commitment, and `ahub task receipt-show` looks it up. It is off unless the project has an owner-only `receipt-scope.key`, needs the PII screen on and the built-in development profile, and is confirmed on your terminal (Refs #2597).
 - `ahub roles` previews each worker's current session, push readiness and next-start frontend and watch pane without changing how peers start (Refs #2589).
-
 - In intent mode, the configured conductor can record your review of another peer's task at the full commit you name. The task history identifies the conductor. A changed or unreadable PR head blocks the verdict (#2252).
 - In enforce mode, if the hub cannot build the review brief for an instructed approval, it explains why, confirms that the instruction was spent without recording a verdict, and shows the terminal command for the same commit (Refs #2252).
 - CI now reports which documentation changes and repeated checks might qualify for a smaller run. This measurement leaves all required checks unchanged (#2624).
 - The compatibility publisher checks one newer PR per omitted member, reports missing members and manual edits in the tracker, and keeps the tracker current when a live PR list request fails. Preparation identifies source comparison failures separately (Refs #2473).
 - CLI verification now opens a draft when only source review remains. Reviewers can compare exact artifacts locally and commit their verdicts. Required checks validate the record and the publisher preserves review commits (Refs #2473).
 - The compatibility publisher opens one PR for the ids of one CLI release that all qualify, with one row change and one receipt per id. An id that failed or did not run keeps its row and is listed with its cause. Existing single-id bot PRs are still read and superseded (Refs #2473).
-
-- `ahub init` can add alean code lookup and arev review instructions to `AGENTS.md` independently. Both default to off. Use `--alean` or `--arev` on existing projects. A conflicting local choice stops init before it writes. Version 0.74.0 was the last release without the `tools` key. It and earlier releases reject files containing that key, so remove it from `config.json` and `config.local.json` before rolling back (Refs #2540).
+- `ahub init` can add alean code lookup and arev review instructions to `AGENTS.md` independently. Both default to off. Use `--alean` or `--arev` on existing projects. A conflicting local choice stops init before it writes. 0.74.0 and earlier releases do not know the `tools` key, so remove it from `config.json` and `config.local.json` before rolling back (Refs #2540).
 
 ## 0.74.0
 

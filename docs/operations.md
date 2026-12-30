@@ -1561,11 +1561,15 @@ them in `AGENTS.md` before retrying.
 A running hub accepts these two guide choices without confirmation or a
 restart, even when Git tracks the shared file.
 
-Version 0.74.0 was the last release without the `tools` key. That version
-and earlier releases reject configuration files containing it. Before
-rolling back, remove the entire `tools` key wherever it appears in
-`config.json` or `config.local.json`. Teammates on those releases must
-upgrade before using a shared `config.json` that contains the key.
+Version 0.74.0 was the last release without the `tools` key. It starts with
+the key present but refuses configuration reloads and settings writes that
+validate the configuration files, because the key is unknown to it. A runtime
+change can still take effect: `ahub settings set instructed.mode off` turns
+instructed execution off even though its display copy cannot be saved.
+Before rolling back, remove the entire `tools` key wherever it appears in
+`config.json` or `config.local.json`, even if both guides are off. Teammates on
+0.74.0 or earlier must upgrade before using a shared `config.json` that
+contains the key.
 
 If you explicitly enable a missing tool, init keeps the choice and prints its
 `asuite install` command. It never installs a tool or registers an MCP server.
@@ -5469,14 +5473,35 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.74.0 | 2026-12-27 |
+| 17 | v0.26.0 | 2026-11-01 | v0.75.0 | 2026-12-30 |
 
-Through 2026-12-27, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2026-12-30, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.74.x, N-1 is 0.73.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.75.x, N-1 is 0.74.0,
+the latest published patch of 0.74.x. Both declare `@staix/agent-mem`
+`>=0.70.0 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`, and the fixture
+pins agent-mem 0.70.0. Both use protocol 17 with descriptor floor 16 and the same
+MCP tool names. The board gains one table, `receipt_rows`, which 0.74.0 does not
+read, and the configuration gains one key, `tools`. 0.74.0 starts with that key
+but refuses configuration reloads and settings writes that validate the
+configuration files while it is present. A 0.75.0 CLI with a 0.74.0 daemon has
+two limits: `ahub task receipt-propose` and `ahub task receipt-show` need a
+daemon that advertises `private_receipts`, and `ahub arev` is not available.
+Naming the conductor on an instructed review verdict, and refusing the verdict
+when the PR's current head cannot be read, both need a 0.75.0 daemon. 0.74.0
+records the verdict under the person and can accept an approval without that
+read. After a rollback, record reviews with `ahub review` in your own terminal
+until a 0.75.0 daemon runs again. Peers in `ahub roles --json` have no `worker`
+field from a 0.74.0 daemon: the preview is missing, not negative.
+Look up every receipt whose outcome is unknown before rolling back.
+The new daemon files agent CLI drift cards only in the agent-hub source project.
+0.74.0 files them in every project again after a rollback. See the
+[upgrade notes](quickstart.md#upgrading-to-0750).
+
+For 0.74.x, N-1 is 0.73.0,
 the latest published patch of 0.73.x. 0.74.x declares `@staix/agent-mem`
 `>=0.70.0 <1.0.0`. 0.73.x declares `>=0.68.2 <1.0.0`, and its fixture pins 0.68.2.
 Both declare `@staix/agent-review` `>=0.37.0 <1.0.0` and use protocol 17 with
