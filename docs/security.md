@@ -764,7 +764,7 @@ public task (`review_blob`).
   works, the open turn's start time. No envelope body, task detail, approval title, reason, path
   or symbol reaches it, a PII task never joins a link, and the scene is trimmed to
   acon's caps. `test/acon-plugin.test.ts` pins this with a marker fixture.
-- **Board revision.** The provider's `revision(scopes)` (#1635) sends the console-role `board_revision` control message, which any other role is refused, and gets back the board's write counter as one bare number. The `board` scope folds those counters into a short opaque value; no task text, id or title goes into it, at most 20 scopes of at most 200 characters are read, and an unknown counter makes the value a random one that never repeats, so the console fetches instead of trusting it. A declared panel without a cheap counter answers the same way; only an undeclared scope answers a fixed `0`.
+- **Board revision.** The provider's `revision(scopes)` (#1635) sends the console-role `board_revision` control message, which any other role is refused, and gets back the board's write counter as one bare number. The `board` scope digests those counters and the project listing the Board poll itself returns (state, peers and task counts, no task text or title) into a short opaque value, so only the digest leaves; at most 20 scopes of at most 200 characters are read, and an unknown counter makes the value a random one that never repeats, so the console fetches instead of trusting it. A declared panel or read (`lineage`, `inbox` and `space` included) without a cheap counter answers the same way; only a scope the console would refuse to read answers a fixed `0`.
 
 ## Peer roster authority
 

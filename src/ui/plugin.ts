@@ -609,19 +609,23 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
       }
     },
     async revision(scopes) {
-      const out: Record<string, string> = {};
+      // No prototype: a scope named `__proto__` must come back as a key of its own, or the console refuses the whole answer.
+      const out: Record<string, string> = Object.create(null);
+      const { panels, capabilities } = plugin.manifest;
+      const declared = new Set([...panels.map((panel) => panel.id), ...(capabilities?.reads ?? []), ...(capabilities?.inbox ? ["inbox"] : []), ...(capabilities?.space ? ["space"] : [])]);
       for (const scope of scopes.slice(0, REVISION_MAX_SCOPES)) {
         const key = typeof scope === "string" ? scope.slice(0, 200) : "";
-        // The shell compares values for equality only: a repeated "0" means "unchanged" and skips its fetch. So "0" is for scopes this plugin does not declare,
-        // and a declared panel whose state has no cheap counter gets a value that never repeats.
-        out[key] = plugin.manifest.panels.some((panel) => panel.id === key) ? `uncached:${randomUUID()}` : "0";
+        // The shell compares values for equality only: a repeated "0" means "unchanged" and skips its fetch. So "0" is for scopes the console would refuse to read,
+        // and a declared panel or read whose state has no cheap counter gets a value that never repeats.
+        out[key] = declared.has(key) ? `uncached:${randomUUID()}` : "0";
         if (key !== "board") continue;
-        const projects = await running();
-        // A bare number per running project from the cheap console-role `board_revision` read, never the board snapshot. Only ids and numbers are folded, never a title or any task text.
+        // The console's own Board poll names no project, so it gets the listing: every project's state, peers and task counts. Those rows are folded whole,
+        // with one bare number per running project from the cheap console-role `board_revision` read, never the board snapshot. Only a digest leaves.
         // One unknown counter (an older hub, a failed read, a project that vanished), or no running project, keeps the value that never repeats: the console fetches, instead of believing the board never changes.
-        const counters = await Promise.all(projects.map(async (project) => ({ project, counter: await boardRevision({ projectId: project.id, instanceId: project.instanceId }) })));
+        const rows = (await list() as { projects: ProjectRow[] }).projects;
+        const counters = await Promise.all(rows.filter((row) => row.state === "running" && row.instanceId).map(async (row) => ({ id: row.id, counter: await boardRevision({ projectId: row.id, instanceId: row.instanceId }) })));
         if (counters.length && counters.every(({ counter }) => counter !== undefined))
-          out[key] = createHash("sha256").update(counters.map(({ project, counter }) => `${project.id}:${project.instanceId}:${counter}`).sort().join("|")).digest("hex").slice(0, 32);
+          out[key] = createHash("sha256").update(JSON.stringify([rows, counters])).digest("hex").slice(0, 32);
       }
       return out;
     },

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import plugin, { createProvider } from "../src/ui/plugin.ts";
 import { DASHBOARD_VIEWS, renderDashboard } from "../src/hub/ui.ts";
+import type { ConsoleProvider } from "@staix/agent-console/contract";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
 import { PROTOCOL } from "../src/hub/control-client.ts";
 import { renderExecutionLineage, validateLineageReply } from "../src/cli/lineage.ts";
@@ -19,8 +20,8 @@ const page = { state: "available" as const, nodes: [{ ref: task, state: "in_prog
   edges: [{ from: task, to: attempt, relation: "attempted" as const, strength: "host-observed" as const }], truncated: false };
 
 const dirs: string[] = [];
-const servers: { stop(force?: boolean): void }[] = [];
-afterEach(() => { for (const s of servers.splice(0)) s.stop(true); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const servers: { stop(force?: boolean): unknown }[] = [];
+afterEach(async () => { for (const s of servers.splice(0).reverse()) await s.stop(true); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), "ahub-lineage-console-")); dirs.push(home);
@@ -35,6 +36,7 @@ function fixture() {
       if (m.t === "hello") { hellos.push(m); return void ws.send(JSON.stringify({ rid: m.rid, t: "welcome", cwd: project.root, projectId: project.id, instanceId: "i1" })); }
       if (m.t === "lineage_show") { requests.push(m); return void ws.send(JSON.stringify({ rid: m.rid, ...reply })); }
       if (m.t === "ui_action") { actions.push(m.action); return void ws.send(JSON.stringify({ rid: m.rid, ok: true })); }
+      if (m.t === "board_revision") return void ws.send(JSON.stringify({ rid: m.rid, ok: true, boardRevision: 3 }));
       return void ws.send(JSON.stringify({ rid: m.rid, ok: true, cursor: 1, peers: {}, permissions: [], tasks: [], events: [] }));
     },
   } });
@@ -167,16 +169,18 @@ async function openConsole(specifier: string) {
       },
     };
   };
-  return { version, plugins, start };
+  /** The real manifest and routes over a scripted hub; the provider the loader opened is closed first. */
+  const script = async (provider: ConsoleProvider) => { await plugins[0].provider.close?.(); plugins[0].provider = provider; };
+  return { version, plugins, start, script };
 }
 const LINEAGE = { panel: "lineage", projectId: "p1", instanceId: "i1", taskId: 7 };
 
 test("acon 0.4.4 admits the lineage read and serves the provider's lineage page, with no lineage tab (#1632)", async () => {
-  const { version, plugins, start } = await openConsole("@staix/agent-console");
+  const { version, plugins, start, script } = await openConsole("@staix/agent-console");
   expect(version).toBe("0.4.4");
   expect(plugins[0]?.status).toBe("ready");
   const scripted = fixture();
-  plugins[0].provider = scripted.provider; // the real manifest and routes over a scripted hub
+  await script(scripted.provider);
   const acon = await start();
   const reply = await acon.post("/p/ahub/snapshot", LINEAGE);
   expect(reply.status).toBe(200);
@@ -189,29 +193,37 @@ test("acon 0.4.4 admits the lineage read and serves the provider's lineage page,
 });
 
 test("acon 0.4.4 skips a panel fetch on a repeated revision, \"0\" included, so a declared panel without one never repeats (#1635)", async () => {
-  const { plugins, start } = await openConsole("@staix/agent-console");
-  plugins[0].provider = fixture().provider;
+  const { start, script } = await openConsole("@staix/agent-console");
+  await script(fixture().provider);
   const acon = await start();
   const source = await acon.pollSource();
   const polls = async (panel: string, revision?: string) => {
     let snapshots = 0;
+    const revisions: { status: number; data: any }[] = [];
     const state = { instance: {}, banner: { hidden: true }, gen: 0, cursor: 0, next: 0, version: "", lastSig: "", lastFullAt: 0, snapListeners: [] };
     const context = {
       state: { route: { area: "tool", tool: "ahub", panel, params: {} }, panels: new Map([["ahub", state]]) },
       document: { visibilityState: "visible" }, toolById: () => ({ title: "agent-hub", capabilities: plugin.manifest.capabilities }),
       adaptivePollMs: () => 0, safe: () => {}, queueMicrotask,
       post: async (path: string, body: unknown, headers?: Record<string, string>) => {
-        if (path.endsWith("/revision")) return revision === undefined ? await acon.post(path, body) : { status: 200, data: { [panel]: revision } };
+        if (path.endsWith("/revision")) { revisions.push(revision === undefined ? await acon.post(path, body) : { status: 200, data: { [panel]: revision } }); return revisions.at(-1)!; }
         snapshots++;
         return await acon.post(path, body, headers);
       },
     };
     for (let i = 0; i < 2; i++) { state.next = 0; await runInNewContext(source + "\npollPanel()", context); }
     expect(state.lastSig).not.toBe("");
-    return snapshots;
+    return { snapshots, revisions };
   };
-  expect(await polls("settings", "0")).toBe(1); // the shell has no special "0": answering it would freeze the panel for up to 60 s
-  expect(await polls("settings")).toBe(2);
+  expect((await polls("settings", "0")).snapshots).toBe(1); // the shell has no special "0": answering it would freeze the panel for up to 60 s
+  for (const [panel, fetches] of [["settings", 2], ["board", 1]] as const) {
+    const real = await polls(panel); // the plugin's own answers over the console's real revision route
+    expect(real.snapshots).toBe(fetches);
+    expect(real.revisions.map((answer) => answer.status)).toEqual([200, 200]);
+    const values = real.revisions.map((answer) => answer.data[panel]);
+    expect(values.every((value) => typeof value === "string" && value !== "0")).toBe(true);
+    expect(new Set(values).size).toBe(fetches);
+  }
 });
 
 test("acon 0.2.0 still loads the manifest and renders its lineage route refusal (#1632)", async () => {

@@ -22,11 +22,11 @@ const PERMISSION = { t: "permission", id: "perm-1", peer: "kimi", title: "execut
   options: [{ optionId: "yes", kind: "allow_once", name: "Allow" }, { optionId: "no", kind: "reject_once", name: "Deny" }] };
 
 function fixture(o: { stallSnapshots?: boolean; spaceBudgetMs?: number; features?: readonly string[]; stallReview?: boolean; forwardTimeoutMs?: (action:string, nominalMs:number)=>number; olderHub?: boolean } = {}) {
-  const board = { revision: 3 }, boardReads: Record<string, unknown>[] = [];
+  const board = { revision: 3 }, peers: Record<string, unknown> = { codex: { state: "idle" } }, boardReads: Record<string, unknown>[] = [];
   const home = mkdtempSync(join(tmpdir(), "ahub-acon-")); dirs.push(home);
   const project: ProjectRecord = { id: "p1", root: "/tmp/acon-project", stateDir: join(home, "state"), basePort: 4700, instanceId: "i1", pid: 42 };
   const registry = { get: (id: string) => id === project.id ? project : undefined, list: () => [project], close() {} } as any;
-  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: "running", status: { instanceId: "i1", peers: {} } }), startProject: async () => ({}), stopProject: async () => {} };
+  const lifecycle: Lifecycle = { inspectProject: async () => ({ state: "running", status: { instanceId: "i1", peers } }), startProject: async () => ({}), stopProject: async () => {} };
   const controls: Record<string, unknown>[] = [];
   const actions: Record<string, unknown>[] = [], snapshots: Record<string, unknown>[] = [];
   let permissions = [PERMISSION];
@@ -49,7 +49,7 @@ function fixture(o: { stallSnapshots?: boolean; spaceBudgetMs?: number; features
   writeFileSync(join(project.stateDir, "status.json"), JSON.stringify({ pid: process.pid, controlPort: hub.port, protocol: PROTOCOL, cwd: project.root, projectId: project.id, instanceId: "i1" }));
   writeFileSync(join(project.stateDir, "control-token"), "scripted-token");
   const provider = createProvider({ home, registry, lifecycle, features: o.features, forwardTimeoutMs:o.forwardTimeoutMs, ...(o.spaceBudgetMs ? { spaceBudgetMs: o.spaceBudgetMs } : {}) });
-  return { home, provider, actions, snapshots, controls, board, boardReads };
+  return { home, provider, actions, snapshots, controls, board, peers, boardReads };
 }
 
 describe("acon plugin manifest", () => {
@@ -61,17 +61,31 @@ describe("acon plugin manifest", () => {
 });
 
 describe("acon plugin provider (D1)", () => {
-  test("revision('board') changes on a board write and is stable without one, other scopes are 0 (#1635 AC2)", async () => {
+  test("revision('board') changes on a board write and is stable without one, an undeclared scope is 0 (#1635 AC2)", async () => {
     const { provider, board } = fixture();
     const first = await provider.revision!(["board", "inbox", "nope"]);
     const again = await provider.revision!(["board"]);
     expect(again.board).toBe(first.board);
     expect(first.board).not.toBe("0");
     expect(first.board!.length).toBeLessThanOrEqual(200);
-    expect(first.inbox).toBe("0");
     expect(first.nope).toBe("0");
     board.revision++; // a task-board write bumps the hub's counter
     expect((await provider.revision!(["board"])).board).not.toBe(first.board);
+  });
+  test("revision('board') changes whenever the Board poll's own answer changes, with no board write (#1635)", async () => {
+    const { provider, peers } = fixture();
+    const read = async () => ({ poll: JSON.stringify(await provider.snapshot({ after: 0, panel: "board" })), value: (await provider.revision!(["board"])).board });
+    const idle = await read();
+    expect(await read()).toEqual(idle);
+    peers.codex = { state: "busy" };
+    const busy = await read();
+    expect(busy.poll).not.toBe(idle.poll);
+    expect(busy.value).not.toBe(idle.value);
+  });
+  test("revision() answers every scope it is asked for as a key of its own, `__proto__` included (#1635)", async () => {
+    const out = await fixture().provider.revision!(["board", "__proto__", "constructor"]);
+    expect(Object.keys(out).sort()).toEqual(["__proto__", "board", "constructor"]);
+    expect(Object.values(out).every((value) => typeof value === "string")).toBe(true);
   });
   test("revision() answers at most 20 scopes and cuts each key to 200 characters (#1635)", async () => {
     const { provider } = fixture();
@@ -98,10 +112,10 @@ describe("acon plugin provider (D1)", () => {
     const stalled = fixture({ stallSnapshots: true });
     expect((await stalled.provider.snapshot({ after: 0, panel: "board" })).ok).toBe(true); // a console without the revision route keeps working (AC3)
   });
-  test("the manifest declares revision, and a declared panel without a cheap revision never repeats a value (#1635)", async () => {
+  test("the manifest declares revision, and a declared panel or read without a cheap revision never repeats a value (#1635)", async () => {
     expect(plugin.manifest.capabilities).toMatchObject({ revision: true });
     const { provider } = fixture();
-    const scopes = plugin.manifest.panels.map((panel) => panel.id).filter((id) => id !== "board");
+    const scopes = [...plugin.manifest.panels.map((panel) => panel.id).filter((id) => id !== "board"), ...plugin.manifest.capabilities!.reads!, "inbox", "space"];
     const first = await provider.revision!(scopes), again = await provider.revision!(scopes);
     for (const scope of scopes) { expect(first[scope]).not.toBe("0"); expect(again[scope], scope).not.toBe(first[scope]); }
   });
