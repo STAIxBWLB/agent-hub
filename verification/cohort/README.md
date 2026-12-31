@@ -64,11 +64,15 @@ This check is separate from graph reachability and implementation replay.
 Use a disposable remote container with Temurin 17.0.9+9 and the
 [tla2tools 1.7.4 jar](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar)
 (TLC2 2.19, revision 5a47802). From the repository root with the jar
-in the container's temporary directory, run the following commands.
+in the container's temporary directory, run the following commands. Run
+TLC outside the checkout because a failed invariant leaves state files
+that would change the test selection for `scripts/check.sh --changed`.
 
 ```sh
 set -eu
-cd verification/cohort
+scratch=$(mktemp -d)
+cp verification/cohort/Cohort.tla verification/cohort/Cohort.cfg verification/cohort/MissingTree.cfg "$scratch/"
+cd "$scratch"
 echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  /tmp/tla2tools.jar" | sha256sum -c -
 java -version
 tlc() {
@@ -76,9 +80,9 @@ tlc() {
 }
 tlc Cohort.cfg
 rc=0
-tlc MissingTree.cfg > /tmp/control.log 2>&1 || rc=$?
+tlc MissingTree.cfg > control.log 2>&1 || rc=$?
 test "$rc" -eq 12
-grep -F "Invariant AcceptedTarget is violated" /tmp/control.log
+grep -F "Invariant AcceptedTarget is violated" control.log
 ```
 
 The full predicate passed with 384 generated, 192 distinct and zero queued.
