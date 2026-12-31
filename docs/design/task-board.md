@@ -414,6 +414,19 @@ Skill telemetry (#1732 T2b) shares the SQLite ledger. At the start of an attribu
 
 The read signals are completed Codex commands with a typed read action, paired Claude and agy tool hooks, and successful local reads where the bundled skill source is in the worker's project. Only an exact `<root>/<id>/SKILL.md` from the snapshot qualifies. The hub hashes at most 4 MiB per manifest. It checks that the digest agrees across hook phases or with the bytes read locally. Command text and agent prose supply no evidence. Private observations store counts only. [Events](../events.md) and [research](../research.md) explain the public projections.
 
+### Cohort confirmation (#2506)
+
+Consider two tasks with different owners in a silent cohort. The last owner to
+call done receives an integration request. A later confirmation requires the same
+owner generation, cohort revision and tree, current facts and a stopped peer.
+Handing the integrating task to a new owner starts a new request budget. If the
+third request still cannot be confirmed, the hub records an unresolved outcome.
+A successful check still has to match the confirmed tree.
+
+The [bounded replay](../../verification/cohort/README.md) checks this interval
+against `Cohorts.completion` and tests `holds` separately. It makes no claim
+about progress or other cohort sizes.
+
 ## Startup memory settlement (#1445)
 
 The host pages agent-mem's outstanding task keys for the bound project. Each candidate must match a current approved task's full key, pass the current privacy policy, and still have an entry and no visible settlement. Legacy settlements count. The host checks that the memory profile is current before each page and each repair. A discovery refusal falls back to the approved-task point checks for that startup. A repair joins the settlement queue and is drained inside the startup walk rather than waiting for the queue's own wake, because startup is not the control loop and a memory read must not see an unsettled board; the queue's attempt rechecks the profile fence, and a key the store refuses there stays with its bounded attempts (#2371). Writes behind the page cursor are eligible at the next startup.
