@@ -213,7 +213,7 @@ export function replayAttempts(preview: AttemptPreview, replay: AttemptReplay) {
   const tokens = attempts.reduce<number | null>((sum, row) =>
     sum === null || row.tokens === null ? null : count(sum + row.tokens), 0);
   const required = criteria.size;
-  const parent = selected.length !== required ? "open" : required === 1 ? "passed"
+  const parent = selected.length !== required ? "open" : required === 1 && !input.full ? "passed"
     : recombination(input, replay.combined, selected.map(id => results.get(id)!), verified);
   return { attempts, tokens, ties, noWinner, selected, parent };
 }

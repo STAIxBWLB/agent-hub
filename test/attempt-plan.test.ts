@@ -127,6 +127,30 @@ test("blocked steps never win and missing token data is not inferred from a pass
   expect(report.tokens).toBeNull();
 });
 
+for (const shape of ["single", "repair", "race"] as const) test(shape + " with one criterion honors a declared full check", () => {
+  const plan = shape === "race" ? race() : input({ shape, arms: [{ ...arm(2, "AC1"), witness: shape === "repair" ? witness : undefined }] });
+  const full = { ...check, attempt: 3, criterion: "parent", matrix: ["boundary"] };
+  const preview = previewAttempts({ ...plan, full });
+  const choice = { activeRevision: 3, results: plan.arms.map(a => result(a.attempt)), select: [2] };
+  const combined: NonNullable<AttemptReplay["combined"]> = {
+    parts: [{ attempt: 2, ...candidate(2) }],
+    cohort: { id: 1, revision: 1, silent: true, members: new Map(), intents: new Map(), held: new Set(),
+      integration: { task: binding.task, owner: "pi", gen: binding.ownerGeneration, revision: 1,
+        tree: candidate(3).tree, at: 1, requests: 1, confirmed: true } },
+    result: { ...result(3, "parent"), observation: { ...pass(key(3, "parent")), cases: { boundary: "passed" } } },
+  };
+  const evaluate = (change: Partial<typeof combined>) => replayAttempts(preview, { ...choice, combined: { ...combined, ...change } });
+  const failed = evaluate({ result: { ...combined.result, observation: { ...failure, key: key(3, "parent") } } });
+  expect(failed.attempts.at(-1)?.outcome).toBe("failed");
+  expect(failed.parent).toBe("failed");
+  expect(replayAttempts(preview, choice).parent).toBe("missing");
+  expect(evaluate({ cohort: undefined }).parent).toBe("unconfirmed");
+  expect(evaluate({ parts: [{ attempt: 2, ...candidate(1) }] }).parent).toBe("stale");
+  expect(evaluate({ result: { ...combined.result, status: "lost" } }).parent).toBe("lost");
+  expect(evaluate({}).parent).toBe("passed");
+  expect(replayAttempts(previewAttempts(plan), choice).parent).toBe("passed");
+});
+
 test("combined verifier usage includes the losing arm and the full check exactly once", () => {
   const full = { ...check, attempt: 4, criterion: "parent", matrix: ["boundary"] };
   const preview = previewAttempts({ ...race(), shape: "mixed", arms: [...race().arms, arm(3)], full });

@@ -705,6 +705,10 @@ Only a passed or failed result can be disqualified for exceeding its limits
 or using a different rubric. Late, lost, unknown and stale results keep
 their original outcomes.
 
+With one criterion, an explicit eligible selection suffices only when the
+plan declares no full check. A declared full check follows the same
+recombination rules for a single attempt, a repair or a race.
+
 Attempt numbers increase within the fixture. Recombination requires one
 selection per criterion, the exact selected heads and trees, and a later
 full verifier observation for the combined tree. A fragment that makes no
