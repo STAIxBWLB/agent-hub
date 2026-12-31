@@ -19,7 +19,6 @@ export const PI_SETTINGS: readonly SettingDef[] = [
   { key: "pi.auto_start", group: "Start", label: "Start Pi with the hub", type: "boolean", store: "config", applies: "next use", risk: "raises", floor: false, path: ["pi", "auto_start"] },
 ];
 export const PI_RESTART_REASONS: Readonly<Record<string, string>> = {
-  "pi.continuation_recovery": "The daemon restores continuation slots before delivering queued work",
   "pi.dgx_coding": "Published Pi relay model catalogue requires a new daemon relay",
   "pi.dgx_fast": "Published Pi relay model catalogue requires a new daemon relay",
   "routing.pi": "Pi relay context and model publication are bound to the running relay",
