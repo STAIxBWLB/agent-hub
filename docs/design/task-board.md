@@ -137,16 +137,16 @@ failures retain `inference_failed`. A stop or recovery abort only logs its class
 and never escalates a task. An accepted-owner history binding, rather than every
 metadata revision, scopes the continuation counter.
 
-With `pi.continuation_recovery` enabled (#2507), the daemon reserves that same
-allowance by task id, creation time and owner acceptance index. A turn
-can start with a new offer or a request for changes. Review can leave the
-task in `changes_requested` or reopen it in `in_progress`. In either case
-the prior acceptance remains current until Tasks records the first
-`hub_task_accept` from this turn for the pending work. The new acceptance
-cannot clear a slot spent under the previous one. A later review request,
-reassignment or intervening acceptance prevents the turn from claiming
-that work, even if the same peer owns the task again. The host
-snapshot records the session generation, accepted spec timestamp, attempt and
+With either setting the daemon reads the current acceptance when Pi reports
+a failure and checks it again after draining tool receipts. An acceptance
+change during that wait stops the handoff. A plan amendment, an implicit
+acceptance through `hub_task_done` or a handoff back to Pi before the failure
+uses the new acceptance. If another peer still owns the task, Pi does nothing.
+
+With `pi.continuation_recovery` enabled (#2507), the daemon reserves the
+allowance by task id, creation time and owner acceptance index. Each new
+acceptance starts its own count and comparison with the previous failure.
+The host snapshot records the session generation, accepted spec timestamp, attempt and
 remaining allowance, task head and each prerequisite's state and approved
 head. Peer checkpoint text never supplies these facts. Before continuation,
 the host rechecks the criteria receipt against the current head and each
@@ -157,9 +157,11 @@ receipt or ownership changes as a result of revalidation.
 
 An uncertain reservation blocks continuations across acceptance changes and
 approval withdrawal until the owner acknowledges inspection or the task is
-cancelled. Closed cards receive no requests. Acknowledgement preserves the
-count. Only a later successful ordinary turn for that task and acceptance, or
-successful escalation of an exhausted allowance, clears a spent record.
+cancelled. Closed cards receive no requests and show no held rows in status.
+Approval preserves a hold in storage in case the task reopens. Acknowledgement
+leaves the slot spent. A successful ordinary turn clears only the operation
+it saw at launch. Successful escalation at the cap clears only the published
+rows present when escalation began. Neither clears a held delivery.
 
 Pi worktree acceptance (#1447 T5) keeps its existing admission and board-write
 rules. The async accept/self-claim reply additionally waits for bounded host

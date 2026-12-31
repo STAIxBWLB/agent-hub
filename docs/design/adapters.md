@@ -537,23 +537,24 @@ one failure class per turn; public diagnostics are screened before clipping and
 PII/private turns carry only the class.
 
 Optional `pi.continuation_recovery` (#2507, default off) persists the count
-across session changes. When a turn starts with a new offer or pending
-review changes, the bridge records the first acceptance from that turn's
-own tool call while the same native session and assignment are current.
-This includes a review that reopened the task under its previous owner.
-A cached tool reply cannot bind it.
-The daemon publishes the private reservation with
-operation and envelope ids before calling the bus. Known non-delivery restores
-the prior count. On startup the delivery journal owns a matching envelope,
+across session changes. In both modes the host reads the acceptance at
+failure and checks it again after the tool receipts drain. A change before
+failure starts a new count. A change during the drain stops the handoff.
+At launch the host records the native session, task identity and the operation
+that a successful turn may clear.
+
+Before calling the bus the daemon replaces the task's published rows with
+a private reservation containing the new operation and envelope ids.
+Known non-delivery restores those rows. On startup the delivery journal owns a matching envelope,
 and an unmatched reservation stays held. No automatic retry follows a hold,
 an exhausted allowance or the same ceiling without new recorded evidence.
 A successful ordinary turn clears only the operation it started with, even
 if the bus started that turn before publication returned. A turn that began
 with a hold cannot clear the slot by acknowledging it. A delivery in
 `needs_review` still reports a model error as `inference_failed` or an
-unsafe ceiling as `step_limit` while Pi is online. Failure handoff requires
-the same task and acceptance, respects an explicit pause or stop, and
-leaves the delivery held.
+unsafe ceiling as `step_limit` while Pi is online. Failure handoff respects
+an explicit pause or stop and leaves the delivery held. Offline Pi can
+report failure but cannot start a continuation.
 
 For each held row the idle Pi owner receives an inspection request bound to
 the task incarnation, held and current acceptances, operation and native

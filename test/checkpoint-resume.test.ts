@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { renderStatus, statusAttention } from "../src/cli/output.ts";
+import { mkdirSync, appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { continuationStop, resumeCriteria, type ResumeSnapshot } from "../src/hub/checkpoint-resume.ts";
@@ -112,8 +113,9 @@ test("rejected publication releases the slot, an uncertain one holds across acce
   expect(store.status().held).toHaveLength(1);
   task.state = "approved";
   store.changed(task);
-  expect(open().status().held).toHaveLength(1);
+  expect(open().status().held).toEqual([]);
   task.state = "in_progress";
+  expect(open().status().held).toHaveLength(1);
   ports.acceptance = () => 5;
   expect(store.publish(task, 5, "session", 2, newEnvelope("hub", "again"))).toBe(false);
   task.state = "cancelled";
@@ -150,67 +152,67 @@ test("Pi recovery binds a turn launched inside publish to the same durable opera
   expect(open().used(task, 4)).toBe(0);
 });
 
-test("Pi recovery binds first acceptance only to a referenced public offer in the same session", () => {
-  const { dir, task, ports } = fixture();
-  const env = newEnvelope("hub", "offer", { refs: { task: "1" } });
-  for (const change of ["none", "session", "created", "private", "unrelated", "prior"] as const) {
-    const offer: Task = { ...task, state: "proposed", history: [{ event: "assigned", at: 1, by: "hub", owner: "pi" }] };
-    let session = "session", hidden = false;
-    const store = new PiContinuationRecovery(dir, { ...ports, get: () => offer, session: () => session, private: () => hidden,
-      acceptance: t => t.state === "in_progress" ? t.history.length - 1 : undefined });
-    const turn = store.turn("pi", change === "unrelated" ? [] : [env]);
-    if (change === "session") session = "new";
-    if (change === "private") hidden = true;
-    const accepted: Task = { ...offer, created: change === "created" ? 3 : task.created, state: "in_progress",
-      history: [...offer.history, { event: change === "prior" ? "accepted" : "planned", at: 2, by: "pi" },
-        { event: "accepted", at: 3, by: "pi" }] };
-    turn.accepted(accepted);
-    session = "session"; hidden = false;
-    expect(turn.matchesFailure(accepted, session, false), change).toBe(change === "none");
-  }
-});
-
-test("Pi recovery can bind rework once without clearing the previous acceptance's slot", () => {
-  const { dir, task, ports, publish, sent } = fixture();
-  task.history = [
-    { event: "assigned", at: 1, by: "hub", owner: "pi" },
-    { event: "accepted", at: 2, by: "pi" },
-    { event: "done", at: 3, by: "pi" },
-    { event: "changes_requested", at: 4, by: "user" },
-    { event: "accepted", at: 5, by: "pi" },
-  ];
-  const store = new PiContinuationRecovery(dir, { ...ports, acceptance: t => t.history.findLastIndex(e => e.event === "accepted") });
+test("reservation replaces previous acceptances and restores them after known non-delivery", () => {
+  const { open, ports, publish, task, file } = fixture();
+  const store = open(), send = ports.publish;
   expect(publish(store)).toBe(true);
-  const ordinary = store.turn("pi", sent);
-  task.history.push({ event: "changes_requested", at: 6, by: "user" }, { event: "reopened", at: 6, by: "hub" });
-  const superseded = store.turn("pi", sent);
-  task.history.push({ event: "changes_requested", at: 6, by: "user" }, { event: "reopened", at: 7, by: "hub" });
-  const turn = store.turn("pi", sent);
-  expect(turn.matchesFailure(task, "session", false)).toBe(true);
-  task.history.push({ event: "accepted", at: 8, by: "pi" });
-  ordinary.accepted(task);
-  expect(ordinary.matchesFailure(task, "session", false)).toBe(false);
-  superseded.accepted(task);
-  expect(superseded.matchesFailure(task, "session", false)).toBe(false);
-  turn.accepted(task);
-  expect(turn.matchesFailure(task, "session", false)).toBe(true);
-  turn.success();
-  expect(store.used(task, 4)).toBe(1);
-  task.history.push({ event: "accepted", at: 9, by: "pi" });
-  turn.accepted(task);
-  expect(turn.matchesFailure(task, "session", false)).toBe(false);
+  const original = JSON.parse(readFileSync(file, "utf8"));
+  ports.acceptance = () => 5;
+  const next = () => store.publish(task, 5, "session", 1, newEnvelope("hub", "next", { refs: { task: "1" } }));
+  let reserved: unknown;
+  ports.publish = () => { reserved = JSON.parse(readFileSync(file, "utf8")); return []; };
+  expect(next()).toBe(false);
+  expect(reserved).toMatchObject([{ ownerGeneration: 5, state: "reserved", attempt: 1 }]);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(original);
+  expect(open().used(task, 4)).toBe(1);
+  ports.delivery = () => "needs_review";
+  expect(next()).toBe(false);
+  ports.delivery = () => undefined;
+  ports.publish = send;
+  expect(next()).toBe(true);
+  expect(open().used(task, 4)).toBe(0);
+  expect(open().used(task, 5)).toBe(1);
 });
 
-test("Pi recovery distinguishes failure identity from permission to settle a successful turn", () => {
+test("escalation clears its original published rows across acceptances but preserves later operations", () => {
+  const { file, open, publish, task, ports } = fixture();
+  expect(publish(open())).toBe(true);
+  const [a] = JSON.parse(readFileSync(file, "utf8"));
+  const b = { ...a, ownerGeneration: 5, operation: newEnvelope("hub", "other").id };
+  writeFileSync(file, JSON.stringify([a, b]));
+  const store = open();
+  const clear = store.onEscalated(task);
+  expect(open().used(task, 4)).toBe(1);
+  expect(open().used(task, 5)).toBe(1);
+  clear();
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
+  expect(publish(store)).toBe(true);
+  const late = store.onEscalated(task);
+  ports.acceptance = () => 5;
+  expect(store.publish(task, 5, "session", 1, newEnvelope("hub", "replacement"))).toBe(true);
+  late();
+  expect(open().used(task, 5)).toBe(1);
+});
+
+test("Pi recovery keeps identity and privacy checks without pinning the launch acceptance", () => {
   const { open, ports, publish, task, sent } = fixture();
   const store = open();
   expect(publish(store)).toBe(true);
   const turn = store.turn("pi", sent);
-  ports.session = () => "";
+  ports.acceptance = () => 5;
   expect(turn.matchesFailure(task, "session", false)).toBe(true);
+  expect(turn.matchesFailure({ ...task, owner: "other" }, "session", false)).toBe(false);
+  expect(turn.matchesFailure({ ...task, created: 3 }, "session", false)).toBe(false);
+  expect(store.turn("pi", []).matchesFailure(task, "session", false)).toBe(false);
+  ports.private = () => true;
+  expect(turn.matchesFailure(task, "session", false)).toBe(false);
+  turn.success();
+  expect(store.used(task, 4)).toBe(1);
+  ports.private = () => false;
+  ports.session = () => "replacement";
+  expect(turn.matchesFailure(task, "replacement", false)).toBe(false);
   expect(turn.matchesFailure(task, undefined, false)).toBe(false);
   expect(turn.matchesFailure(task, undefined, true)).toBe(true);
-  expect(turn.matchesFailure(task, "replacement", false)).toBe(false);
   expect(turn.matchesFailure(task, "replacement", true)).toBe(false);
   turn.success();
   expect(open().used(task, 4)).toBe(1);
@@ -240,5 +242,24 @@ test("unreadable or malformed Pi state holds work without overwriting evidence",
     expect(store.status().unavailable).toBe(true);
     expect(publish(store)).toBe(false);
     expect(readFileSync(file, "utf8")).toBe(bad);
+  }
+});
+
+for (const failure of ["unreadable", "malformed", "failed write"] as const) test("Pi continuation status explains " + failure + " recovery", () => {
+  const { file, open, publish } = fixture();
+  if (failure === "malformed") writeFileSync(file, "[{}]");
+  if (failure === "unreadable") mkdirSync(file);
+  const store = open();
+  if (failure === "failed write") mkdirSync(file);
+  expect(publish(store)).toBe(false);
+  const data = { peers: {}, piContinuations: store.status() };
+  expect(data.piContinuations).toMatchObject({ unavailable: true, failure });
+  const detail = renderStatus(data, 220).flat().map(cell => cell.text).join("");
+  const warning = statusAttention(data).map(item => item.text).join(" ");
+  for (const text of [detail, warning]) {
+    expect(text).toContain(failure);
+    expect(text).toContain("pi-continuations.json");
+    expect(text).toContain("hub state directory");
+    expect(text).toMatch(/inspect earlier effects.*repair.*restart the daemon/i);
   }
 });

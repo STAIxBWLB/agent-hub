@@ -973,11 +973,19 @@ daemon to keep the spent allowance across Pi sessions and daemon restarts
 (Refs #2507). It defaults to `false`. When disabled, the daemon neither reads
 nor writes `pi-continuations.json` in the hub state directory.
 
-With recovery on, a second identical ceiling without a change in the task's
-recorded goal, head, dependencies or criteria goes straight to `step_limit`.
+The acceptance in effect when a turn fails determines its allowance. The
+daemon checks the acceptance again after pending tool calls settle. With
+recovery on, a second identical ceiling under the same acceptance without a
+change in goal, head, dependencies or criteria goes straight to `step_limit`.
 After an interrupted publication, the delivery journal handles any matching
 envelope. If there is no match, `ahub status` shows the held task and its
-spent count. An unreadable file holds all automatic continuations.
+spent count while the task is open. Approval hides the hold. Withdrawing
+approval makes it visible again.
+
+If `ahub status` reports an unreadable or malformed file or a failed write,
+the daemon holds all automatic Pi continuations. Inspect earlier effects,
+repair `pi-continuations.json` in the hub state directory, then restart the
+daemon. Preserve evidence of any uncertain operation while repairing the file.
 
 The hub asks the attached, idle Pi owner to inspect each uncertain operation.
 Inspect the working tree, session and outstanding tool effects before answering

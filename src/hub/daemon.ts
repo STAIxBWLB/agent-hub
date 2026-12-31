@@ -2019,7 +2019,6 @@ export async function startDaemon(opts: DaemonOptions) {
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   // #2646: bound to the drift runtime once it exists; until then the same local answer.
   let holdUntouchedDriftNotices: () => boolean = () => !!opts.agentDrift && agentOwnership(opts.cwd) === "other";
-  const piAcceptance = config.pi.continuation_recovery ? new AsyncLocalStorage<(task: Task) => void>() : undefined;
   const tasks: Tasks = new Tasks({
     holdUntouchedDriftNotices: () => holdUntouchedDriftNotices(),
     reviewSessionAttested: peer => {
@@ -2099,10 +2098,7 @@ export async function startDaemon(opts: DaemonOptions) {
     projectedReview: task => reviewProjection(task),
     reviewMaterials,
     ownerWrites: (task, since) => ownerWriteEvidence(task, since),
-    ownerAccepted: task => {
-      captureOwnerWriteStart(task);
-      piAcceptance?.getStore()?.(task);
-    },
+    ownerAccepted: task => captureOwnerWriteStart(task),
     prepareReviewBrief: async task => {
       if (tasks.isPii(task)) return;
       const submission = task.submission === "done";
@@ -6295,7 +6291,6 @@ export async function startDaemon(opts: DaemonOptions) {
           const humanBash = context?.userBash === true && name === "bash";
           const launch = humanBash ? undefined : piLaunch(pi.budgetEnvelopes);
           const launchContext: TurnAttribution = launch?.context ?? { trigger: "manual" };
-          const accepting = name === "hub_task_accept" ? piTurn : undefined;
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";
@@ -6303,9 +6298,6 @@ export async function startDaemon(opts: DaemonOptions) {
             const generation = pi.sessionGeneration;
             const taskTool = () => taskOp(peer, name, raw as Record<string, unknown>, true);
             const invokeTask = () => {
-              if (piAcceptance && accepting) return piAcceptance.run(task => {
-                if (piTurn === accepting && bus.peers.get(peer) === pi && !signal?.aborted && context?.isCurrent?.()) accepting.accepted(task);
-              }, taskTool);
               if (name === "hub_checkpoint" && piRecovery) return piInspection.run({ peer,
                 valid: () => !signal?.aborted && !stopping && !recoveryActive() && bus.peers.get(peer) === pi
                   && !!generation && generation === pi.sessionGeneration && !piReceipts.otherUnsettled(sessionId ?? "", callId),
@@ -6410,6 +6402,7 @@ export async function startDaemon(opts: DaemonOptions) {
           const wasPrivate = privatePiFailure(envs);
           const ids = [...new Set(envs.map(e => Number(e.refs?.task)).filter(id => Number.isSafeInteger(id) && id > 0))];
           const bindings = new Map(ids.map(id => [id, board.get(id)]));
+          // Both modes use the acceptance at failure, including plan changes made by this turn.
           const accepted = new Map([...bindings].map(([id, task]) => [id, task && tasks.ownerAcceptance(task)?.index]));
           let drainFailed = false;
           try { await piReceipts?.drain(); } catch { drainFailed = true; }
@@ -6433,12 +6426,10 @@ export async function startDaemon(opts: DaemonOptions) {
             const acceptance = tasks.ownerAcceptance(task)?.index;
             if (acceptance !== accepted.get(id)) { piContinuations.delete(id); continue; }
             if (piRecovery) {
-              // A failed delivery can hold its own queue until inspection, even while Pi stays online.
-              // Only a settled ceiling may publish more work, so keep the full delivery fence there.
-              if (!membershipAllowed(peer) || bus.isPaused(peer) || requestedPeerStops.has(peer) || rosterChanging === peer) continue;
+              // A delivery can hold its own queue. Recovery rechecks delivery permission inside publish.
+              if (privateNow || !membershipAllowed(peer) || bus.isPaused(peer) || requestedPeerStops.has(peer) || rosterChanging === peer) continue;
               const offline = pi.state === "offline";
-              if ((offline && ceiling) || (!offline && !pi.sessionGeneration)) continue;
-              if (settledCeiling && bus.held(peer)) continue;
+              if (!offline && !pi.sessionGeneration) continue;
               if (!launched?.matchesFailure(task, owner, offline)) continue;
             }
             const previous = piContinuations.get(id);
@@ -6457,7 +6448,7 @@ export async function startDaemon(opts: DaemonOptions) {
             const note = privateNow ? `Pi ${failureClass}; inspect prior effects before continuing, without blindly repeating writes or commands.` : ceiling
               ? `Pi ceiling: steps ${ceiling.count}/${ceiling.limit}; continuations used ${used}/${piMaxContinuations}. Inspect effects already made before continuing; do not blindly repeat writes or commands.`
               : `Pi model_error after accepting the turn${diagnostic === undefined ? "" : `: ${diagnostic}`}. Prior tool effects may be partial or uncertain. Inspect the working tree and Pi session before continuing; do not blindly repeat writes or commands.`;
-            const exhausted = ceiling && used >= piMaxContinuations ? piRecovery?.onEscalated(task, acceptance) : undefined;
+            const exhausted = ceiling && used >= piMaxContinuations ? piRecovery?.onEscalated(task) : undefined;
             try {
               await tasks.escalate(HUB, task.id, note, ceiling ? "step_limit" : "inference_failed");
               exhausted?.();
