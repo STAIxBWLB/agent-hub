@@ -7,7 +7,11 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A check receipt now reports what happened to it (ran, deferred, mismatch before launch, lost, cancelled, timed out, contradictory, late) apart from whether it counts as evidence, and a native remote receipt reads as identity incomplete (Refs #2505). A deferral (exit 75) costs no attempt and exit 78 stays a command result.
 - Set `pi.continuation_recovery` to keep spent Pi continuation slots across restarts. Uncertain sends wait for owner inspection and `ahub status` lists the holds. The setting defaults to off. A remote deferral now waives the attempt cost only for the matching run (Refs #2507).
 
+- The cohort verification suite replays 100 waiting states against the integration check and tests whether a later file edit invalidates confirmation (Refs #2506).
+
 - The console plugin targets agent-console 0.4.4. The Guidance panel has a Read lineage button that shows the selected task's execution lineage in a console that supports non-navigation reads. The plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and refuse the lineage read, which the panel shows as a one-line error. When a lineage has more pages, the panel names the command that reads the next one, cursor included (Refs #1632, #1635).
+
+- An offline planning preview shows limits and blockers for single attempts, targeted repairs, slices, races and mixed plans. It keeps ties explicit and requires a fresh check of a combined tree. Reported token use includes the combined check and stays unknown if any attempt lacks a count (Refs #2508).
 
 ## 0.75.0
 

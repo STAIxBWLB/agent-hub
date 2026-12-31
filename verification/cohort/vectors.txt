@@ -1,0 +1,100 @@
+start -> waiting 0 0 2
+stop -> integrated 0 0 1
+edit -> waiting 0 1 2
+handoff -> waiting 1 0 1
+toggleFacts -> waiting 0 0 2
+confirm -> waiting 0 0 3
+stop edit -> waiting 0 1 2
+stop handoff -> waiting 1 0 1
+stop toggleFacts -> waiting 0 0 2
+edit handoff -> waiting 1 1 1
+edit toggleFacts -> waiting 0 1 2
+edit confirm -> waiting 0 1 3
+handoff toggleFacts -> waiting 1 0 1
+handoff confirm -> waiting 1 0 2
+toggleFacts confirm -> waiting 0 0 3
+confirm stop -> integrated 0 0 2
+confirm edit -> waiting 0 1 3
+confirm handoff -> waiting 1 0 1
+confirm confirm -> unresolved 0 0 3
+stop edit handoff -> waiting 1 1 1
+stop edit toggleFacts -> waiting 0 1 2
+stop edit confirm -> integrated 0 1 2
+stop handoff toggleFacts -> waiting 1 0 1
+stop handoff confirm -> integrated 1 0 1
+stop toggleFacts confirm -> waiting 0 0 3
+edit handoff toggleFacts -> waiting 1 1 1
+edit handoff confirm -> waiting 1 1 2
+edit toggleFacts confirm -> waiting 0 1 3
+edit confirm handoff -> waiting 1 1 1
+edit confirm confirm -> unresolved 0 1 3
+handoff toggleFacts confirm -> waiting 1 0 2
+handoff confirm edit -> waiting 1 1 2
+handoff confirm confirm -> waiting 1 0 3
+toggleFacts confirm edit -> waiting 0 1 3
+toggleFacts confirm handoff -> waiting 1 0 1
+toggleFacts confirm confirm -> unresolved 0 0 3
+confirm stop edit -> waiting 0 1 3
+confirm stop handoff -> waiting 1 0 1
+confirm edit handoff -> waiting 1 1 1
+confirm confirm stop -> integrated 0 0 3
+confirm confirm edit -> unresolved 0 0 3
+confirm confirm handoff -> waiting 1 0 1
+stop edit handoff toggleFacts -> waiting 1 1 1
+stop edit handoff confirm -> integrated 1 1 1
+stop edit toggleFacts confirm -> waiting 0 1 3
+stop edit confirm handoff -> waiting 1 1 1
+stop handoff toggleFacts confirm -> waiting 1 0 2
+stop handoff confirm edit -> waiting 1 1 2
+stop toggleFacts confirm edit -> waiting 0 1 3
+stop toggleFacts confirm handoff -> waiting 1 0 1
+stop toggleFacts confirm confirm -> unresolved 0 0 3
+edit handoff toggleFacts confirm -> waiting 1 1 2
+edit handoff confirm confirm -> waiting 1 1 3
+edit toggleFacts confirm handoff -> waiting 1 1 1
+edit toggleFacts confirm confirm -> unresolved 0 1 3
+edit confirm confirm stop -> integrated 0 1 3
+edit confirm confirm handoff -> waiting 1 1 1
+handoff toggleFacts confirm edit -> waiting 1 1 2
+handoff toggleFacts confirm confirm -> waiting 1 0 3
+handoff confirm confirm stop -> integrated 1 0 2
+handoff confirm confirm edit -> waiting 1 1 3
+handoff confirm confirm confirm -> unresolved 1 0 3
+toggleFacts confirm edit handoff -> waiting 1 1 1
+toggleFacts confirm confirm edit -> unresolved 0 0 3
+toggleFacts confirm confirm handoff -> waiting 1 0 1
+confirm stop edit handoff -> waiting 1 1 1
+confirm confirm stop edit -> unresolved 0 0 3
+confirm confirm stop handoff -> waiting 1 0 1
+confirm confirm edit handoff -> waiting 1 1 1
+stop edit handoff toggleFacts confirm -> waiting 1 1 2
+stop edit toggleFacts confirm handoff -> waiting 1 1 1
+stop edit toggleFacts confirm confirm -> unresolved 0 1 3
+stop handoff toggleFacts confirm edit -> waiting 1 1 2
+stop handoff toggleFacts confirm confirm -> waiting 1 0 3
+stop handoff confirm edit confirm -> integrated 1 1 2
+stop toggleFacts confirm edit handoff -> waiting 1 1 1
+stop toggleFacts confirm confirm edit -> unresolved 0 0 3
+stop toggleFacts confirm confirm handoff -> waiting 1 0 1
+edit handoff toggleFacts confirm confirm -> waiting 1 1 3
+edit handoff confirm confirm confirm -> unresolved 1 1 3
+edit toggleFacts confirm confirm handoff -> waiting 1 1 1
+edit confirm confirm stop handoff -> waiting 1 1 1
+handoff toggleFacts confirm confirm edit -> waiting 1 1 3
+handoff toggleFacts confirm confirm confirm -> unresolved 1 0 3
+handoff confirm confirm stop edit -> waiting 1 1 3
+handoff confirm confirm confirm stop -> integrated 1 0 3
+handoff confirm confirm confirm edit -> unresolved 1 0 3
+toggleFacts confirm confirm edit handoff -> waiting 1 1 1
+confirm confirm stop edit handoff -> waiting 1 1 1
+stop edit handoff toggleFacts confirm confirm -> waiting 1 1 3
+stop edit toggleFacts confirm confirm handoff -> waiting 1 1 1
+stop handoff toggleFacts confirm confirm edit -> waiting 1 1 3
+stop handoff toggleFacts confirm confirm confirm -> unresolved 1 0 3
+stop toggleFacts confirm confirm edit handoff -> waiting 1 1 1
+edit handoff toggleFacts confirm confirm confirm -> unresolved 1 1 3
+edit handoff confirm confirm confirm stop -> integrated 1 1 3
+handoff toggleFacts confirm confirm confirm edit -> unresolved 1 0 3
+handoff confirm confirm confirm stop edit -> unresolved 1 0 3
+stop edit handoff toggleFacts confirm confirm confirm -> unresolved 1 1 3
+stop handoff toggleFacts confirm confirm confirm edit -> unresolved 1 0 3

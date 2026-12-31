@@ -32,6 +32,15 @@ paths:
   - src/hub/specs.ts
   - src/hub/contract-evidence.ts
   - src/hub/check-receipt-identity.ts
+  - src/hub/attempt-plan.ts
+  - src/hub/cohorts.ts
+  - verification/cohort/Cohort.cfg
+  - verification/cohort/Cohort.tla
+  - verification/cohort/MissingTree.cfg
+  - verification/cohort/README.md
+  - verification/cohort/model.ts
+  - verification/cohort/oracle.ts
+  - verification/cohort/vectors.txt
   - src/hub/specs-telemetry.ts
   - src/hub/skill-observer.ts
   - src/hub/skill-roots.ts
@@ -440,6 +449,19 @@ Skill telemetry (#1732 T2b) shares the SQLite ledger. At the start of an attribu
 
 The read signals are completed Codex commands with a typed read action, paired Claude and agy tool hooks, and successful local reads where the bundled skill source is in the worker's project. Only an exact `<root>/<id>/SKILL.md` from the snapshot qualifies. The hub hashes at most 4 MiB per manifest. It checks that the digest agrees across hook phases or with the bytes read locally. Command text and agent prose supply no evidence. Private observations store counts only. [Events](../events.md) and [research](../research.md) explain the public projections.
 
+### Cohort confirmation (#2506)
+
+Consider two tasks with different owners in a silent cohort. The last owner to
+call done receives an integration request. A later confirmation requires the same
+owner generation, cohort revision and tree, current facts and a stopped peer.
+Handing the integrating task to a new owner starts a new request budget. If the
+third request still cannot be confirmed, the hub records an unresolved outcome.
+A successful check still has to match the confirmed tree.
+
+The [bounded replay](../../verification/cohort/README.md) checks this interval
+against `Cohorts.completion` and tests `holds` separately. It makes no claim
+about progress or other cohort sizes.
+
 ## Startup memory settlement (#1445)
 
 The host pages agent-mem's outstanding task keys for the bound project. Each candidate must match a current approved task's full key, pass the current privacy policy, and still have an entry and no visible settlement. Legacy settlements count. The host checks that the memory profile is current before each page and each repair. A discovery refusal falls back to the approved-task point checks for that startup. A repair joins the settlement queue and is drained inside the startup walk rather than waiting for the queue's own wake, because startup is not the control loop and a memory read must not see an unsettled board; the queue's attempt rechecks the profile fence, and a key the store refuses there stays with its bounded attempts (#2371). Writes behind the page cursor are eligible at the next startup.
@@ -679,6 +701,48 @@ semantics and ordinary dev-profile completion behavior.
 ## Remote run identity and receipt disposition (#2505 T2)
 
 A remote check receipt is judged by what it is bound to, what happened to it (its disposition) and whether it may be evidence (its admission), as three separate answers. `src/hub/check-receipt-identity.ts` binds a caller-owned preflight and completion pair to the current plan: repository, task, goal revision, owner, generation, attempt, base, head, tree, lockfile, contract, verifier, selected files, effective command and image. The command and the files are kept only as digests, never as raw arguments. A field that is blank, missing or of the wrong type on any side makes the identity incomplete, and two blanks are never agreement. A change of command, checkout, image, verifier or contract makes the receipt unusable. A change of goal, owner, generation or attempt, or a cancellation, makes a receipt that arrives afterwards late and rejected. The environment identity (where it ran), the observed execution (run, exit, stop flags) and the authorization are separate fields, a shared environment id proves nothing, and a completion whose environment or grant differs from its launch is contradictory and refused even at exit 0. Dispositions are `ran`, `deferred` (exit 75, nothing ran), `prelaunch-mismatch`, `missing`, `lost`, `cancelled`, `timed-out`, `contradictory`, `late`, `unusable` and `incomplete`. A deferral and a mismatch before launch consume no corrective attempt, and a deferral that arrives late or under another identity is still refused but marked as not run, so it costs none either, a command that exits 78 is a `ran` result and not a mismatch, and only a run that exited 0 under the current identity is admitted. A native (#793) receipt carries no full identity, so the copy handed to `onResult` carries its disposition and reads as identity incomplete and not admitted as evidence for another run, while the stored receipt, its `exit` and the existing readers are unchanged. `checkOutcome` in `checks.ts` reports the same disposition for a finished check without changing its result. No production caller supplies the caller-owned pair yet: its producer needs daemon scope and a separate decision by the person.
+
+## Offline attempt preview (#2508 T4)
+
+The planning module exposes `previewAttempts` and `replayAttempts` for recorded
+inputs. Neither operation updates a task, starts a peer, runs a command or
+creates a worktree. The preview freezes its own copy of the task binding,
+limits and proposed attempts. Its time ceiling sums the per-attempt limits
+even when attempts could overlap. The token and attempt ceilings include
+blocked alternatives too. The caller supplies the limits.
+
+The default is one attempt. Repair requires an earlier, matching verifier
+observation with one isolated failing case. A slice assigns disjoint writes
+to distinct criteria. A race compares two isolated attempts at one criterion
+under a fixed pass/fail rubric, contract, verifier, case list and environment.
+Mixed duplicates one criterion among otherwise independent slices. Each
+target name includes the attempt number. In input order, each unblocked
+step reserves its declared paths and one preview slot. A held peer, an
+unavailable slot or a conflicting writer blocks only the affected step.
+
+Replay keeps every arm, including losers and missing results. A recorded
+full verification adds one row with its own outcome, elapsed time and tokens,
+even if the parent stays open. The total includes that run once. Missing
+token usage in any row makes the total unknown. Only a current, eligible arm that
+the caller explicitly selects can count. Two eligible results for one
+criterion tie regardless of time. No eligible result means no winner.
+Only a passed or failed result can be disqualified for exceeding its limits
+or using a different rubric. Late, lost, unknown and stale results keep
+their original outcomes.
+
+With one criterion, an explicit eligible selection suffices only when the
+plan declares no full check. A declared full check follows the same
+recombination rules for a single attempt, a repair or a race.
+
+Attempt numbers increase within the fixture. Recombination requires one
+selection per criterion, the exact selected heads and trees, and a later
+full verifier observation for the combined tree. A fragment that makes no
+change can leave the combined tree identical to another selected fragment.
+The full check still needs its own attempt and case list. The preview uses the
+same confirmation predicate as `Cohorts.holds`. It requires an applicable
+confirmation and a pass on every declared case. Passing fragments alone
+leave the parent open. The existing Tasks completion path owns any actual
+state change.
 
 ## Execution-reference admission (#1220 T2)
 

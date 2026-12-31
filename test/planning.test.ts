@@ -7,7 +7,7 @@ import { Bus } from "../src/hub/bus.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { USER } from "../src/hub/envelope.ts";
 import { loadRouting } from "../src/hub/routing.ts";
-import { planningPatch, actualTaskDates } from "../src/hub/planning.ts";
+import { planningPatch, actualTaskDates, previewAttempts } from "../src/hub/planning.ts";
 import { PreEffectToolRefusal } from "../src/hub/tool-refusal.ts";
 
 const cleanup: (() => void)[] = [];
@@ -19,6 +19,22 @@ function rig() {
   cleanup.push(() => { bus.closeJournal(); board.close(); rmSync(dir, { recursive: true, force: true }); });
   return { file, board, tasks };
 }
+
+test("a single attempt is the default offline preview and leaves the task alone (#2508)", async () => {
+  const { tasks, file, board } = rig();
+  const task = await tasks.propose(USER, { title: "one change", class: "implement", backlog: true });
+  const before = board.get(task.id);
+  const preview = previewAttempts({
+    root: join(file, ".."), repo: "test/project", task: task.id, goalRevision: 1, ownerGeneration: 1,
+    base: "a".repeat(40), slots: 1, held: [],
+    arms: [{ attempt: 1, peer: "codex", criterion: "AC1", contractRevision: "c1", verifier: "bun-test",
+      environment: "offline", writes: ["one.ts"], timeMs: 100, tokens: 50 }],
+  });
+  expect(preview.shape).toBe("single");
+  expect(preview.ceiling).toEqual({ attempts: 1, timeMs: 100, tokens: 50 });
+  expect(preview.steps.map(step => step.blockers)).toEqual([[]]);
+  expect(board.get(task.id)).toEqual(before);
+});
 
 test("planning validates the whole patch and persists revision dates priority and release (#263)", async () => {
   const { board, tasks, file } = rig();
