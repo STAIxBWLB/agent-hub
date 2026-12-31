@@ -1,4 +1,7 @@
 import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
+import { taskOpPart1 } from "../src/hub/control/task-ops.ts";
+import type { DaemonScope } from "../src/hub/control/scope.ts";
+import { statusAttention } from "../src/cli/output.ts";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Board } from "../src/hub/board.ts";
@@ -61,9 +64,9 @@ function requireFakePiCommand(config: typeof DEFAULT_CONFIG): void {
   }
 }
 
-async function hub(config = DEFAULT_CONFIG, unattended = false, extra: { repo?: string; commit?: boolean; boundedTools?: DaemonOptions["boundedTools"]; permissionTimeoutMs?: number } = {}) {
+async function hub(config = DEFAULT_CONFIG, unattended = false, extra: { stateDir?: string; repo?: string; commit?: boolean; boundedTools?: DaemonOptions["boundedTools"]; permissionTimeoutMs?: number } = {}) {
   requireFakePiCommand(config);
-  const stateDir = mkdtempSync(join(tmpdir(), "agenthub-pi-daemon-"));
+  const stateDir = extra.stateDir ?? mkdtempSync(join(tmpdir(), "agenthub-pi-daemon-"));
   // #1129: write-class work for Pi needs the hub's task worktree, so a test that accepts such work as Pi needs a repository with a first commit (`commit: true`).
   if (extra.repo || extra.commit) {
     const steps = [["init", "-q"], ...(extra.repo ? [["remote", "add", "origin", `https://github.com/${extra.repo}.git`]] : []), ...(extra.commit ? [["-c", "user.name=f", "-c", "user.email=f@f.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base"]] : [])];
@@ -1597,17 +1600,40 @@ test("a Pi bridge client that drops a waiting hub_ask leaves the question open f
 }, 30_000);
 
 /** #1447: real Bus/adapter/daemon callbacks, fake Pi only; routing is spied at the escalation boundary. */
-async function continuationPi(maxContinuations = DEFAULT_CONFIG.pi.max_continuations, permissionTimeoutMs = 20) {
+async function continuationPi(maxContinuations = DEFAULT_CONFIG.pi.max_continuations, permissionTimeoutMs = 20,
+  recovery?: { stateDir?: string; holds?: number; approved?: boolean; rejectEscalation?: boolean; offered?: boolean; enabled?: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "pi-continuation-fake-")); cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const config = { ...DEFAULT_CONFIG, batch_ms: 0,
-    pi: { ...DEFAULT_CONFIG.pi, enabled: true, max_continuations: maxContinuations, cmd: [process.execPath, fakePi(dir)] },
+    pi: { ...DEFAULT_CONFIG.pi, enabled: true, max_continuations: maxContinuations, continuation_recovery: recovery?.enabled ?? !!recovery, cmd: [process.execPath, fakePi(dir)] },
     inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, task_sweep: { ...DEFAULT_CONFIG.task_sweep, enabled: false },
     specs: { ...DEFAULT_CONFIG.specs, enabled: false }, pii: { paths: ["private-data/"] } };
-  const h = await hub(config, false, { commit: true, permissionTimeoutMs });
+  let stateDir = recovery?.stateDir;
+  if (recovery?.holds) {
+    stateDir = mkdtempSync(join(tmpdir(), "pi-held-"));
+    const seed = new Board(join(stateDir, "hub.db"));
+    const rows = [];
+    for (let i = 0; i < recovery.holds; i++) {
+      const t = seed.propose("user", { title: "Held operation", class: "implement" });
+      const accepted = seed.update(t.id, "pi", "accepted", { owner: "pi", reviewer: "user", state: "in_progress" });
+      rows.push({ task: t.id, created: t.created, ownerGeneration: accepted.history.length - 1, peer: "pi", attempt: 1, remaining: 0,
+        sessionGeneration: "a".repeat(64), failure: "b".repeat(64), head: null, dependencies: [], goalRevision: null,
+        operation: randomUUID(), envelope: randomUUID(), state: "reserved" });
+      if (recovery.approved) seed.update(t.id, "user", "approved", { state: "approved" });
+    }
+    seed.close();
+    writeFileSync(join(stateDir, "pi-continuations.json"), JSON.stringify(rows));
+  }
+  const h = await hub(config, false, { stateDir, commit: !recovery?.stateDir, permissionTimeoutMs });
   cleanup.push(async () => { await h.daemon.stop(); rmSync(h.stateDir, { recursive: true, force: true }); });
   const board = new Board(join(h.stateDir, "hub.db")); cleanup.push(() => board.close());
-  const task = board.propose("user", { title: "Pi continuation fixture", class: "implement" });
-  board.update(task.id, "pi", "accepted", { owner: "pi", reviewer: "user", state: "in_progress" });
+  const task = board.get(1) ?? board.propose("user", { title: "Pi continuation fixture", class: "implement" });
+  if (recovery?.offered) board.update(task.id, "hub", "assigned", { owner: "pi", reviewer: "user" });
+  else if (!stateDir) board.update(task.id, "pi", "accepted", { owner: "pi", reviewer: "user", state: "in_progress" });
+  const inspections: ReturnType<typeof newEnvelope>[] = [];
+  h.daemon.bus.tap(value => {
+    if (value.t !== "envelope" || value.env.from !== "hub") return;
+    if (value.env.body.startsWith("Inspect the uncertain Pi")) inspections.push(value.env);
+  });
   expect((await h.console_.request({ t: "start", peer: "pi", args: { mode: "headless", backend: "dgx" } })).ok).toBe(true);
   const pi = h.daemon.bus.peers.get("pi") as PiPeer;
   // #1075: `Bus.lastDeliveredTo` is recorded before `deliver` is awaited, while PiPeer registers the delivery id a few
@@ -1634,14 +1660,19 @@ async function continuationPi(maxContinuations = DEFAULT_CONFIG.pi.max_continuat
   const escalations: { by: string; id: unknown; note: string; reason: unknown }[] = [], escalate = Tasks.prototype.escalate;
   Tasks.prototype.escalate = async function (by, id, note = "by hand", reason) {
     if (id !== task.id) return escalate.call(this, by, id, note, reason);
-    escalations.push({ by, id, note, reason }); return board.get(task.id)!;
+    escalations.push({ by, id, note, reason });
+    if (recovery?.rejectEscalation) throw new Error("fixture escalation refused");
+    return board.get(task.id)!;
   };
   cleanup.push(() => { Tasks.prototype.escalate = escalate; });
   let generation = 0;
   const start = async (env: ReturnType<typeof newEnvelope>) => {
-    await wait(() => delivered.includes(env.id), "the Pi delivery registered the turn before agent_start");
+    // A startup inspection can reach the headless peer before the start RPC returns and the spy attaches.
+    await wait(() => delivered.includes(env.id) || inspections.includes(env) && h.daemon.bus.queueMetadata("pi")
+      .some(r => r.state === "accepted" && r.envelopeIds.includes(env.id)), "the Pi delivery registered the turn before agent_start");
     await event({ type: "agent_start", generation: ++generation });
-    expect(pi.budgetEnvelopes.some(item => item.refs?.task === String(task.id))).toBe(true);
+    if (recovery) expect(pi.budgetEnvelopes.some(item => item.id === env.id)).toBe(true);
+    else expect(pi.budgetEnvelopes.some(item => item.refs?.task === String(task.id))).toBe(true);
   };
   const publish = async () => {
     const env = newEnvelope("user", "Continue the owned fixture task", { to: ["pi"], kind: "task", refs: { task: String(task.id) } });
@@ -1652,13 +1683,23 @@ async function continuationPi(maxContinuations = DEFAULT_CONFIG.pi.max_continuat
     await event({ type: "agent_end", generation, failed: true, error: reason });
     await event({ type: "agent_settled", generation });
   };
-  const settle = async (cancelled = false) => {
+  const settle = async (cancelled = false, nextInspection?: number) => {
     await event({ type: "agent_end", generation, ...(cancelled ? { cancelled: true } : { text: "Successful fixture turn" }) });
     await event({ type: "agent_settled", generation });
-    await wait(() => pi.state === "idle", "the logical turn settled");
+    await wait(() => nextInspection === undefined ? pi.state === "idle" : !!inspections[nextInspection], "the logical turn settled");
   };
   const failureLines = () => readFileSync(join(h.stateDir, "hub.log"), "utf8").split("\n").filter(line => line.includes("Pi turn failed:"));
-  return { ...h, board, task, pi, native, metadata, event, start, publish, fail, settle, wait, continuations, escalations, failureLines };
+  const inspect = async (index = 0) => {
+    await wait(() => !!inspections[index], "inspection requested for the attached owner");
+    await start(inspections[index]!);
+    return inspections[index]!.body.split(" ").at(-1)!;
+  };
+  const answer = (request_id?: string) => piToolCall(pi, "hub_checkpoint", { summary: "inspected previously attempted effects", request_id }, randomUUID());
+  const status = async () => (await h.console_.request({ t: "status" })).status.piContinuations;
+  const file = join(h.stateDir, "pi-continuations.json");
+  const rows = () => JSON.parse(readFileSync(file, "utf8"));
+  return { ...h, board, task, pi, native, metadata, event, start, publish, fail, settle, wait, continuations, escalations, failureLines,
+    inspect, inspections, answer, status, file, rows };
 }
 
 test.skipIf(process.platform !== "darwin")("Pi tool sandbox receives turn hints without changing its long-lived process env", async () => {
@@ -1709,6 +1750,202 @@ test("successful turns and renewed owner acceptance each reset Pi continuation s
   h.board.update(h.task.id, "pi", "accepted", {});
   await h.fail(); await h.wait(() => h.continuations.length === 3, "new acceptance reset the scope");
   expect(h.continuations[2]!.body).toContain("Continuation 1/1"); expect(h.escalations).toEqual([]);
+}, 20_000);
+
+type PiFixture = Awaited<ReturnType<typeof continuationPi>>;
+
+async function amendPlan(h: PiFixture) {
+  const plan = { paths: ["src/changed.ts"] };
+  const answer = await piToolCall(h.pi, "hub_task_accept", { id: h.task.id, plan }, randomUUID());
+  expect(answer.failed, answer.text).not.toBe(true);
+  expect(h.board.get(h.task.id)!.plan?.paths).toEqual(plan.paths);
+}
+
+for (const enabled of [false, true]) {
+  for (const action of ["offer", "changes_requested", "reopened", "amend", "implicit", "returned", "outside"] as const) {
+    for (const cause of ["ceiling", "model", "shutdown"] as const) {
+      if (cause === "shutdown" && action !== "amend" && action !== "offer") continue;
+      test("Pi parity recovery=" + enabled + " " + action + " then " + cause, async () => {
+        const offered = action === "offer" || action === "implicit" || action === "outside";
+        const h = await continuationPi(1, 20, { enabled, offered });
+        const id = h.task.id;
+        if (action === "changes_requested" || action === "reopened") {
+          h.board.update(id, "pi", "done", { state: "in_review" });
+          h.board.update(id, "user", "changes_requested", { state: "changes_requested" });
+          if (action === "reopened") h.board.update(id, "hub", "reopened", { state: "in_progress" });
+        }
+        await h.publish();
+        const before = h.board.get(id)!;
+        if (offered) expect(before.state).toBe("proposed");
+        if (action === "implicit") {
+          const reply = await piToolCall(h.pi, "hub_task_done", { id, summary: "fixture ready for review" }, randomUUID());
+          expect(reply.failed, reply.text).not.toBe(true);
+          expect(h.board.get(id)!.state).toBe("in_review");
+          // A task still under review cannot continue. Return it for changes without another acceptance.
+          h.board.update(id, "user", "changes_requested", { state: "changes_requested" });
+        } else if (action === "amend") await amendPlan(h);
+        else if (action === "outside") h.board.update(id, "user", "accepted", { state: "in_progress" });
+        else {
+          if (action === "returned") {
+            h.board.update(id, "hub", "reassigned", { owner: "other" });
+            h.board.update(id, "hub", "assigned", { owner: "pi", state: "proposed" });
+          }
+          const reply = await piToolCall(h.pi, "hub_task_accept", { id }, randomUUID());
+          expect(reply.failed, reply.text).not.toBe(true);
+          expect(h.board.get(id)!.state).toBe("in_progress");
+        }
+        const acceptance = h.board.get(id)!.history.findLastIndex(e => e.event === "accepted");
+        expect(acceptance).toBeGreaterThanOrEqual(before.history.length);
+        if (cause === "shutdown") await h.event({ type: "session_shutdown" });
+        else await h.fail("fixture error", cause === "ceiling");
+        await h.wait(() => h.failureLines().length === 1, "failure classified");
+        if (cause === "ceiling") {
+          expect(h.continuations).toHaveLength(1);
+          expect(h.escalations).toEqual([]);
+          if (enabled) expect(h.rows()).toMatchObject([{ task: id, ownerGeneration: acceptance, attempt: 1 }]);
+          await h.start(h.continuations[0]!); await h.fail();
+          await h.wait(() => h.escalations.length === 1, "cap reached");
+          expect(h.escalations[0]!.reason).toBe("step_limit");
+          expect(h.continuations).toHaveLength(1);
+          if (enabled) expect(h.rows()).toEqual([]);
+        } else {
+          expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+          expect(h.continuations).toEqual([]);
+        }
+        if (!enabled) expect(existsSync(h.file)).toBe(false);
+      }, 20_000);
+    }
+  }
+
+  for (const cause of ["ceiling", "model"] as const) test("Pi parity recovery=" + enabled + " acceptance changes during drain after " + cause, async () => {
+    const h = await continuationPi(1, 20, { enabled });
+    await h.publish();
+    const original = PiToolReceipts.prototype.drain;
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    PiToolReceipts.prototype.drain = async function () { entered.resolve(); await release.promise; await original.call(this); };
+    try {
+      await h.fail("fixture error", cause === "ceiling"); await entered.promise;
+      h.board.update(h.task.id, "pi", "accepted", {});
+      release.resolve();
+      await h.wait(() => h.failureLines().length === 1, "failure observed after the drain");
+      expect(h.continuations).toEqual([]);
+      expect(h.escalations).toEqual([]);
+      expect(existsSync(h.file)).toBe(false);
+    } finally { release.resolve(); PiToolReceipts.prototype.drain = original; }
+  }, 20_000);
+
+  test("Pi parity recovery=" + enabled + " task remains with another owner", async () => {
+    const h = await continuationPi(1, 20, { enabled });
+    await h.publish();
+    h.board.update(h.task.id, "hub", "reassigned", { owner: "other" });
+    await h.fail();
+    await h.wait(() => h.failureLines().length === 1, "failure observed after handoff");
+    expect(h.continuations).toEqual([]);
+    expect(h.escalations).toEqual([]);
+  }, 20_000);
+}
+
+for (const end of ["success", "cap"] as const) test("Pi parity amended continuation clears its operation after " + end, async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => h.continuations.length === 1, "first continuation");
+  const first = h.rows()[0];
+  await h.start(h.continuations[0]!); await amendPlan(h);
+  if (end === "success") await h.settle();
+  else {
+    await h.fail();
+    await h.wait(() => h.failureLines().length === 2, "amended ceiling classified");
+    expect(h.continuations).toHaveLength(2);
+    expect(h.rows()).toHaveLength(1);
+    expect(h.rows()[0].operation).not.toBe(first.operation);
+    expect(h.rows()[0].ownerGeneration).toBeGreaterThan(first.ownerGeneration);
+    await h.start(h.continuations[1]!); await h.fail();
+    await h.wait(() => h.escalations.length === 1, "new cap reached");
+    expect(h.escalations[0]!.reason).toBe("step_limit");
+  }
+  expect(h.rows()).toEqual([]);
+}, 20_000);
+
+test("Pi recovery releases the durable slot when the continuation itself succeeds (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => h.continuations.length === 1, "first continuation");
+  await h.start(h.continuations[0]!); await h.settle();
+  expect(h.rows()).toEqual([]);
+  await h.publish(); await h.fail();
+  await h.wait(() => h.continuations.length === 2, "success restored the allowance");
+  expect(h.continuations[1]!.body).toContain("Continuation 1/1");
+  expect(h.escalations).toEqual([]);
+}, 20_000);
+
+test("Pi recovery hands off a live model failure without retrying the held continuation (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => !!h.continuations.length, "first continuation");
+  const env = h.continuations[0]!;
+  await h.start(env);
+  await h.fail("model failed while Pi stayed online", false);
+  await h.wait(() => h.pi.state === "idle" && h.failureLines().length === 2, "model failure classified");
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(env.id) && r.state === "needs_review")).toBe(true);
+  expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+  expect(h.continuations).toHaveLength(1);
+  expect(h.rows()[0].attempt).toBe(1);
+}, 20_000);
+
+test("Pi recovery hands off a live unsafe ceiling without continuing the held delivery (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  const env = await h.publish();
+  // Hold a real bridge call across the ceiling signal, then settle it before the turn ends.
+  const execute = PiToolReceipts.prototype.execute;
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  PiToolReceipts.prototype.execute = async function (...args) {
+    entered.resolve(); await release.promise;
+    return execute.apply(this, args);
+  };
+  try {
+    const call = piToolCall(h.pi, "hub_task_list", {}, randomUUID());
+    await entered.promise;
+    await h.event({ type: "ceiling", generation: 1, kind: PI_CEILING_KIND, unit: PI_CEILING_UNIT, count: 31, limit: 30 });
+    release.resolve(); await call;
+  } finally { release.resolve(); PiToolReceipts.prototype.execute = execute; }
+  await h.fail("Operation aborted", false);
+  await h.wait(() => h.pi.state === "idle" && h.failureLines().length === 1, "unsafe ceiling classified");
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(env.id) && r.state === "needs_review")).toBe(true);
+  expect(h.escalations.map(row => row.reason)).toEqual(["step_limit"]);
+  expect(h.continuations).toEqual([]);
+  expect(existsSync(h.file)).toBe(false);
+}, 20_000);
+
+test("Pi recovery ignores live failure after pause (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish();
+  h.daemon.bus.pause("pi");
+  await h.fail("live model failure", false);
+  await h.wait(() => h.failureLines().length === 1, "failure classified");
+  expect(h.escalations).toEqual([]);
+  expect(h.continuations).toEqual([]);
+}, 20_000);
+
+for (const cause of ["exit", "shutdown", "failure"] as const) test("Pi recovery preserves failure handoff after " + cause + " (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  const env = await h.publish();
+  if (cause === "exit") h.native.proc.kill("SIGKILL");
+  else if (cause === "shutdown") await h.event({ type: "session_shutdown" });
+  else await h.pi.stop(undefined, undefined, "failure");
+  await h.wait(() => h.pi.state === "offline" && h.failureLines().length === 1, "offline failure classified");
+  expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(env.id) && r.state === "needs_review")).toBe(true);
+  expect(h.continuations).toEqual([]);
+}, 20_000);
+
+test("Pi recovery ignores offline failure after pause (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish();
+  h.daemon.bus.pause("pi");
+  await h.event({ type: "session_shutdown" });
+  await h.wait(() => h.failureLines().length === 1, "shutdown classified");
+  expect(h.escalations).toEqual([]);
+  expect(h.continuations).toEqual([]);
 }, 20_000);
 
 test("an explicitly aborted Pi turn is observed without escalation and resets continuation scope (#1447)", async () => {
@@ -2092,4 +2329,138 @@ test("#2247 console admission rechecks approvals and lifecycle holds even after 
   expect(send({}).fingerprint).toBe(fingerprint);
   expect(ledger.unsettledCount).toBe(2);
   expect(h.db.query("SELECT * FROM pi_receipt_abandonments").all()).toEqual([]);
+}, 20_000);
+
+test("Pi recovery disabled creates no continuation file or inspection request", async () => {
+  const h = await continuationPi(1);
+  await h.publish(); await h.fail();
+  await h.wait(() => h.continuations.length === 1, "legacy continuation");
+  expect(existsSync(h.file)).toBe(false);
+  expect(await h.status()).toBeUndefined();
+  expect(h.inspections).toHaveLength(0);
+}, 20_000);
+
+for (const answer of [false, true]) test("Pi recovery inspection turn preserves the spent slot across restart, answered=" + answer, async () => {
+  const h = await continuationPi(1, 20, { holds: 1 });
+  const id = await h.inspect();
+  expect(await h.status()).toMatchObject({ held: [{ task: h.task.id, used: 1 }] });
+  if (answer) {
+    expect((await h.answer()).failed).toBe(true);
+    expect((await h.answer("pi-recovery-wrong")).failed).toBe(true);
+    const db = new Database(join(h.stateDir, "hub.db"));
+    try {
+      db.run("INSERT INTO pi_tool_receipts(session,call_id,fingerprint,state) VALUES ('lost','other','fp','pending')");
+      expect((await h.answer(id)).failed).toBe(true);
+      expect(h.rows()[0].state).toBe("held");
+      db.run("DELETE FROM pi_tool_receipts WHERE session='lost'");
+    } finally { db.close(); }
+    expect((await h.answer(id)).text).toContain("inspection acknowledged");
+    expect((await h.answer(id)).failed).toBe(true);
+  }
+  await h.settle();
+  expect(h.rows()[0]).toMatchObject({ state: answer ? "published" : "held", attempt: 1 });
+  await h.daemon.stop();
+  const second = await continuationPi(1, 20, { stateDir: h.stateDir, rejectEscalation: true });
+  if (!answer) {
+    const next = await second.inspect();
+    expect(next).not.toBe(id);
+    expect((await second.answer(id)).failed).toBe(true);
+    await second.settle();
+  }
+  await second.publish(); await second.fail();
+  await second.wait(() => second.escalations.length === 1, "cap one survived a new native session");
+  expect(second.escalations[0]!.reason).toBe("step_limit");
+  expect(second.continuations).toHaveLength(0);
+  expect(second.rows()[0]).toMatchObject({ state: answer ? "published" : "held", attempt: 1 });
+}, 30_000);
+
+test("Pi recovery binds separate operations and refuses an old acceptance", async () => {
+  const h = await continuationPi(1, 20, { holds: 2 });
+  const first = await h.inspect();
+  expect((await h.answer(first)).text).toContain("inspection acknowledged");
+  expect((await h.status()).held).toEqual([{ task: 2, used: 1 }]);
+  await h.settle(false, 1);
+  const second = await h.inspect(1);
+  expect(first).not.toBe(second);
+  h.board.update(2, "pi", "accepted", {});
+  expect((await h.answer(second)).failed).toBe(true);
+  expect((await h.status()).held).toHaveLength(1);
+  await h.settle(false, 2);
+  const third = await h.inspect(2);
+  expect(third).not.toBe(second);
+  expect((await h.answer(third)).text).toContain("inspection acknowledged");
+  await h.settle();
+  expect((await h.status()).held).toEqual([]);
+  await h.publish(); await h.settle();
+  expect(h.rows().map((r: { task: number }) => r.task)).toEqual([2]);
+}, 30_000);
+
+test("Pi recovery keeps the hold while approved and after withdrawal at cap one", async () => {
+  const h = await continuationPi(1, 20, { holds: 1, approved: true });
+  expect((await h.status()).held).toEqual([]);
+  expect(h.rows()[0].state).toBe("held");
+  expect(h.inspections).toHaveLength(0);
+  await h.daemon.stop();
+  const second = await continuationPi(1, 20, { stateDir: h.stateDir });
+  expect((await second.status()).held).toEqual([]);
+  expect(second.rows()[0].state).toBe("held");
+  expect(second.inspections).toHaveLength(0);
+  second.board.update(second.task.id, "user", "changes_requested", { state: "changes_requested" }, "withdraw approval", {}, second.task.history.length);
+  expect((await second.status()).held).toEqual([{ task: second.task.id, used: 1 }]);
+  await second.publish(); await second.fail();
+  await second.wait(() => second.escalations.length === 1, "a withdrawn approval grants no extra continuation");
+  expect(second.continuations).toHaveLength(0);
+  expect(second.rows()[0].state).toBe("held");
+}, 30_000);
+
+test("Pi recovery joins a reserved slot to the persisted envelope and defers to needs_review", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => !!h.continuations.length, "durable continuation");
+  await h.start(h.continuations[0]!); await h.settle(true);
+  const [row] = h.rows();
+  expect(row).toMatchObject({ envelope: h.continuations[0]!.id, state: "published", attempt: 1 });
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(row.envelope) && r.state === "needs_review")).toBe(true);
+  await h.daemon.stop();
+  writeFileSync(h.file, JSON.stringify([{ ...row, state: "reserved" }]));
+  const second = await continuationPi(1, 20, { stateDir: h.stateDir });
+  expect(second.rows()[0]).toEqual(row);
+  expect(second.inspections).toHaveLength(0);
+  expect(second.continuations).toHaveLength(0);
+  expect(second.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(row.envelope) && r.state === "needs_review")).toBe(true);
+}, 30_000);
+
+test("Pi recovery cannot be settled by a quota or context checkpoint, a private turn or a forged control call", async () => {
+  const h = await continuationPi(1, 20, { holds: 1 });
+  const request_id = await h.inspect();
+  const status = (await h.console_.request({ t: "status" })).status;
+  expect(statusAttention(status).some(item => item.text.includes("Pi continuation held for task #1, 1 used"))).toBe(true);
+  // Pi has no pressure-checkpoint capability. Supply the existing waiter at the dispatch boundary only.
+  for (const reason of ["quota", "context"]) {
+    let done = "", attempted = false;
+    const scope = { definitionOf: () => undefined, opts: { stateDir: h.stateDir }, config: { memory: { enabled: false } },
+      checkpointWaits: new Map([["pi", { reason, requestId: "pressure", valid: () => true, done: (value: string) => { done = value; } }]]),
+      reconcilePi: () => { attempted = true; return true; }, turns: new Map(), tasks: { nameable: () => true }, contextPii: () => false,
+      event() {}, notify() {}, budget: { checkpointed() {} } } as unknown as DaemonScope;
+    const call = (id: string | undefined, native = true, pii = false) =>
+      taskOpPart1(scope, "pi", "hub_checkpoint", { request_id: id, summary: "pressure" }, native, pii, undefined, false);
+    await expect(call(request_id, false)).rejects.toThrow("stale or held");
+    await expect(call(request_id, true, true)).rejects.toThrow("stale or held");
+    await call(reason === "context" ? "pressure" : undefined);
+    expect(done).toBe("pressure");
+    expect(attempted).toBe(false);
+    expect(h.rows()[0].state).toBe("held");
+  }
+  await h.settle();
+}, 20_000);
+
+test("Pi recovery spends a single allowance and clears only after successful escalation at the cap", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => !!h.continuations.length, "reserved and delivered");
+  await h.start(h.continuations[0]!);
+  await h.fail();
+  await h.wait(() => h.escalations.length === 1 && h.rows().length === 0, "escalation returned");
+  expect(h.escalations[0]!.note).toContain("continuations used 1/1");
+  expect(h.continuations).toHaveLength(1);
 }, 20_000);

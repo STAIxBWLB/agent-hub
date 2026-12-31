@@ -55,6 +55,7 @@ export interface StatusOutput {
   taskStalls?: readonly { task: number; cause: { kind: string; peer?: string; dependency?: number; code: string } }[];
   pendingTaskOffers?: readonly { task: number; peer: string }[];
   isolatedChecks?: { pending?: number; orphans?: string[]; unknownReceipts?: readonly string[]; maintenanceUnavailable?: boolean };
+  piContinuations?: { unavailable: boolean; failure?: "unreadable" | "malformed" | "failed write"; held: { task: number; used: number }[] };
   memoryRead?: { truncated: boolean; scanned: number; limit: number };
   /** #2371: the deferred settlement queue: counts, and the task numbers still pending, failed or unresolved. Absent from an older hub. */
   memorySettlement?: { pending: number; settled: number; failed: number; unresolved: number; dropped: number; tasks: readonly { task: number; state: string; attempts: number }[] };
@@ -68,6 +69,9 @@ export interface StatusOutput {
 /** `peers`: one note per peer that shows no number, and why (no quota, nothing read yet); absent from an older hub. */
 interface BudgetOutput { budget: Record<string, any>; gate?: number; review?: { gate: ReviewGate; unknown_quota: ReviewUnknownQuota; rule: string }; peers?: { peer: string; kind?: string; note: string }[] }
 interface RosterRow { peer: string; on: boolean; startMode: string; state: string; queued: number; tasks: number }
+function piRecoveryWarning(view: NonNullable<StatusOutput["piContinuations"]>): string {
+  return `held (${view.failure ?? "state unavailable"}). Inspect earlier effects, repair pi-continuations.json in the hub state directory, then restart the daemon.`;
+}
 function settlementLine(view: NonNullable<StatusOutput["memorySettlement"]>): string {
   const open = view.tasks.filter(row => row.state !== "settled").map(row => `#${row.task} ${row.state}`).join(", ");
   return `${view.pending} pending, ${view.failed} failed, ${view.unresolved} unresolved, ${view.settled} settled${open ? `: ${open}` : ""}${view.unresolved ? "; an unresolved settlement is never replayed" : ""}`;
@@ -381,6 +385,8 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
   for (const pending of data.permissionDefaults ?? []) out.push(...detail("permission default", `${pending.peer}: never-ask from ${pending.source}, stays ask until a person confirms in ahub console`, columns, "attention"));
   for (const crash of data.crash ?? []) out.push(...detail("crash recovery", crash, columns, "attention"));
   for (const warning of data.isolatedChecks?.orphans ?? []) out.push(...detail("isolated check warning", warning, columns, "attention"));
+  if (data.piContinuations?.unavailable) out.push(...detail("Pi continuations", piRecoveryWarning(data.piContinuations), columns, "attention"));
+  for (const row of data.piContinuations?.held ?? []) out.push(...detail("Pi continuation held", `task #${row.task}, ${row.used} used. Awaiting owner inspection.`, columns, "attention"));
   for (const id of data.isolatedChecks?.unknownReceipts ?? []) out.push(...detail("check receipt", `${id}: unknown; receipt storage unavailable`, columns, "attention"));
   if (data.isolatedChecks?.maintenanceUnavailable) out.push(...detail("check maintenance", "unavailable; saved run outcomes are unchanged", columns, "attention"));
   const s = initialConsoleState(); s.panel = 1; s.peers = data.peers; s.budget = data.budget ?? {};
@@ -508,6 +514,8 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
   for (const pending of data.permissionDefaults ?? []) add("warn", `permission default: ${pending.peer} never-ask from ${pending.source} stays ask until a person confirms`, "ahub console");
   for (const crash of data.crash ?? []) add("warn", `crash recovery: ${crash}`);
   for (const warning of data.isolatedChecks?.orphans ?? []) add("warn", `isolated check: ${warning}`);
+  if (data.piContinuations?.unavailable) add("warn", "Pi continuations " + piRecoveryWarning(data.piContinuations));
+  for (const row of data.piContinuations?.held ?? []) add("warn", `Pi continuation held for task #${row.task}, ${row.used} used. Awaiting owner inspection.`);
   for (const id of data.isolatedChecks?.unknownReceipts ?? []) add("warn", `check receipt ${id}: unknown; receipt storage unavailable`);
   if (data.isolatedChecks?.maintenanceUnavailable) add("warn", "check maintenance unavailable; saved run outcomes are unchanged");
   for (const warning of data.attentionItems ?? []) {

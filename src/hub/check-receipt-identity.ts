@@ -91,7 +91,7 @@ export function judgeRun(input: { preflight?: RunPreflight; completion?: RunComp
   if (preflight.outcome === "mismatch") return completion ? refused("contradictory", "completion-after-mismatch") : refused("prelaunch-mismatch", "mismatch-before-launch");
   if (!completion) return refused("missing", "no-completion");
   const changed = FIELDS.filter(field => completion.identity[field] !== current.identity[field]);
-  const nothingRan = isDeferral(completion.execution) ? { deferred: true as const } : {};
+  const nothingRan = completion.execution?.run === preflight.run && isDeferral(completion.execution) ? { deferred: true as const } : {};
   if (current.cancelled) return refused("late", "cancelled-before-receipt", { ...(changed.length ? { changed } : {}), ...nothingRan });
   if (changed.length) return refused(changed.some(field => REPLACED_BY.includes(field)) ? "late" : "unusable", "identity-changed", { changed, ...nothingRan });
   return executionJudgment(completion.execution, preflight.run);

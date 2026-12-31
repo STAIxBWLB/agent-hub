@@ -132,6 +132,14 @@ export class PiToolReceipts {
   }
   get unsettled(): boolean { return this.inFlight > 0 || this.unsettledCount !== 0; }
 
+  /** Only the bridge knows which pending call is answering an inspection request. */
+  otherUnsettled(session: string, callId: string): boolean {
+    const key = JSON.stringify([session, callId]);
+    if (this.closing || !this.pending.has(key)) return true;
+    for (const active of this.pending.keys()) if (active !== key) return true;
+    return !!this.db.query("SELECT 1 FROM pi_tool_receipts WHERE state NOT IN ('done','abandoned') AND NOT (session=? AND call_id=?) LIMIT 1").get(session, callId);
+  }
+
   private requireQuiescent(): void {
     if (this.closing || this.inFlight) throw new Error("Pi tool ledger is busy or shutting down");
   }

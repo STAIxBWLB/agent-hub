@@ -304,6 +304,8 @@ const restart: Record<string, string> = {
   adapter_modules: "External adapter modules are verified and imported only at daemon startup",
   adapters: "Configured adapter identity, commands and capability policy are fixed at daemon startup",
   instances: "Native instance identity, worktree, ports and account bindings are fixed at daemon startup",
+  // The store belongs to the daemon and outlives each native session.
+  "pi.continuation_recovery": "The daemon restores continuation slots before delivering queued work",
   ...Object.assign({}, ...NATIVE_CONFIGURATION.map(policy => policy.restartReasons ?? {})),
   memory: "Open memory consumers, selected profile, client and sync timer must be quiesced together",
   omniroute: "Credentials and gateway clients are bound to relay ownership", mlx: "Model runtime ownership and device resources belong to this daemon",
