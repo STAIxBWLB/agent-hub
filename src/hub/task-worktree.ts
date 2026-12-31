@@ -6,7 +6,7 @@ import { isDenied } from "../local/deny.ts";
 import { childEnv } from "./child-process.ts";
 import type { PeerId } from "./envelope.ts";
 import { hubGitArgv, hubGitEnv, hubGitSync } from "./git.ts";
-import { grantablePath } from "./permission-mode.ts";
+import { grantablePath } from "./permission-paths.ts";
 import { realPath } from "./project.ts";
 import type { DependencyPreparation } from "../pi/task-dependencies.ts";
 
@@ -31,6 +31,12 @@ const CONFIG_REFUSED = "^(include\\.path|includeif\\..*\\.path|extensions\\.part
 export const taskWorktreePath = (root: string, peer: PeerId, task: number): string => join(root, ".worktrees", `${peer}-${task}`);
 // used-by: test/task-worktree.test.ts
 export const taskWorktreeBranch = (peer: PeerId, task: number): string => `task/${task}-${peer}`;
+
+/** Preview only. Two candidates for the same task and peer must still have distinct targets. */
+export function attemptTarget(root: string, peer: PeerId, task: number, attempt: number) {
+  const suffix = `.attempt-${attempt}`;
+  return { path: taskWorktreePath(root, peer, task) + suffix, branch: taskWorktreeBranch(peer, task) + suffix };
+}
 
 interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: string; base: string; /** The hub's own last commit on the branch, once it made one. */ head?: string }
 type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };

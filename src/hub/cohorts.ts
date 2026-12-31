@@ -80,6 +80,13 @@ export type Completion =
   | { action: "request"; why: string; requests: number; cohort: Cohort }
   | { action: "unresolved"; why: string; cohort: Cohort };
 
+/** Read the existing fence without mutating a cohort. Undefined means no current integration applies. */
+export function cohortConfirmation(c: Cohort | undefined, task: number, gen: number, tree: string): boolean | undefined {
+  const ig = c?.integration;
+  if (!c?.silent || !ig || ig.task !== task || ig.revision !== c.revision || ig.closed) return undefined;
+  return !!ig.confirmed && ig.gen === gen && ig.tree === tree;
+}
+
 export class Cohorts {
   private readonly live: Cohort[] = [];
   private next = 1;
@@ -280,10 +287,7 @@ export class Cohorts {
    * last to finish (the revision moved) is an earlier finisher again, and its own check counts.
    */
   holds(task: number, gen: number, tree: string): boolean {
-    const c = this.of(task);
-    const ig = c?.integration;
-    if (!c || !c.silent || !ig || ig.task !== task || ig.revision !== c.revision || ig.closed) return true;
-    return !!ig.confirmed && ig.gen === gen && ig.tree === tree;
+    return cohortConfirmation(this.of(task), task, gen, tree) ?? true;
   }
 
   /** The task lost its owner (released, unassigned): it leaves the cohort, and the revision moves on. */
