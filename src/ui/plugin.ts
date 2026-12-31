@@ -20,6 +20,7 @@ import { projectConsole, type Lifecycle, type ManagerOptions } from "../hub/mana
 import { DASHBOARD_VIEWS, renderDashboard } from "../hub/ui.ts";
 import { parseLineageResult } from "../hub/execution-lineage.ts";
 import { executionLineageLines } from "./lineage-view.ts";
+import { evidenceLines } from "./evidence-view.ts";
 import { officeModel, type OfficeScene } from "./office-model.ts";
 import { instructedAnswerItem, personEvidence, questionItem, QUESTION_ITEM, type InboxAnswers, type QuestionRowView } from "./plugin-questions.ts";
 import { canPublishResults, receiptEvidence, resultItem, RESULT_ACTIONS, RESULT_ITEM, type ResultAction, type ResultRowView } from "./plugin-results.ts";
@@ -187,7 +188,7 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
   const registry = options.registry ?? new Registry(join(options.home, "registry.db"));
   const owned = !options.registry;
   const lifecycle = options.lifecycle ?? lazyLifecycle();
-  const { list, act, answer, receipt, consoleControl, lineage, guidance, guidanceProbe, boardRevision } = projectConsole({ registry, lifecycle, home: options.home, forwardTimeoutMs: options.forwardTimeoutMs });
+  const { list, act, answer, receipt, consoleControl, lineage, evidence, guidance, guidanceProbe, boardRevision } = projectConsole({ registry, lifecycle, home: options.home, forwardTimeoutMs: options.forwardTimeoutMs });
   const dashboard = panelAssets(), guide = guidancePanelAssets();
   const assets = { css: `${dashboard.css}\n${guide.css}`, js: `${dashboard.js.replace("export default (host) => {", "const createDashboard = (host) => {")}\n${guide.js.replace("export default (host) => {", "const createGuidance = (host) => {")}\nexport default (host) => {
     const dashboardMount = host.mount.ownerDocument.createElement('div'), guidanceMount = host.mount.ownerDocument.createElement('div');
@@ -541,6 +542,11 @@ export function createProvider(options: { visualPolicy?: (cwd: string) => Promis
         if (!result.ok || !("guidance" in result) || !result.guidance) return { ok: false, panel: "guidance", error: "error" in result ? result.error : "guidance read unavailable" };
         return { ok: true, panel: "guidance", guidance: result.guidance, lines: guidanceLines(result.guidance) };
       }
+      if (input.panel === "evidence") {
+        const { panel, after: _after, projectId, instanceId, ...query } = input;
+        const reply = await evidence({ projectId, instanceId }, query);
+        return reply.ok ? { ...reply, panel, lines: evidenceLines(reply.evidence) } : { ...reply, panel };
+      }
       if (input.panel === "lineage") {
         const query = Object.fromEntries(LINEAGE_QUERY.filter((key) => input[key] !== undefined).map((key) => [key, input[key]]));
         const reply = await lineage({ projectId: input.projectId, instanceId: input.instanceId }, query);
@@ -689,7 +695,7 @@ const POLL_MS = 2_000, INBOX_MAX_AGE_MS = 1_000, SPACE_MAX_AGE_MS = POLL_MS;
 // `reads` admits a snapshot route that is not a panel (#1632). A 0.2.x console ignores `reads` and `revision`, and keeps panels as its route allowlist.
 const capabilities = {
   actions: [...FORWARDED, ...INBOX_VERBS, ...QUESTION_ACTIONS, ...RESULT_ADVERTISED, ...REVIEW_ACTIONS],
-  reads: ["lineage"], confirm: true, multiProject: true, inbox: true, inboxMaxAgeMs: INBOX_MAX_AGE_MS,
+  reads: ["lineage", "evidence"], confirm: true, multiProject: true, inbox: true, inboxMaxAgeMs: INBOX_MAX_AGE_MS,
   space: true, spaceMaxAgeMs: SPACE_MAX_AGE_MS,
   revision: true, // #1635: the shell asks `revision()` before its own panel poll and skips the snapshot when the value is unchanged, for at most 60 s.
 };

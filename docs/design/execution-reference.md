@@ -291,7 +291,7 @@ in-stack from the same `Tasks` projection the CLI and MCP read. This lineage rea
 adds no protocol message, panel id or action id, and leaves `DASHBOARD_VIEWS` and
 the advertised actions unchanged. Independent features, such as the read-only
 Guidance panel, may append their own panels to `manifest.panels` under their own
-contracts. The provider advertises `capabilities.reads: ["lineage"]` for consoles
+contracts. The provider advertises `capabilities.reads: ["lineage", "evidence"]` for consoles
 that support non-navigation reads (#1632). The pinned agent-console 0.4.4 admits
 the lineage route and adds no navigation tab for it. The existing Guidance panel
 issues the read: "Read lineage" sends the selected project, its instance and the
@@ -301,6 +301,12 @@ command that reads the next page. Agent-console
 0.2.0 loads the same manifest and refuses the route with HTTP 400; the panel shows
 that refusal, like any other failed lineage read, as one line in its status notice
 and never as a blank view. Equivalent admitted views share the same read path.
+
+**Read evidence** (#2509) uses the same project and task selection. It has
+its own instance-bound read port and requires the daemon's `task_evidence`
+feature. The [task evidence view](task-board.md#task-evidence-in-guidance-2509)
+compares review and execution separately. Both reads discard a late reply
+after the selection changes or the panel closes.
 
 `src/ui/plugin.ts` answers `snapshot({panel: "lineage", ...})` with
 `{ok: true, panel: "lineage", lineage, lines}`. The lines come from

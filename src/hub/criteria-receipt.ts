@@ -34,7 +34,7 @@ export interface CriteriaView { id?: string; ready: boolean; blockers: string[];
 
 /** Review evidence of one criterion from an existing receipt. No head or another head is stale. Nothing is recorded. */
 export type CriterionReview = { state: "missing" | "stale" | "verified" | "failed" | "unverified" };
-// used-by: src/hub/contract-evidence.ts
+// used-by: src/ui/evidence-view.ts
 export function criterionReview(receipt: CriteriaReceipt | undefined, criterion: string, head: string): CriterionReview {
   const row = receipt?.criteria.find(item => item.id === criterion);
   if (!receipt || !row) return { state: "missing" };

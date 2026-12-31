@@ -69,7 +69,7 @@ export function criterionEvidence(input: CriterionEvidenceInput): CriterionEvide
     if (before.body !== after.body) changes.push("body");
   }
   if (testBefore !== undefined && testAfter !== undefined && testBefore !== testAfter) changes.push("test-title");
-  const known = !!before && !!after;
+  const known = !!before && !!after && (testBefore === undefined) === (testAfter === undefined);
   const structure: CriterionEvidence["structure"] = { state: !known && !changes.length ? "unknown" : changes.length ? "changed" : "unchanged", changes };
   const result = (state: ExecutionState, extra: Partial<CriterionEvidence["execution"]> = {}): CriterionEvidence["execution"] => ({ state, executed: 0, passed: 0, failed: 0, ...extra });
   const execution = ((): CriterionEvidence["execution"] => {
@@ -82,6 +82,8 @@ export function criterionEvidence(input: CriterionEvidenceInput): CriterionEvide
     if (!observed) return result("unrun");
     if (unbound(observed.key).length) return result("unknown", { reason: "missing-binding" });
     const mismatched = JOIN_FIELDS.filter(field => observed.key?.[field] !== expected[field]);
+    if (after && contractRevision(after) !== expected.contractRevision && !mismatched.includes("contractRevision"))
+      mismatched.push("contractRevision");
     if (mismatched.length) return result("stale", { mismatched });
     const { executed, passed, failed } = observed;
     if (!counts(executed) || !counts(passed) || !counts(failed) || passed + failed !== executed) return result("unknown", { reason: "inconsistent-observation" });

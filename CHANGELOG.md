@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- Choose **Read evidence** in the Guidance panel to see which task criteria still lack a current execution pass. The view shows review and execution results separately and hides private details (Refs #2509).
 - A read-only projection joins, for one acceptance criterion, its covering rule or gap, the symbol structure, the executed verifier result and the review evidence as separate fields, and marks a result for another candidate stale (Refs #2504). No command or screen uses it yet.
 - A check receipt now reports what happened to it (ran, deferred, mismatch before launch, lost, cancelled, timed out, contradictory, late) apart from whether it counts as evidence, and a native remote receipt reads as identity incomplete (Refs #2505). A deferral (exit 75) costs no attempt and exit 78 stays a command result.
 

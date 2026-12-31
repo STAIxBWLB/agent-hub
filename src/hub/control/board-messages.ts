@@ -2,6 +2,8 @@
 import { attestedClaude } from "./conductor-session.ts";
 import { conductorPeer } from "../conductor.ts";
 import { readControl } from "../control-client.ts";
+import { OWNERSHIP_EVENTS } from "../tasks.ts";
+import { evidenceTaskId, taskEvidence } from "../../ui/evidence-view.ts";
 import { dogfoodLines } from "../dogfood-read.ts";
 import { HUB, USER } from "../envelope.ts";
 import type { LineageResult } from "../execution-lineage.ts";
@@ -239,6 +241,24 @@ function lineageReply(body: Record<string, unknown> & { link?: LineageLinkReceip
     return { ...body, lineage: { ...body.lineage, edges } };
   }
   return body;
+}
+
+// One synchronous, console-only read. No task text, receipt refs or check output crosses the control socket.
+export function evidenceMessage(scope: DaemonScope, { sock, c, msg, reply }: ControlMessage): void {
+  const { t: _t, rid: _rid, ...input } = msg;
+  const taskId = evidenceTaskId(input);
+  if (c.role !== "console" || sock.data !== c || c.closed || scope.stopping || !taskId)
+    return void reply({ ok: false, error: "Select a task in the current console session." });
+  try {
+    const task = scope.board.get(taskId);
+    if (!task) return void reply({ ok: false, error: "Task evidence unavailable." });
+    if (scope.tasks.isPii(task) || task.signals.includes("pii") || task.signals.includes("pii_path"))
+      return void reply({ ok: true, evidence: { state: "private", taskId } });
+    // The public history is a short tail. Count owner changes on the full card before projecting it.
+    const generation = task.history.reduce((n, h) => n + Number(OWNERSHIP_EVENTS.has(h.event)), 0);
+    const check = task.history.findLast(h => h.event === "check run passed" || h.event === "check run failed");
+    reply({ ok: true, evidence: taskEvidence(scope.tasks.publicView(task), generation, check?.requestHead) });
+  } catch { reply({ ok: false, error: "Task evidence unavailable." }); }
 }
 
 // lineage_show, lineage_link

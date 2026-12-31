@@ -1912,6 +1912,16 @@ the panel cannot read, run `ahub lineage show --task <id>` in the project
 directory. When more pages follow, the panel shows that command with the
 `--cursor` value of the next page.
 
+In **Guidance**, select a running project, enter a task ID and choose
+**Read evidence** to compare the submitted commit with the criteria, review
+and check heads. No creation epoch is needed. A verified review can still
+show `execution unlinked` because the board lacks the execution identity.
+The gaps list names criteria without a current execution pass. Missing costs,
+arms, ties and stop reasons display as unknown. A private task shows only
+its number and `[pii]`. If the read is unavailable, check the selected
+instance and use a hub with `task_evidence` and a console that supports
+non-navigation reads, such as agent-console 0.4.4.
+
 `ahub lineage link --task <id> --task-created <epoch-ms> --revision <flow-revision>
 --ref '<ExecutionReferenceV1 JSON>' [--from '<local source reference JSON>']` admits inert, deduplicated declared metadata
 through Tasks. Read `ahub task show <id> --json` first to obtain the task's current

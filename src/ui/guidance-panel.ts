@@ -13,7 +13,7 @@ export default (host) => {
   root.hidden = true;
   const title = node('h2', 'Guidance');
   const introduction = node('p', 'Inspect task-bound declarations and editable-section diffs. Source evidence is a declaration; actual handoff, testing and model consumption are unknown.');
-  const instructions = node('p', 'Create or withdraw with the authorized ahub guidance CLI or MCP tools. This panel only reads declarations. Read lineage shows the execution lineage of the selected task and needs only the project and task ID.');
+  const instructions = node('p', 'Create or withdraw with the authorized ahub guidance CLI or MCP tools. Select a project and task ID to read execution lineage or compare review and execution evidence.');
   const probeForm = node('form', undefined, 'ahub-guidance-probe');
   const probeId = node('input'); probeId.type = 'text'; probeId.autocomplete = 'off'; probeId.required = true;
   probeId.pattern = '[a-f0-9]{64}'; probeId.maxLength = 64; probeId.spellcheck = false;
@@ -42,20 +42,22 @@ export default (host) => {
   const listButton = node('button', 'List declarations'); listButton.type = 'submit';
   const projectsButton = node('button', 'Refresh projects'); projectsButton.type = 'button';
   const lineageButton = node('button', 'Read lineage'); lineageButton.type = 'button';
-  scopeForm.append(listButton, lineageButton, projectsButton);
+  const evidenceButton = node('button', 'Read evidence'); evidenceButton.type = 'button';
+  scopeForm.append(listButton, lineageButton, evidenceButton, projectsButton);
   const notice = node('p', 'Select a project, task ID and task creation epoch.');
   notice.setAttribute('role', 'status'); notice.setAttribute('aria-live', 'polite');
   const recordList = node('div', undefined, 'ahub-guidance-records');
   const next = node('button', 'Next page'); next.type = 'button'; next.hidden = true;
   const output = node('pre', undefined, 'ahub-guidance-output');
-  output.tabIndex = 0; output.setAttribute('aria-label', 'Guidance or lineage public details');
+  output.tabIndex = 0; output.setAttribute('aria-label', 'Guidance, lineage or evidence public details');
   root.append(title, introduction, instructions, scopeForm, notice, recordList, next, output, probeForm, probeNote, probeOutput);
   host.mount.append(root);
-  let generation = 0, disposed = false, visible = false, projects = [], cursor, busy = false, lineageToken = 0;
+  let generation = 0, disposed = false, visible = false, projects = [], cursor, busy = false, taskReadToken = 0;
   const state = (message) => { notice.textContent = message; };
   const update = () => {
     listButton.disabled = busy;
     lineageButton.disabled = busy;
+    evidenceButton.disabled = busy;
     projectsButton.disabled = busy;
     probeButton.disabled = busy;
     next.disabled = busy;
@@ -81,8 +83,8 @@ export default (host) => {
   };
   const active = (token) => !disposed && visible && token === generation;
   const failure = () => state('Guidance unavailable. Refresh the selected task scope or check access and guidance_views support.');
-  // A lineage read depends on the project and task ID only, so typing a creation epoch or a probe ID must not cancel it.
-  const readingLineage = () => busy && lineageToken === generation;
+  // A lineage or evidence read depends on the project and task ID only, so typing a creation epoch or a probe ID must not cancel it.
+  const readingTask = () => busy && taskReadToken === generation;
   const track = (work) => { void work.catch(() => {}); };
   async function refreshProjects(wanted) {
     invalidate();
@@ -138,10 +140,31 @@ export default (host) => {
     } catch { if (active(token)) failure(); }
     finally { if (active(token)) { busy = false; update(); } }
   }
+  async function readEvidence() {
+    const target = taskTarget();
+    if (!target) { state('Select a running project and enter a valid task ID.'); return; }
+    const token = taskReadToken = ++generation;
+    busy = true; next.hidden = true; cursor = undefined; recordList.replaceChildren(); output.textContent = '';
+    update(); state('Reading evidence...');
+    const unavailable = 'Evidence unavailable. Refresh the project and check the selected task.';
+    try {
+      const result = await host.snapshot({ panel: 'evidence', ...target });
+      if (!active(token)) return;
+      if (result?.ok !== true || result.evidence?.taskId !== target.taskId || !['private', 'available'].includes(result.evidence.state)
+        || !Array.isArray(result.lines) || !result.lines.length || result.lines.some(line => typeof line !== 'string')) {
+        state(result?.error === 'unknown panel' ? 'Evidence unavailable. Upgrade agent-console to read evidence.'
+          : result?.error === 'Please upgrade and restart the hub to read evidence.' ? result.error : unavailable);
+        return;
+      }
+      output.textContent = result.lines.join('\n');
+      state('Evidence read.');
+    } catch { if (active(token)) state(unavailable); }
+    finally { if (active(token)) { busy = false; update(); } }
+  }
   async function readLineage() {
     const target = taskTarget();
     if (!target) { state('Select a running project and enter a valid task ID.'); return; }
-    const token = lineageToken = ++generation, show = 'ahub lineage show --task ' + target.taskId, command = show + ' in the project directory';
+    const token = taskReadToken = ++generation, show = 'ahub lineage show --task ' + target.taskId, command = show + ' in the project directory';
     const retry = ' Use Refresh projects and read again, or run ' + command + '.';
     busy = true; next.hidden = true; cursor = undefined; recordList.replaceChildren(); output.textContent = '';
     update(); state('Reading lineage...');
@@ -186,14 +209,15 @@ export default (host) => {
   }
   scopeForm.addEventListener('submit', event => { event.preventDefault(); track(read('list')); });
   probeForm.addEventListener('submit', event => { event.preventDefault(); track(readProbe()); });
+  evidenceButton.addEventListener('click', () => track(readEvidence()));
   lineageButton.addEventListener('click', () => track(readLineage()));
   projectsButton.addEventListener('click', () => track(refreshProjects()));
   next.addEventListener('click', () => { if (cursor) track(read('list', undefined, cursor)); });
   for (const input of [project, task, epoch]) input.addEventListener('input', () => {
-    if (input === epoch && readingLineage()) return;
-    invalidate(); state('Task scope changed. List declarations or read lineage for the selected scope.');
+    if (input === epoch && readingTask()) return;
+    invalidate(); state('Task scope changed. Read declarations, lineage or evidence for the selected task.');
   });
-  probeId.addEventListener('input', () => { probeOutput.textContent = ''; if (readingLineage()) return; generation++; busy = false; update(); state('Probe id changed. Read probe status to refresh.'); });
+  probeId.addEventListener('input', () => { probeOutput.textContent = ''; if (readingTask()) return; generation++; busy = false; update(); state('Probe id changed. Read probe status to refresh.'); });
   return {
     show(_panel, params) {
       if (disposed) return;

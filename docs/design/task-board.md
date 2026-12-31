@@ -30,6 +30,9 @@ paths:
   - src/hub/tasks-specs.ts
   - src/hub/specs.ts
   - src/hub/contract-evidence.ts
+  - src/hub/criteria-receipt.ts
+  - src/ui/evidence-view.ts
+  - test/evidence-view.test.ts
   - src/hub/check-receipt-identity.ts
   - src/hub/attempt-plan.ts
   - src/hub/cohorts.ts
@@ -671,7 +674,34 @@ semantics and ordinary dev-profile completion behavior.
 
 ## Criterion evidence projection (#2504 T1)
 
-`criterionEvidence` is a pure, read-only projection for one acceptance criterion. It joins four separate fields and never merges them: the covering rule with its rationale from the newest done row whose report matches the expected head and binding, or an explicit gap (more than one covering spec is ambiguous and lists all of them) (a cover report that errored or was cut short is unknown, never a gap); the structure of the symbol (name, signature, body, test title); the executed verifier result; and the review evidence from the existing criteria receipt. An execution result is bound to the candidate by repository, task, goal revision, owner generation, attempt, base, criterion, contract revision (name and signature, not body), head, tree, verifier and environment, and any difference makes it `stale`. The execution states are `unlinked`, `unrun`, `stale`, `zero-executed`, `failed`, `incomplete` (a declared matrix has a case that did not run and pass, so one passing negative test never satisfies it), `passed`, and `unknown` for an absent tool, an identifier outside the code allowlist, a join field left blank on either side (two blanks are not agreement), or counts that contradict each other or the per-case results. A matrix verifier with no declared matrix is `incomplete`. Verifiers are identifiers mapped in code; spec and issue text is data and is never executed. A missing receipt or criterion is shown as missing evidence and no receipt is created. A receipt that binds no head, or another head, is stale, not missing. The projection changes no receipt shape, draft rule, stamp or stored row, adds no gate, board write or network call, and has no production caller yet. It proves nothing about a candidate whose structure differs or whose run is stale: structure and test count are not behavior, and a passing run is evidence for exactly the joined candidate. Execution identity is defined in #2505 and presentation belongs to #2509.
+`criterionEvidence` is a pure, read-only projection for one acceptance criterion. It joins four separate fields and never merges them: the covering rule with its rationale from the newest done row whose report matches the expected head and binding, or an explicit gap (more than one covering spec is ambiguous and lists all of them) (a cover report that errored or was cut short is unknown, never a gap); the structure of the symbol (name, signature, body, test title); the executed verifier result; and the review evidence from the existing criteria receipt. An execution result is bound to the candidate by repository, task, goal revision, owner generation, attempt, base, criterion, contract revision (name and signature, not body), head, tree, verifier and environment, and any difference makes it `stale`. The execution states are `unlinked`, `unrun`, `stale`, `zero-executed`, `failed`, `incomplete` (a declared matrix has a case that did not run and pass, so one passing negative test never satisfies it), `passed`, and `unknown` for an absent tool, an identifier outside the code allowlist, a join field left blank on either side (two blanks are not agreement), or counts that contradict each other or the per-case results. A matrix verifier with no declared matrix is `incomplete`. Verifiers are identifiers mapped in code; spec and issue text is data and is never executed. A missing receipt or criterion is shown as missing evidence and no receipt is created. A receipt that binds no head, or another head, is stale, not missing. The projection changes no receipt shape, draft rule, stamp or stored row, adds no gate, board write or network call, and is used by the attempt preview and the evidence view. It proves nothing about a candidate whose structure differs or whose run is stale: structure and test count are not behavior, and a passing run is evidence for exactly the joined candidate. Execution identity is defined in #2505 and presentation belongs to #2509.
+
+A test title observed on only one side leaves otherwise unchanged structure
+unknown. If the current symbol's name and signature yield a contract revision
+different from the expected key, even a matching observation is stale.
+
+### Task evidence in Guidance (#2509)
+
+**Read evidence** asks for a single task on the selected project and daemon
+instance. The console-only `evidence_show` read takes just `taskId`. It checks
+privacy before returning anything about the task. A private response contains
+only the task ID and a private marker. Public responses contain bounded IDs,
+counts, hashes and fixed labels. Prompts, paths, commands and receipt refs stay
+out of the response.
+
+The producer counts owner changes across the full task history. It keeps the
+submitted commit, criteria receipt head, reviewed head and isolated check
+request head distinct. Only the submitted commit can make a criteria receipt
+current. The board does not independently bind the goal revision, attempt,
+contract revision, tree, verifier or environment to an execution. A verified
+review therefore still leaves a gap in execution evidence.
+
+For a complete comparison, each result goes through `criterionEvidence`.
+Only a current pass covers a criterion. Failed runs remain observed, superseded
+results count as stale and a lost result counts as unknown. At most 32 criteria
+and 128 arms fit in a view. Oversized comparisons are refused in full. Missing
+arm, tie, stop and usage facts remain unknown. The board records none of these
+arm comparisons today. Synthetic fixtures exercise them through the same view.
 
 ## Remote run identity and receipt disposition (#2505 T2)
 

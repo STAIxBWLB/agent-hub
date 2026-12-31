@@ -234,6 +234,25 @@ function panelFixture() {
   return { assets, panel, mount, root, form, project, task, epoch, output, notice, button, requests, effects, select, initial, answer };
 }
 
+test("evidence replies follow the current task and project even if a previous read completes last", async () => {
+  const f = panelFixture(); await f.initial();
+  const read = () => { f.button("Read evidence").dispatch("click"); return f.requests.at(-1)!; };
+  const answer = (taskId: number, line: string) => ({ ok: true, evidence: { taskId, state: "available" }, lines: [line] });
+  const old = read();
+  expect(old.input).toEqual({ panel: "evidence", projectId: "p1", instanceId: "i1", taskId: 7 });
+  f.select("p2", "8", "");
+  const current = read();
+  expect(current.input).toEqual({ panel: "evidence", projectId: "p2", instanceId: "i2", taskId: 8 });
+  current.reply.resolve(answer(8, "current")); await turn();
+  old.reply.resolve(answer(7, "late")); await turn();
+  expect(f.output.textContent).toBe("current");
+  read().reply.resolve(answer(7, "wrong task")); await turn();
+  expect(f.output.textContent).toBe("");
+  const hidden = read(); f.panel.hide(); hidden.reply.resolve(answer(8, "hidden")); await turn();
+  expect(f.output.textContent).toBe("");
+  expect(f.effects).toEqual([]);
+});
+
 describe("actual generated Guidance panel: lineage read (#1632)", () => {
   const lines = ["Execution lineage (metadata only)", "<img src=x onerror=bad()>", "Page complete."];
   const read = (f: ReturnType<typeof panelFixture>) => { f.button("Read lineage").dispatch("click"); return f.requests.at(-1)!; };
