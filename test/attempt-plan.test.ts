@@ -126,3 +126,41 @@ test("blocked steps never win and missing token data is not inferred from a pass
   expect(report.selected).toEqual([]);
   expect(report.tokens).toBeNull();
 });
+
+test("combined verifier usage includes the losing arm and the full check exactly once", () => {
+  const full = { ...check, attempt: 4, criterion: "parent", matrix: ["boundary"] };
+  const preview = previewAttempts({ ...race(), shape: "mixed", arms: [...race().arms, arm(3)], full });
+  const results = [result(1), result(2), result(3, "AC3")];
+  const parts = [1, 3].map(attempt => ({ ...candidate(attempt), attempt }));
+  const cohort = { id: 1, revision: 1, silent: true, members: new Map(), intents: new Map(), held: new Set<number>(),
+    integration: { task: binding.task, owner: "pi", gen: binding.ownerGeneration, revision: 1,
+      tree: candidate(4).tree, at: 1, requests: 1, confirmed: true } };
+  const run = (patch: Partial<AttemptReplay["results"][number]>, select = [1, 3]) => replayAttempts(preview, {
+    activeRevision: 3, results, select, combined: { cohort, parts, result: {
+      ...result(4, "parent"), tokens: 7, elapsedMs: 11,
+      observation: { ...pass(key(4, "parent")), cases: { boundary: "passed" } }, ...patch,
+    } },
+  });
+  const report = run({});
+  expect(report.parent).toBe("passed");
+  expect(report.tokens).toBe(22);
+  expect(report.attempts.map(a => a.attempt)).toEqual([1, 2, 3, 4]);
+  expect(report.attempts.at(-1)).toEqual({ attempt: 4, criterion: "parent", candidate: candidate(4),
+    tokens: 7, elapsedMs: 11, outcome: "passed" });
+  expect(report.ties).toEqual([{ criterion: "AC1", attempts: [1, 2] }]);
+  expect(report.selected).toEqual([1, 3]);
+  expect(run({}, [4]).selected).toEqual([]);
+  const failed = run({ observation: { ...failure, key: key(4, "parent") } });
+  expect(failed.parent).toBe("failed");
+  expect(failed.attempts.at(-1)?.outcome).toBe("failed");
+  expect(failed.tokens).toBe(22);
+  const missing = run({ tokens: undefined, elapsedMs: undefined });
+  expect(missing.attempts.at(-1)).toMatchObject({ attempt: 4, tokens: null, elapsedMs: null });
+  expect(missing.tokens).toBeNull();
+  expect(run({ tokens: 0 }).tokens).toBe(15);
+  expect(run({ status: "late" }, []).tokens).toBe(22);
+  expect(() => run({ tokens: -1 })).toThrow();
+  expect(() => run({ elapsedMs: -1 })).toThrow();
+  expect(() => run({ tokens: Number.MAX_SAFE_INTEGER })).toThrow();
+  expect(() => run({ attempt: 1 })).toThrow();
+});

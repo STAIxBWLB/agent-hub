@@ -1923,6 +1923,9 @@ test("passing repairs need a fresh full check of the confirmed combined tree (#2
     if (fixed) expect(cohortConfirmation(cohort, parentId, binding.ownerGeneration + 1, state.tree)).toBe(false);
   }
   expect(reports.map(r => r.parent)).toEqual(["failed", "passed"]);
+  expect(reports.map(r => r.attempts.map(a => a.attempt))).toEqual([[3, 4, 5], [3, 4, 6]]);
+  expect(reports.map(r => r.attempts.at(-1)?.outcome)).toEqual(["failed", "passed"]);
+  expect(reports.map(r => r.tokens)).toEqual([null, null]);
   expect(rejected).toEqual(["unconfirmed", "stale", "unconfirmed", "stale", "incomplete"]);
 });
 

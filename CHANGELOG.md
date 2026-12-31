@@ -8,7 +8,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - The console plugin targets agent-console 0.4.4. The Guidance panel has a Read lineage button that shows the selected task's execution lineage in a console that supports non-navigation reads. The plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and refuse the lineage read, which the panel shows as a one-line error. When a lineage has more pages, the panel names the command that reads the next one, cursor included (Refs #1632, #1635).
 
-- An offline planning preview shows limits and blockers for single attempts, targeted repairs, slices, races and mixed plans. It keeps ties explicit and requires a fresh check of a combined tree (Refs #2508).
+- An offline planning preview shows limits and blockers for single attempts, targeted repairs, slices, races and mixed plans. It keeps ties explicit and requires a fresh check of a combined tree. Reported token use includes the combined check and stays unknown if any attempt lacks a count (Refs #2508).
 
 ## 0.75.0
 

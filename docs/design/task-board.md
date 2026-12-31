@@ -673,8 +673,10 @@ target name includes the attempt number. In input order, each unblocked
 step reserves its declared paths and one preview slot. A held peer, an
 unavailable slot or a conflicting writer blocks only the affected step.
 
-Replay keeps every attempt, including losers and missing results. Missing
-token usage makes the total unknown. Only a current, eligible result that
+Replay keeps every arm, including losers and missing results. A recorded
+full verification adds one row with its own outcome, elapsed time and tokens,
+even if the parent stays open. The total includes that run once. Missing
+token usage in any row makes the total unknown. Only a current, eligible arm that
 the caller explicitly selects can count. Two eligible results for one
 criterion tie regardless of time. No eligible result means no winner.
 

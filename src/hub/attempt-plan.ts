@@ -157,17 +157,23 @@ function outcome(input: AttemptPlanInput, check: Check, result: Recorded | undef
 }
 
 /** A combined receipt must cover the chosen fragments and the newly confirmed parent tree. */
-function recombination(input: AttemptPlanInput, replay: AttemptReplay, selected: Recorded[]) {
-  const { combined, activeRevision } = replay;
+function recombination(input: AttemptPlanInput, combined: AttemptReplay["combined"], selected: Recorded[],
+  verified: ReturnType<typeof outcome> | undefined) {
   const { full } = input;
-  if (!combined || !full?.matrix.length) return "missing";
+  if (!combined || !full?.matrix.length || !verified) return "missing";
   const { parts, result, cohort } = combined;
   const target = result.candidate;
   if (!target || parts.length !== selected.length || !selected.every(s => parts.some(p =>
     p.attempt === s.attempt && p.head === s.candidate?.head && p.tree === s.candidate.tree))) return "stale";
   if (selected.some(s => s.candidate?.tree === target.tree || s.attempt >= full.attempt)) return "stale";
   if (cohortConfirmation(cohort, input.task, input.ownerGeneration, target.tree) !== true) return "unconfirmed";
-  return outcome(input, full, result, activeRevision);
+  return verified;
+}
+
+function attemptRow(check: Check, result: Recorded | undefined, state: ReturnType<typeof outcome> | "blocked") {
+  return { attempt: check.attempt, criterion: check.criterion, outcome: state, candidate: result?.candidate,
+    tokens: result?.tokens === undefined ? null : count(result.tokens),
+    elapsedMs: result?.elapsedMs === undefined ? null : count(result.elapsedMs) };
 }
 
 /** Offline evaluation only. Even a unique passing attempt needs an explicit selection. */
@@ -178,30 +184,34 @@ export function replayAttempts(preview: AttemptPreview, replay: AttemptReplay) {
   if (results.size !== replay.results.length || replay.results.some(r => !steps.some(s => s.attempt === r.attempt))) {
     throw new Error("duplicate or unplanned result");
   }
-  let tokens: number | null = 0;
-  const attempts = input.arms.map((arm, index) => {
+  const arms = input.arms.map((arm, index) => {
     const step = steps[index]!;
     const result = results.get(arm.attempt);
-    tokens = tokens === null || result?.tokens === undefined ? null : count(tokens + count(result.tokens));
     const overBudget = result && ((result.tokens !== undefined && result.tokens > arm.tokens)
-      || (result.elapsedMs !== undefined && count(result.elapsedMs) > arm.timeMs));
+      || (result.elapsedMs !== undefined && result.elapsedMs > arm.timeMs));
     const state = step.blockers.length ? "blocked"
       : overBudget || (step.contested && result?.status === "finished" && result.rubric !== input.rubric) ? "disqualified"
       : outcome(input, arm, result, replay.activeRevision);
-    return { attempt: arm.attempt, criterion: arm.criterion, outcome: state, candidate: result?.candidate,
-      tokens: result?.tokens ?? null, elapsedMs: result?.elapsedMs ?? null };
+    return attemptRow(arm, result, state);
   });
-  const eligible = Map.groupBy(attempts.filter(a => a.outcome === "passed"), a => a.criterion);
+  const eligible = Map.groupBy(arms.filter(a => a.outcome === "passed"), a => a.criterion);
   const ties = [...eligible].filter(([, group]) => group.length > 1)
     .map(([criterion, group]) => ({ criterion, attempts: group.map(a => a.attempt) }));
   const choice = replay.select ?? [];
-  const chosen = attempts.filter(a => choice.includes(a.attempt) && a.outcome === "passed");
+  const chosen = arms.filter(a => choice.includes(a.attempt) && a.outcome === "passed");
   const selected = chosen.length === choice.length && new Set(chosen.map(a => a.criterion)).size === chosen.length
     ? chosen.map(a => a.attempt) : [];
-  const criteria = new Set(attempts.map(a => a.criterion));
+  const criteria = new Set(arms.map(a => a.criterion));
   const noWinner = [...criteria].filter(id => !eligible.has(id));
+  // A full verification consumes resources even when the parent cannot accept its result.
+  const combined = replay.combined?.result;
+  if (combined && combined.attempt !== input.full?.attempt) throw new Error("duplicate or unplanned result");
+  const verified = combined && input.full && outcome(input, input.full, combined, replay.activeRevision);
+  const attempts = verified && input.full ? [...arms, attemptRow(input.full, combined, verified)] : arms;
+  const tokens = attempts.reduce<number | null>((sum, row) =>
+    sum === null || row.tokens === null ? null : count(sum + row.tokens), 0);
   const required = criteria.size;
   const parent = selected.length !== required ? "open" : required === 1 ? "passed"
-    : recombination(input, replay, selected.map(id => results.get(id)!));
+    : recombination(input, replay.combined, selected.map(id => results.get(id)!), verified);
   return { attempts, tokens, ties, noWinner, selected, parent };
 }
