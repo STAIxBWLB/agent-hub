@@ -27,13 +27,28 @@ import type { Sock } from "../daemon.ts";
 import type { DaemonScope } from "./scope.ts";
 import { briefField, planStructureNotice, checkpointRefusalMessage, reviewerView, reviewCount, reviewCountLine, reviewTurnCard, handoffListView, handoffOut } from "./hub-tool-helpers.ts";
 import { taskOpPart2 } from "./task-ops-more.ts";
+import type { SpecFreshnessMeasure } from "../tasks-specs.ts";
+
+/** #2674: off the event loop; the notice never waits for it. A partial scope without the runner measures nothing. */
+function specFreshnessFor(scope: DaemonScope): SpecFreshnessMeasure | undefined {
+  if (!scope.specsStatus) return undefined;
+  return async (root, ids) => {
+    const generation = scope.configRevision;
+    const current = () => !scope.stopping && scope.configRevision === generation;
+    const outcome = await scope.specsStatus.freshness({ root, config: scope.config.specs, generation, ids }, { current });
+    if (outcome.ok) return current() ? outcome.reply : undefined;
+    if (outcome.reason !== "busy" && outcome.reason !== "stopping")
+      scope.log(`specs freshness unavailable: ${outcome.reason === "failed" ? outcome.cause : outcome.reason}`);
+    return undefined;
+  };
+}
 
 // Proposal and acceptance can suspend. Keep the originating privacy fence even if the turn ends.
 function specNoticeFor(scope: DaemonScope, by: PeerId, held: boolean): (task: Task) => string {
   const origin = scope.turns.get(by);
   const excluded = held || origin?.private || origin?.attribution.pii;
   return task => scope.tasks.specNotice(task, by, scope.event,
-    !!excluded || origin !== scope.turns.get(by) || !!origin?.private || !!origin?.attribution.pii);
+    !!excluded || origin !== scope.turns.get(by) || !!origin?.private || !!origin?.attribution.pii, specFreshnessFor(scope));
 }
 
 export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a: Record<string, any>, inProcess: boolean, piiTurn: boolean, toolSocket: Sock | undefined, reviewTurn: boolean): Promise<string> {

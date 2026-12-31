@@ -65,6 +65,7 @@ unknown fields must accept them before it reads a release that has them.
 Before ingesting a release with spec telemetry, a strict collector must accept
 the `spec_read` kind and the optional fields `specsCoveringCount`, `specsReadCount`,
 `specsReadRatio`, `specsRead` and `specsCovering` under `agent-hub.events-export/v1`.
+Before a release with spec freshness it must also accept `specsFreshness` (#2674).
 
 A public `spec_read` row exports `specsCovering` as an array of up to 64 distinct
 SHA-256 hex digests of the recorded identifiers, hashed exactly like `specsRead[].id`.
@@ -82,6 +83,25 @@ covering set by the size of that set. It is zero for unread coverage and null
 for an empty set. Duplicate ids, inconsistent counts or invalid hashes make
 a public row unparsed. A PII or private row carries only the counts and a null
 ratio, with no spec ids, content hashes or `turnId`.
+
+A public `spec_read` row can also carry `specsFreshness` (#2674), an array of 1 to
+64 entries with exactly two keys:
+
+- `id`: the SHA-256 digest of the recorded identifier, equal to one entry of the
+  row's `specsCovering`. Ids are distinct and keep the order of `specsCovering`.
+- `state`: `fresh`, `stale`, `unverified`, `nonancestor` or `unknown`, as
+  `ahub specs check` reports it.
+
+The state describes the working tree of the checkout that produced the notice,
+measured once for each task and spec, at the first public notice that names the
+spec. The notice's own row is written at once without it. When the measurement
+ends, one more row repeats that notice's coverage and adds the states, so a
+collector must not count notices by counting rows. A spec with no entry was not
+measured: the check was busy, failed or ran out of its 15 seconds, or it found no
+row or several rows for the id. A row never carries an empty list or `null`, and a
+later notice does not measure that spec again. `unknown` is different: the check
+ran and could not decide. No path, title, commit id or commit count is exported.
+An entry list that breaks these rules is left out and the row is still exported.
 
 The optional `skill_read` kind (#1732 T2b) also keeps the export at v1.
 A task-bound turn starts with a snapshot, followed by cumulative updates
@@ -163,7 +183,7 @@ marked `private: true`, and PII tasks `pii: true`.
 | `person_op` | One admitted off-board operation. Local fields are `op` (`restart`, `trust`, `queue-discard`, `queue-resolve`, `takeover`, `peer-release`), `actor` (`user` or `conductor`), optional peer or agent id `target` and optional affected-row `count`. The v1 export keeps the existing event envelope, timestamp, kind and privacy flags only. |
 | `task` | `id`, `event` (the board history event, e.g. `proposed`, `assigned`, `done`, `check failed`, `blocked`, `ready`), `by`, `state`, `owner`, `reviewer`, `class`, `pii`, and `reason` when the board recorded a move reason (`manual`, `budget`, `offline`, `idle`, `rejections`, `declined`, `inference_failed`, `delivery_failed`, `step_limit`). The research record (docs/research.md, #1277) reads these for every terminal task, approved or cancelled; no new event type was added |
 | `skill_read` | `peer`, `task`, `skillsAvailableCount`, `skillsReadCount`, `pii` and optional `turn`, `private`, `skillsAvailable` and `skillsRead` (pairs of `id` and `sha256`). Use the latest snapshot for a turn. |
-| `spec_read` | `peer`, `task`, `specsCoveringCount`, `specsCovering`, `specsReadCount`, `specsRead` (`{id, sha256}`), `pii` and optional `turn` and `private` (#1732 T2a). A public notice names up to 20 covering ids. A public read includes its turn and keeps up to 64 distinct ids per set. The last `batchSize` entries in `specsRead` came from this call, so interleaved turns update only those ids in task totals. Private and PII rows omit the turn and leave both arrays empty. |
+| `spec_read` | `peer`, `task`, `specsCoveringCount`, `specsCovering`, `specsReadCount`, `specsRead` (`{id, sha256}`), `pii` and optional `turn` and `private` (#1732 T2a). A public notice names up to 20 covering ids. A public read includes its turn and keeps up to 64 distinct ids per set. The last `batchSize` entries in `specsRead` came from this call, so interleaved turns update only those ids in task totals. A second row for a notice adds `specsFreshness` (`{id, state}`) once its specs are measured (#2674). Private and PII rows omit the turn and leave both arrays empty. |
 | `overlap` | `task`, `owner`, `others` (`task`, `owner`, `paths`, and `symbols` when plans name the same symbol; a name that matches a PII pattern is left out, so either list can be empty), the structured twin of the console notice |
 | `permission_mode` | `peer`, `from`, `to` (`ask`, `ask-when-needed`, `never-ask`): a person set a peer's permission mode (`from` equals `to` when it was already in force) or confirmed a never-ask default (issue #242) |
 | `settings` | `key` (a registry key such as `permission.kimi` or `routing.classes.implement.peers`), `from`, `to` (the value before and after: the one in force for a setting that applies at once, the stored one for a setting read at a start; a closed word, a boolean, a number, a list of peer ids, a route id, or null for none), `source` (`dashboard`, `terminal`, `conductor`), optional `peer` and `reason`, and `undo: true` for an undo: a person changed a setting from the dashboard or `ahub settings` (issue #269). A mode change also writes its `permission_mode` event |

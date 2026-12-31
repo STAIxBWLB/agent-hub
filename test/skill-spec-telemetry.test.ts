@@ -321,3 +321,105 @@ test("interleaved turns preserve their own digests and update only the current b
   expect(folded(f.events)?.specsRead?.[0]).toEqual({ id: digest("bus"), sha256: newer });
   expect(projectEventRow(JSON.stringify({ ...stampObservation(f.events.at(-1)!), batchSize: 3 }))).toBeUndefined();
 });
+
+type Freshness = Awaited<ReturnType<import("../src/hub/specs-status-worker.ts").SpecsStatusRunner["freshness"]>>;
+
+/** The accept dispatcher with a runner the test answers by hand. */
+function measured(held?: () => boolean) {
+  const f = observation(held), asked: { root: string; ids: readonly string[]; answer: (outcome: Freshness) => Promise<void> }[] = [], logs: string[] = [];
+  const scope = Object.assign(f, { stopping: false, configRevision: 1, config: { specs: DEFAULT_SPECS_CONFIG }, log: (line: string) => { logs.push(line); },
+    specsStatus: { freshness: ({ root, ids }: { root: string; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
+      asked.push({ root, ids, answer: async outcome => { resolve(outcome); await Bun.sleep(0); } });
+    }) } });
+  Object.assign(f.report, { root: f.dir });
+  const accept = (review = false) => taskOpPart1(scope as never, "codex", "hub_task_accept", { id: f.task.id }, false, false, undefined, review);
+  const covering = (...ids: string[]) => { f.report.specs = ids.map(id => ({ id, path: `${id}.md`, title: id, sha256: f.sha256 })); };
+  return Object.assign(scope, { accept, asked, logs, covering });
+}
+
+test("#2674 a first notice logs its receipt at once and one more row when its specs are measured", async () => {
+  const f = measured();
+  f.covering("bus", "routing", "gone");
+  expect(await f.accept()).toContain("bus (bus.md)");
+  expect(f.events).toHaveLength(1);
+  expect(f.events[0]).not.toHaveProperty("specsFreshness");
+  expect(f.asked).toMatchObject([{ root: f.dir, ids: ["bus", "routing", "gone"] }]);
+  const ledger = f.board.specTelemetry(f.task.id), before = folded(f.events);
+  await f.asked[0]!.answer({ ok: true, reply: ["stale", "unknown", null] });
+  expect(f.events).toHaveLength(2);
+  expect(f.events[1]).toEqual({ ...f.events[0]!, specsFreshness: [{ id: "bus", state: "stale" }, { id: "routing", state: "unknown" }] } as HubEvent);
+  const row = projectEventRow(JSON.stringify(stampObservation(f.events[1]!)));
+  expect(row).toMatchObject({ specsCoveringCount: 3, specsReadCount: 0, specsReadRatio: 0, specsFreshness: [{ id: digest("bus"), state: "stale" }, { id: digest("routing"), state: "unknown" }] });
+  expect(row).not.toHaveProperty("turnId");
+  expect(f.board.specTelemetry(f.task.id)).toEqual(ledger);
+  expect(folded(f.events)).toEqual(before);
+});
+
+test("#2674 a spec is measured at its first notice only, whatever is named or read later", async () => {
+  const f = measured();
+  f.covering("bus");
+  await f.accept();
+  await f.asked[0]!.answer({ ok: false, reason: "timeout" });
+  await f.read();
+  await f.accept();
+  expect(f.asked).toHaveLength(1);
+  f.covering("bus", "routing");
+  await f.accept();
+  expect(f.asked).toHaveLength(2);
+  expect(f.asked[1]!.ids).toEqual(["routing"]);
+  await f.asked[1]!.answer({ ok: true, reply: ["fresh"] });
+  expect(f.events.at(-1)).toMatchObject({ specsCovering: ["bus", "routing"], specsFreshness: [{ id: "routing", state: "fresh" }] });
+  expect(f.events.filter(event => "specsFreshness" in event)).toHaveLength(1);
+});
+
+test("#2674 nothing measured logs no second row and at most one bounded reason", async () => {
+  for (const [outcome, logged] of [
+    [{ ok: true, reply: [null] }, []],
+    [{ ok: false, reason: "busy" }, []],
+    [{ ok: false, reason: "stopping" }, []],
+    [{ ok: false, reason: "timeout" }, ["specs freshness unavailable: timeout"]],
+    [{ ok: false, reason: "failed", cause: "worker-exit" }, ["specs freshness unavailable: worker-exit"]],
+  ] as [Freshness, string[]][]) {
+    const f = measured();
+    await f.accept();
+    await f.asked[0]!.answer(outcome);
+    expect(f.events).toHaveLength(1);
+    expect(f.logs).toEqual(logged);
+  }
+});
+
+test("#2674 a measurement is dropped once the hub stops, the config changes or the task turns private", async () => {
+  for (const change of [
+    (f: ReturnType<typeof measured>) => { f.stopping = true; },
+    (f: ReturnType<typeof measured>) => { f.configRevision++; },
+    (f: ReturnType<typeof measured>) => { f.board.update(f.task.id, USER, "edited", { signals: ["pii"] }); },
+  ]) {
+    const f = measured();
+    await f.accept();
+    change(f);
+    await f.asked[0]!.answer({ ok: true, reply: ["fresh"] });
+    expect(f.events).toHaveLength(1);
+  }
+});
+
+test("#2674 held notices, an unreadable ledger, a full ledger and an unnamed checkout start no measurement", async () => {
+  const review = measured();
+  await review.accept(true);
+  const observer = measured(() => true);
+  await observer.accept();
+  for (const f of [review, observer]) { expect(f.asked).toHaveLength(0); expect(f.events).toHaveLength(0); }
+  const unreadable = measured();
+  unreadable.board.specTelemetry = () => { throw new Error("unavailable"); };
+  await unreadable.accept();
+  const unnamed = measured();
+  Object.assign(unnamed.report, { root: undefined });
+  await unnamed.accept();
+  const full = measured();
+  full.board.recordSpecsCovering(full.task.id, Array.from({ length: 64 }, (_, index) => `spec-${index}`));
+  await full.accept();
+  for (const f of [unreadable, unnamed, full]) { expect(f.asked).toHaveLength(0); expect(f.events).toHaveLength(1); }
+  const nearly = measured();
+  nearly.board.recordSpecsCovering(nearly.task.id, Array.from({ length: 63 }, (_, index) => `spec-${index}`));
+  await nearly.accept();
+  expect(nearly.asked).toHaveLength(1);
+});

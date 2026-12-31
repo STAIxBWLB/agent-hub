@@ -7,6 +7,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { parseSpecsConfig, type SpecsConfig } from "../src/hub/specs.ts";
 import { SpecTaskInspector } from "../src/hub/specs-task.ts";
+import { telemetryId } from "../src/hub/specs-telemetry.ts";
 import { startSpecsStatusWorker, type SpecsStatusRunner } from "../src/hub/specs-status-worker.ts";
 
 const drops: (() => unknown | Promise<unknown>)[] = [];
@@ -172,4 +173,68 @@ test("the worker entry refuses an environment the host did not project", async (
   const failure = new Promise<Error>(resolve => worker.once("error", resolve));
   expect((await failure).message).toContain("specs status worker environment is invalid");
   await exited;
+}, 20_000);
+
+test("#2674 a freshness read answers one state per id in request order and null where the check has no single row", async () => {
+  const { root, git } = repo(), missing = "f".repeat(40), prose = "a spec named in prose";
+  const spec = (file: string, id: string, stamp?: string) => writeFileSync(join(root, "docs", "design", `${file}.md`),
+    ["---", `id: ${id}`, "type: module", `title: ${file}`, "paths: [src/bus.ts]", ...(stamp ? [`verified-against: ${stamp}`] : []), "---", "", "Design.", ""].join("\n"));
+  const base = git("rev-parse", "HEAD"), other = git("commit-tree", "-m", "another history", "HEAD^{tree}");
+  writeFileSync(join(root, "src", "bus.ts"), "export const bus = 2;\n"); git("commit", "-qam", "change the bus");
+  spec("stale", "stale", base); spec("fresh", "fresh", git("rev-parse", "HEAD")); spec("elsewhere", "elsewhere", other); spec("lost", "lost", missing);
+  spec("prose", prose); spec("twice-a", "twice"); spec("twice-b", "twice");
+  const config = parseSpecsConfig({ enabled: true }), runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
+  const ids = ["stale", "gone", "fresh", "bus", "twice", "elsewhere", "lost", telemetryId(prose)];
+  expect(ids.at(-1)).toMatch(/^sha256:/);
+  expect(await runner.freshness({ root, config, generation: 1, ids }, { current: () => true }))
+    .toEqual({ ok: true, reply: ["stale", null, "fresh", "unverified", null, "nonancestor", "unknown", "unverified"] });
+}, 20_000);
+
+test("#2674 a scan that stopped early measures nothing", async () => {
+  const { root } = repo(), runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
+  writeFileSync(join(root, "stamps.json"), " ".repeat(5 * 1024 * 1024));
+  const config = parseSpecsConfig({ enabled: true, stamps_file: "stamps.json" });
+  expect(new SpecTaskInspector(root, () => config).read("check", [])).toMatchObject({ truncated: true, freshness: [{ id: "bus", state: "unverified" }] });
+  expect(await runner.freshness({ root, config, generation: 1, ids: ["bus"] }, { current: () => true })).toEqual({ ok: true, reply: [null] });
+}, 20_000);
+
+test("#2674 a waiting freshness read gives its place to a status request and never displaces one", async () => {
+  const { root } = repo(), { gate, runner } = gated(), current = { current: () => true };
+  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, ids: ["bus"] };
+  const first = runner.freshness(measure, current);
+  await entered(gate, 1);
+  const waiting = runner.freshness(measure, current);
+  expect(await runner.freshness(measure, current)).toEqual({ ok: false, reason: "busy" });
+  const status = runner.status(request, current);
+  expect(await waiting).toEqual({ ok: false, reason: "busy" });
+  expect(await runner.freshness(measure, current)).toEqual({ ok: false, reason: "busy" });
+  expect(await runner.status(request, current)).toEqual({ ok: false, reason: "busy" });
+  release(gate);
+  expect(await first).toEqual({ ok: true, reply: ["unverified"] });
+  expect(await status).toMatchObject({ ok: true, reply: { status: { specCount: 1 } } });
+  expect(gate[0]).toBe(2);
+}, 20_000);
+
+test("#2674 a freshness read runs out of time while measuring, and one that waited that long never starts", async () => {
+  const { root } = repo(), gate = new Int32Array(new SharedArrayBuffer(8)), current = { current: () => true };
+  const runner = startSpecsStatusWorker({ gate: gate.buffer as SharedArrayBuffer, timeoutMs: 300 }); drops.push(() => runner.stop());
+  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, ids: ["bus"] };
+  expect(await runner.freshness(measure, current)).toEqual({ ok: false, reason: "timeout" });
+  const active = runner.status(request, current), waited = runner.freshness(measure, current);
+  // Holding this thread past both deadlines expires the wait before the status job can hand over its slot.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  expect(await active).toEqual({ ok: false, reason: "timeout" });
+  expect(await waited).toEqual({ ok: false, reason: "timeout" });
+  expect(gate[0]).toBe(2);
+}, 20_000);
+
+test("#2674 stopping answers a running and a waiting freshness read, and a changed binding never starts one", async () => {
+  const { root } = repo(), { gate, runner } = gated(), measure = { root, config: parseSpecsConfig({ enabled: true }), generation: 1, ids: ["bus"] };
+  expect(await runner.freshness(measure, { current: () => false })).toEqual({ ok: false, reason: "stopping" });
+  const running = runner.freshness(measure, { current: () => true });
+  await entered(gate, 1);
+  const waiting = runner.freshness(measure, { current: () => true });
+  await runner.stop();
+  expect(await Promise.all([running, waiting])).toEqual([{ ok: false, reason: "stopping" }, { ok: false, reason: "stopping" }]);
+  expect(gate[0]).toBe(1);
 }, 20_000);

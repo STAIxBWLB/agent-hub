@@ -1,23 +1,30 @@
 // #2369: a live spec inspection runs in a worker thread, so a status refresh never holds the daemon's event loop.
+// #2674: the freshness of the specs one notice named is measured by the same worker, under the same single slot.
 // The daemon owns the request, its policy binding and the single reply; the worker owns one read-only inspection of one
 // root at one config generation, and is reclaimed after it answers.
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { parseSpecsConfig, type SpecsConfig } from "./specs.ts";
+import { sanitize } from "./envelope.ts";
+import { parseSpecsConfig, type SpecsConfig, type SpecsFreshnessState } from "./specs.ts";
 import { SpecTaskInspector, type SpecsStatus } from "./specs-task.ts";
+import { MAX_SPECS, SPEC_FRESHNESS_STATES, telemetryId } from "./specs-telemetry.ts";
 
 type SpecStatusRequest = { root: string; config: SpecsConfig; generation: number };
 export type SpecStatusReply = { status: SpecsStatus | undefined; missingBlock: boolean | undefined };
 export type SpecStatusUnavailable = "busy" | "timeout" | "failed" | "stopping";
 type FailureCause = "spawn" | "worker-error" | "worker-exit" | "unexpected-output" | "invalid-reply" | "listener-setup";
-type SpecStatusOutcome = { ok: true; reply: SpecStatusReply }
-  | { ok: false; reason: "failed"; cause: FailureCause }
+type Unavailable = { ok: false; reason: "failed"; cause: FailureCause }
   | { ok: false; reason: Exclude<SpecStatusUnavailable, "failed"> };
+type Outcome<Reply> = { ok: true; reply: Reply } | Unavailable;
+/** One entry per requested id, in request order. Null: the check has no single row for that id, so nothing was measured. */
+type SpecFreshnessStates = (SpecsFreshnessState | null)[];
 
 /** The caller's binding: false once the socket, the hub, the request or the config generation it read has changed. */
 interface SpecStatusBinding { current: () => boolean; signal?: AbortSignal }
 
 export interface SpecsStatusRunner {
-  status(request: SpecStatusRequest, bind: SpecStatusBinding): Promise<SpecStatusOutcome>;
+  status(request: SpecStatusRequest, bind: SpecStatusBinding): Promise<Outcome<SpecStatusReply>>;
+  /** #2674: the state of each named spec (ids in the recorded form of specs-telemetry). Waiting and measuring share one timeout. */
+  freshness(request: SpecStatusRequest & { ids: readonly string[] }, bind: SpecStatusBinding): Promise<Outcome<SpecFreshnessStates>>;
   stop(): Promise<void>;
 }
 
@@ -25,6 +32,8 @@ interface SpecsStatusWorkerData {
   id: number;
   root: string;
   config: SpecsConfig;
+  /** Present for a freshness measurement only. */
+  ids?: string[];
   /** The exact environment the host projected; the worker refuses anything else in `process.env`. */
   env: string[];
   gate?: SharedArrayBuffer;
@@ -36,10 +45,11 @@ export interface SpecsStatusWorkerOptions { gate?: SharedArrayBuffer; timeoutMs?
 
 // A whole inspection must answer inside the caller's own request budget: the CLI waits 30 s and discards a late reply.
 const STATUS_TIMEOUT_MS = 15_000;
-const STOPPING: SpecStatusOutcome = { ok: false, reason: "stopping" };
+const STOPPING: Unavailable = { ok: false, reason: "stopping" };
 
 /**
- * One job runs at a time and one more may wait; further requests answer `busy` instead of extending a queue. A job's
+ * One job runs at a time and one more may wait; further requests answer `busy` instead of extending a queue. A waiting
+ * freshness measurement gives its place to a status request, which a person is waiting for. A job's
  * worker is terminated on every outcome, so a hang, a crash or a shutdown leaves no live inspection behind.
  */
 export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): SpecsStatusRunner {
@@ -49,16 +59,24 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
   const hardTimeoutMs = options.timeoutMs ?? STATUS_TIMEOUT_MS;
   let sequence = 0, stopping = false, stopWork: Promise<void> | undefined;
   let running: Job | undefined, queued: Job | undefined;
-  const reclaimers = new Set<(outcome: SpecStatusOutcome) => void>();
+  const reclaimers = new Set<(outcome: Unavailable) => void>();
   const live = new Map<Worker, Promise<void>>();
 
-  type Job = { request: SpecStatusRequest; bind: SpecStatusBinding; resolve: (outcome: SpecStatusOutcome) => void; leaveQueue?: () => void };
+  type Work<Reply> = {
+    request: SpecStatusRequest;
+    bind: SpecStatusBinding;
+    /** Freshness only: the ids to measure, and when waiting plus measuring must be over. */
+    freshness?: { ids: string[]; expires: number };
+    /** The reply without its id, validated; undefined refuses it. */
+    read: (reply: Record<string, unknown>) => Reply | undefined;
+  };
+  type Job = Work<unknown> & { resolve: (outcome: Outcome<unknown>) => void; leaveQueue?: () => void };
 
-  const inspect = (request: SpecStatusRequest, signal?: AbortSignal): Promise<SpecStatusOutcome> => new Promise<SpecStatusOutcome>(resolve => {
+  const inspect = ({ request, freshness, read, bind: { signal } }: Job): Promise<Outcome<unknown>> => new Promise<Outcome<unknown>>(resolve => {
     const id = ++sequence;
     let settled = false, worker: Worker | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const settle = (outcome: SpecStatusOutcome) => {
+    const settle = (outcome: Outcome<unknown>) => {
       if (settled) return;
       settled = true;
       reclaimers.delete(settle);
@@ -73,12 +91,14 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     const fail = (cause: FailureCause) => settle({ ok: false, reason: "failed", cause });
     reclaimers.add(settle);
     if (signal?.aborted) return cancel();
+    const budgetMs = freshness ? freshness.expires - performance.now() : hardTimeoutMs;
+    if (budgetMs <= 0) return settle({ ok: false, reason: "timeout" });
     signal?.addEventListener("abort", cancel, { once: true });
     const env = workerEnvironment();
     try {
       worker = new Worker(new URL("./specs-status-worker.js", import.meta.url), {
         env, execArgv: [], stdout: true, stderr: true,
-        workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
+        workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(freshness ? { ids: freshness.ids } : {}), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
       });
     } catch { return fail("spawn"); }
     const started = worker;
@@ -91,19 +111,19 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
       started.stderr?.on("data", () => fail("unexpected-output"));
       started.on("message", (message: unknown) => {
         if (!message || typeof message !== "object" || Array.isArray(message)) return fail("invalid-reply");
-        const reply = message as Record<string, unknown>;
-        if (Object.keys(reply).sort().join() !== "id,missingBlock,status" || reply.id !== id) return fail("invalid-reply");
-        if (!isSpecsStatus(reply.status) || !(reply.missingBlock === null || typeof reply.missingBlock === "boolean")) return fail("invalid-reply");
-        settle({ ok: true, reply: { status: reply.status === null ? undefined : reply.status, missingBlock: reply.missingBlock === null ? undefined : reply.missingBlock } });
+        const { id: answered, ...body } = message as Record<string, unknown>;
+        const reply = answered === id ? read(body) : undefined;
+        if (reply === undefined) return fail("invalid-reply");
+        settle({ ok: true, reply });
       });
     } catch { return fail("listener-setup"); } // Return ownership even if runtime stream setup failed.
-    timer = setTimeout(() => settle({ ok: false, reason: "timeout" }), hardTimeoutMs);
+    timer = setTimeout(() => settle({ ok: false, reason: "timeout" }), budgetMs);
   });
 
   const run = (job: Job) => {
     running = job;
     void (async () => {
-      const outcome = stopping || !job.bind.current() ? STOPPING : await inspect(job.request, job.bind.signal);
+      const outcome = stopping || !job.bind.current() ? STOPPING : await inspect(job);
       const released = running === job;
       if (released) advance();
       job.resolve(outcome);
@@ -120,23 +140,32 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     run(next);
   };
 
+  const enqueue = <Reply>(work: Work<Reply>): Promise<Outcome<Reply>> => {
+    const { bind } = work;
+    if (stopping || bind.signal?.aborted || !bind.current()) return Promise.resolve(STOPPING);
+    return new Promise<Outcome<Reply>>(resolve => {
+      // The queue holds both kinds; `read` is what ties a job's reply to the type its caller awaits.
+      const job: Job = { ...work, resolve: resolve as (outcome: Outcome<unknown>) => void };
+      if (!running) return run(job);
+      if (queued) {
+        if (!queued.freshness || job.freshness) return resolve({ ok: false, reason: "busy" });
+        queued.leaveQueue?.();
+        queued.resolve({ ok: false, reason: "busy" });
+      }
+      queued = job;
+      const cancel = () => {
+        if (queued !== job) return;
+        queued = undefined;
+        resolve(STOPPING);
+      };
+      bind.signal?.addEventListener("abort", cancel, { once: true });
+      job.leaveQueue = () => bind.signal?.removeEventListener("abort", cancel);
+    });
+  };
+
   return {
-    status(request, bind) {
-      if (stopping || bind.signal?.aborted || !bind.current()) return Promise.resolve(STOPPING);
-      return new Promise<SpecStatusOutcome>(resolve => {
-        const job: Job = { request, bind, resolve };
-        if (!running) return run(job);
-        if (queued) return resolve({ ok: false, reason: "busy" });
-        queued = job;
-        const cancel = () => {
-          if (queued !== job) return;
-          queued = undefined;
-          resolve(STOPPING);
-        };
-        bind.signal?.addEventListener("abort", cancel, { once: true });
-        job.leaveQueue = () => bind.signal?.removeEventListener("abort", cancel);
-      });
-    },
+    status: (request, bind) => enqueue({ request, bind, read: readStatusReply }),
+    freshness: ({ ids, ...request }, bind) => enqueue({ request, bind, freshness: { ids: [...ids], expires: performance.now() + hardTimeoutMs }, read: reply => readFreshnessReply(reply, ids.length) }),
     stop() {
       if (stopWork) return stopWork;
       stopping = true;
@@ -166,6 +195,18 @@ function prepareSpecsStatusWorker(root: string, config: SpecsConfig): SpecStatus
   return { status: inspector.status(), missingBlock: inspector.missingBlock() };
 }
 
+/** Match by recorded id. An incomplete check may hide a second row for an id, so it measures nothing. */
+function prepareSpecsFreshness(root: string, config: SpecsConfig, ids: readonly string[]): SpecFreshnessStates {
+  const report = new SpecTaskInspector(root, () => config).read("check", []);
+  const states = new Map<string, SpecsFreshnessState | null>();
+  if (!report.truncated) for (const row of report.freshness) {
+    if (row.id === undefined) continue;
+    const id = telemetryId(sanitize(row.id));
+    states.set(id, states.has(id) ? null : row.state);
+  }
+  return ids.map(id => states.get(id) ?? null);
+}
+
 function workerEnvironment(): Record<string, string> {
   // `env: {}` replaces the worker's whole process.env, and the inspection shells out to git, which needs these to resolve
   // a binary, a data home and its configuration. Do not project repository redirection,
@@ -177,6 +218,19 @@ function workerEnvironment(): Record<string, string> {
     if (value !== undefined) env[key] = value;
   }
   return env;
+}
+
+function readStatusReply(reply: Record<string, unknown>): SpecStatusReply | undefined {
+  const { status, missingBlock } = reply;
+  if (Object.keys(reply).sort().join() !== "missingBlock,status" || !isSpecsStatus(status)
+    || !(missingBlock === null || typeof missingBlock === "boolean")) return undefined;
+  return { status: status ?? undefined, missingBlock: missingBlock ?? undefined };
+}
+
+function readFreshnessReply(reply: Record<string, unknown>, count: number): SpecFreshnessStates | undefined {
+  const { states } = reply;
+  return Object.keys(reply).join() === "states" && Array.isArray(states) && states.length === count
+    && states.every(state => state === null || SPEC_FRESHNESS_STATES.has(state)) ? states : undefined;
 }
 
 function isCount(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }
@@ -200,6 +254,8 @@ if (!isMainThread) {
     throw new Error("specs status worker environment is invalid");
   if (typeof data?.id !== "number" || !Number.isSafeInteger(data.id) || data.id < 1 || typeof data.root !== "string" || !data.root)
     throw new Error("specs status worker request is invalid");
+  if (data.ids !== undefined && (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > MAX_SPECS || !data.ids.every(id => typeof id === "string" && id)))
+    throw new Error("specs status worker request is invalid");
   const config = parseSpecsConfig(data.config);
   const gate = data.gate === undefined ? undefined : new Int32Array(data.gate);
   if (gate && gate.length !== 2) throw new Error("specs status fixture gate is invalid");
@@ -207,6 +263,9 @@ if (!isMainThread) {
     Atomics.add(gate, 0, 1); Atomics.notify(gate, 0);
     while (Atomics.load(gate, 1) === 0) Atomics.wait(gate, 1, 0);
   }
-  const reply = prepareSpecsStatusWorker(data.root, config);
-  port.postMessage({ id: data.id, missingBlock: reply.missingBlock ?? null, status: reply.status ?? null });
+  if (data.ids) port.postMessage({ id: data.id, states: prepareSpecsFreshness(data.root, config, data.ids) });
+  else {
+    const reply = prepareSpecsStatusWorker(data.root, config);
+    port.postMessage({ id: data.id, missingBlock: reply.missingBlock ?? null, status: reply.status ?? null });
+  }
 }

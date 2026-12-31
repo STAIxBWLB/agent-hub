@@ -74,11 +74,12 @@ export class SpecTaskInspector {
     } catch { return undefined; }
   }
 
-  notice(paths: readonly string[]): SpecsCoverReport | undefined {
+  /** `root` names the checkout the coverage was read from, so #2674 measures the same one. */
+  notice(paths: readonly string[]): SpecsCoverReport & { root: string } | undefined {
     const config = this.config();
     if (!config.enabled || config.review === "off" || !paths.length) return undefined;
     const report = this.engine().covers(paths);
-    return report.specs.length ? report : undefined;
+    return report.specs.length ? { ...report, root: this.root } : undefined;
   }
 
   read(action: "check", paths: readonly string[]): SpecsCheckReport;

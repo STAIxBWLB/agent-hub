@@ -939,6 +939,7 @@ export class Tasks {
       readbackCreate: input => host.d.board.readbackCreate(input),
       reviewObserverTurn: (by, task) => host.reviewObserverTurn(by, task),
       recordSpecsCovering: (task, ids) => host.d.board.recordSpecsCovering(task, ids),
+      specTelemetry: (task, turn) => host.d.board.specTelemetry(task, turn),
       recordSpecsRead: (task, turn, rows) => host.d.board.recordSpecsRead(task, turn, rows),
       readbackReport: (...args) => host.d.board.readbackReport(...args),
       readbackToolInput: input => host.readbackToolInput(input),

@@ -91,7 +91,8 @@ async function project(extraSpecs = 0, includeSpecs = true, review: "require" | 
     const client = await ControlClient.connect(stateDir, { role, ...(peer ? { peer } : {}), projectRoot: root });
     clients.push(client); return client;
   };
-  return { home, root, stateDir, sharedConfig, sharedBytes: readFileSync(sharedConfig, "utf8"), head, connect, git };
+  const stop = async () => { const running = daemon; daemon = undefined; await running?.stop(); };
+  return { stop, home, root, stateDir, sharedConfig, sharedBytes: readFileSync(sharedConfig, "utf8"), head, connect, git };
 }
 
 test("daemon control tools expose specs, require acknowledgements, and keep status opt-in", async () => {
@@ -310,4 +311,30 @@ test("#2369 a caller that leaves mid-inspection frees the slot, and the caller w
   expect(Atomics.load(gate, 0)).toBe(2);
   expect((await person.request({ t: "status", specs: true })).status.specs).toMatchObject({ specCount: 3 });
   expect(Atomics.load(gate, 0)).toBe(3);
+}, 20_000);
+
+test("#2674 a proposal and another client are answered while the freshness of its specs is measured, and the row follows", async () => {
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const f = await project(0, true, "report", { gate: gate.buffer as SharedArrayBuffer }), person = await f.connect("console"), codex = await f.connect("tools", "codex");
+  const rows = () => readFileSync(join(f.stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row.type === "spec_read");
+  const proposed = await person.request({ t: "task", op: "hub_task_propose", args: { title: "change bus", class: "implement", backlog: true, refs: { paths: ["src/hub/bus.ts"] } } });
+  expect(proposed.text).toContain("Specs covering these paths: bus (docs/design/bus.md)");
+  await entered(gate, 1);
+  expect((await codex.request({ t: "status" })).ok).not.toBe(false);
+  expect(rows()).toMatchObject([{ specsCovering: ["bus"], specsReadCount: 0 }]);
+  expect(rows()[0]).not.toHaveProperty("specsFreshness");
+  release(gate);
+  await untilExpectDeadlineTimeoutSleep10AsyncP1(() => rows().length === 2, "the measured row follows the receipt");
+  expect(rows()[1]).toMatchObject({ specsCovering: ["bus"], specsReadCount: 0, specsFreshness: [{ id: "bus", state: "unverified" }] });
+}, 20_000);
+
+test("#2674 stopping the hub during a measurement leaves the receipt alone", async () => {
+  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const f = await project(0, true, "report", { gate: gate.buffer as SharedArrayBuffer }), person = await f.connect("console");
+  expect((await person.request({ t: "task", op: "hub_task_propose", args: { title: "change bus", class: "implement", backlog: true, refs: { paths: ["src/hub/bus.ts"] } } })).ok).toBe(true);
+  await entered(gate, 1);
+  await f.stop();
+  const rows = readFileSync(join(f.stateDir, "events.jsonl"), "utf8").split("\n").filter(line => line.includes('"spec_read"'));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).not.toContain("specsFreshness");
 }, 20_000);
