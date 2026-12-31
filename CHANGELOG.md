@@ -3,6 +3,7 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
+- A read-only projection joins, for one acceptance criterion, its covering rule or gap, the symbol structure, the executed verifier result and the review evidence as separate fields, and marks a result for another candidate stale (Refs #2504). No command or screen uses it yet.
 
 - The console plugin targets agent-console 0.4.4. The Guidance panel has a Read lineage button that shows the selected task's execution lineage in a console that supports non-navigation reads. The plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and refuse the lineage read, which the panel shows as a one-line error. When a lineage has more pages, the panel names the command that reads the next one, cursor included (Refs #1632, #1635).
 

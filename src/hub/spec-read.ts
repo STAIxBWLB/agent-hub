@@ -2,6 +2,8 @@ import { PreEffectToolRefusal } from "./tool-refusal.ts";
 import { spawn } from "node:child_process";
 import { hostExecutable } from "./host-executable.ts";
 import type { Task } from "./board.ts";
+import type { RuleEvidence } from "./contract-evidence.ts";
+import type { SpecsCoverReport } from "./specs.ts";
 import { childEnv, stopOwnedProcess, trackGroup } from "./child-process.ts";
 
 const BODY_LIMIT = 64 * 1024, RESULT_LIMIT = 80 * 1024, STDOUT_LIMIT = 512 * 1024;
@@ -148,4 +150,15 @@ export async function fetchSpec(repo: string, n: number, opts: FetchSpecOptions)
   try { allowed = await opts.screen(`${result.title}\n${result.body}`); } catch { /* policy unavailable withholds the entire spec */ }
   if (allowed !== true) throw new PreEffectToolRefusal("spec withheld by privacy policy");
   return result;
+}
+
+/** The covering rule for a criterion's paths from an existing cover report, or an explicit gap. A report that errored or was cut short cannot show a gap, so it is unknown. More than one covering spec is ambiguous and lists all of them. The rationale is looked up by each spec id. */
+// used-by: test/contract-evidence.test.ts
+export function criterionRule(cover: SpecsCoverReport | undefined, rationale: (specId: string) => string | null): RuleEvidence {
+  if (!cover) return { state: "unknown", reason: "cover-unavailable" };
+  if (cover.errors > 0 || cover.truncated) return { state: "unknown", reason: cover.errors > 0 ? "cover-errors" : "cover-truncated" };
+  const specs = [...cover.specs].sort((a, b) => a.id.localeCompare(b.id)).map(spec => ({ id: spec.id, path: spec.path, title: spec.title, ...(spec.sha256 ? { sha256: spec.sha256 } : {}), rationale: rationale(spec.id) }));
+  if (!specs.length) return { state: "gap" };
+  const [only] = specs;
+  return specs.length === 1 && only ? { state: "covered", spec: { id: only.id, path: only.path, title: only.title, ...(only.sha256 ? { sha256: only.sha256 } : {}) }, rationale: only.rationale } : { state: "ambiguous", specs };
 }
