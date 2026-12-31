@@ -2,6 +2,9 @@ import type { ReleaseTrainData } from "./sdlc-release.ts";
 import { planningIssueIdentity, type PlanningIssueIdentity } from "./sdlc.ts";
 import type { Task } from "./board.ts";
 
+// Read-only planning API. No new board fields, routing defaults or dispatch.
+export { previewAttempts, replayAttempts } from "./attempt-plan.ts";
+
 export const BACKLOG_SPLIT_SCREEN_TIMEOUT_MS = 8000;
 
 const PLANNING_FIELDS = ["rank", "priority", "release", "plannedStart", "due", "pinned", "needsPerson", "deps", "reserved", "sdlc"] as const;

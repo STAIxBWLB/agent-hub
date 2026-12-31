@@ -1,4 +1,8 @@
 import { InvocationLedger } from "../src/hub/invocations.ts";
+import { previewAttempts, replayAttempts } from "../src/hub/planning.ts";
+import { cohortConfirmation } from "../src/hub/cohorts.ts";
+import type { AttemptReplay } from "../src/hub/attempt-plan.ts";
+import type { CriterionKey, VerifierObservation } from "../src/hub/contract-evidence.ts";
 import { sdlcConfig } from "../src/hub/sdlc.ts";
 import { supersededDeliveryReason } from "../src/hub/delivery-superseded.ts";
 import { Database } from "bun:sqlite";
@@ -1837,6 +1841,92 @@ test("the integrating owner's own other task in the cohort never counts as a mem
   expect((await tasks.done("kimi", c.id, "c")).history.at(-1)!.event).toBe("integration requested");
   later();
   expect((await tasks.done("kimi", c.id, "c, checked")).history.slice(-2).map((h) => h.event)).toEqual(["integrated", "done"]);
+});
+
+test("passing repairs need a fresh full check of the confirmed combined tree (#2508)", async () => {
+  let parentId = 0;
+  let runFull: () => number;
+  const { tasks, board, state, stop, later, dir } = await turnFreeRig({
+    check: (_, task) => task?.id === parentId ? "full verifier" : undefined,
+    runCheck: async () => ({ code: runFull(), timedOut: false, tail: "" }),
+  });
+  const { first, second } = await pair(tasks);
+  parentId = second.id;
+  await tasks.assignTo(parentId, "claude", USER, false, "reviewer");
+  await tasks.done("kimi", first.id, "first");
+  stop("kimi");
+  const cohort = tasks.cohorts.of(parentId)!;
+  const binding = { task: parentId, ownerGeneration: cohort.members.get(parentId)!.gen,
+    repo: "test/project", goalRevision: 1, base: "a".repeat(40) };
+  const spec = { environment: "offline", verifier: "bun-test", contractRevision: "sign-v1" };
+  // The two partial functions are correct on their own inputs. The first
+  // combination sends zero to the wrong function.
+  const verify = (key: CriterionKey, inputs: number[], fn: (n: number) => number): VerifierObservation => {
+    const cases: NonNullable<VerifierObservation["cases"]> = {};
+    for (const n of inputs) cases[n] = fn(n) === Math.sign(n) ? "passed" : "failed";
+    const failed = Object.values(cases).filter(c => c === "failed").length;
+    return { key, executed: inputs.length, passed: inputs.length - failed, failed, cases };
+  };
+  const negative = () => -1, nonnegative = (n: number) => n === 0 ? 0 : 1;
+  const arms = [-1, 0].map((n, index) => {
+    const criterion = "part-" + index;
+    const expected = { ...binding, ...spec, criterion, attempt: index + 1, head: "original", tree: "original" };
+    return { ...spec, attempt: index + 3, criterion, writes: [criterion + ".ts"], peer: index ? "codex" : "kimi",
+      timeMs: 100, tokens: 30, witness: { expected, observation: verify(expected, [n], () => 1), failingCase: String(n) } };
+  });
+  const results = arms.map(({ criterion, attempt }, index) => {
+    const candidate = { head: criterion, tree: "tree-" + criterion };
+    return { attempt, status: "finished" as const, candidate, observation:
+      verify({ ...binding, ...spec, attempt, criterion, ...candidate }, index ? [0, 1] : [-1], index ? nonnegative : negative) };
+  });
+  const parts = results.map(r => ({ ...r.candidate, attempt: r.attempt }));
+  const replay = { activeRevision: 1, results, select: [3, 4] };
+  const inputs = [-1, 0, 1];
+  const reports: ReturnType<typeof replayAttempts>[] = [];
+  const rejected: string[] = [];
+  for (const fixed of [false, true]) {
+    state.tree = fixed ? "combined-fixed" : "combined-broken";
+    const full = { ...spec, criterion: "sign", attempt: fixed ? 6 : 5, matrix: inputs.map(String) };
+    const preview = previewAttempts({ ...binding, shape: "repair", root: dir, slots: 2, held: [], arms, full });
+    const before = replayAttempts(preview, replay);
+    expect(before.attempts.map(a => a.outcome)).toEqual(["passed", "passed"]);
+    expect(before.parent).toBe("missing");
+    runFull = () => {
+      const candidate = { head: "head-" + state.tree, tree: state.tree };
+      const observation = verify({ ...binding, ...full, ...candidate }, inputs,
+        n => (fixed ? n < 0 : n <= 0) ? negative() : nonnegative(n));
+      const combined: NonNullable<AttemptReplay["combined"]> = { cohort, parts,
+        result: { status: "finished", candidate, attempt: full.attempt, observation } };
+      reports.push(replayAttempts(preview, { ...replay, combined }));
+      if (fixed) {
+        const evaluate = (change: Partial<typeof combined>) => replayAttempts(preview,
+          { ...replay, combined: { ...combined, ...change } }).parent;
+        rejected.push(evaluate({ cohort: undefined }),
+          evaluate({ parts: parts.slice(1) }),
+          evaluate({ result: { ...combined.result, candidate: { ...candidate, tree: "different" } } }),
+          evaluate({ result: { ...combined.result, observation: results[0]!.observation } }),
+          evaluate({ result: { ...combined.result, observation: verify(observation.key, [1], nonnegative) } }));
+      }
+      return observation.failed ? 1 : 0;
+    };
+    const asked = await tasks.done("codex", parentId, "combined");
+    expect(asked.history.at(-1)?.event).toBe("integration requested");
+    expect(cohortConfirmation(cohort, parentId, binding.ownerGeneration, state.tree)).toBe(false);
+    later();
+    await tasks.done("codex", parentId, "confirmed");
+    await until(() => board.get(parentId)!.history.some(h => h.event === (fixed ? "check passed" : "check failed")));
+    expect(board.get(parentId)!.state).toBe(fixed ? "in_review" : "in_progress");
+    // A failed check withdraws the intent. The usual check can run again,
+    // but a withdrawn confirmation cannot certify the combined tree.
+    expect(tasks.cohorts.holds(parentId, binding.ownerGeneration, state.tree)).toBe(true);
+    expect(cohortConfirmation(cohort, parentId, binding.ownerGeneration, state.tree)).toBe(fixed ? true : undefined);
+    if (fixed) expect(cohortConfirmation(cohort, parentId, binding.ownerGeneration + 1, state.tree)).toBe(false);
+  }
+  expect(reports.map(r => r.parent)).toEqual(["failed", "passed"]);
+  expect(reports.map(r => r.attempts.map(a => a.attempt))).toEqual([[3, 4, 5], [3, 4, 6]]);
+  expect(reports.map(r => r.attempts.at(-1)?.outcome)).toEqual(["failed", "passed"]);
+  expect(reports.map(r => r.tokens)).toEqual([null, null]);
+  expect(rejected).toEqual(["unconfirmed", "stale", "unconfirmed", "stale", "incomplete"]);
 });
 
 test("a done right after a request repeated after a confirmation is a retry; only a later one confirms", async () => {

@@ -1383,6 +1383,7 @@
   "src/hub/ask.ts:prefix:inline:row.id.slice=12#0": "contract",
   "src/hub/ask.ts:text:inline:l.slice=25#0": "operational",
   "src/hub/ask.ts:timeoutMs:inline:timeoutMs=45_000#0": "operational",
+  "src/hub/attempt-plan.ts:tokens:inline:attempts.reduce=0#0": "contract",
   "src/hub/audit-source.ts:MAX_CHANGED_PATHS:constant:MAX_CHANGED_PATHS=20000#0": "safety floor",
   "src/hub/audit-source.ts:timeout:inline:timeout=15_000#0": "safety floor",
   "src/hub/audit-source.ts:timeout:inline:timeout=5_000#0": "safety floor",
