@@ -1793,6 +1793,32 @@ for (const change of ["reaccept", "reassign", "outside"] as const) test("Pi reco
   expect(existsSync(h.file)).toBe(false);
 }, 20_000);
 
+for (const state of ["changes_requested", "reopened"] as const) {
+  for (const cause of ["ceiling", "model"] as const) test("Pi recovery binds rework accepted during " + state + " before " + cause, async () => {
+    const h = await continuationPi(1, 20, {});
+    h.board.update(h.task.id, "pi", "done", { state: "in_review" });
+    h.board.update(h.task.id, "user", "changes_requested", { state: "changes_requested" });
+    if (state === "reopened") h.board.update(h.task.id, "hub", "reopened", { state: "in_progress" });
+    await h.publish();
+    expect((await piToolCall(h.pi, "hub_task_accept", { id: h.task.id }, randomUUID())).failed).not.toBe(true);
+    const history = h.board.get(h.task.id)!.history;
+    expect(history.filter(e => e.event === "accepted")).toHaveLength(2);
+    await h.fail("fixture error", cause === "ceiling");
+    await h.wait(() => h.failureLines().length === 1, "rework failure classified");
+    if (cause === "ceiling") {
+      expect(h.continuations).toHaveLength(1);
+      expect(h.rows()[0]).toMatchObject({ ownerGeneration: history.findLastIndex(e => e.event === "accepted"), attempt: 1 });
+      await h.start(h.continuations[0]!); await h.fail();
+      await h.wait(() => h.escalations.length === 1, "rework cap reached");
+      expect(h.escalations[0]!.reason).toBe("step_limit");
+      expect(h.continuations).toHaveLength(1);
+    } else {
+      expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+      expect(h.continuations).toEqual([]);
+    }
+  }, 20_000);
+}
+
 test("Pi recovery releases the durable slot when the continuation itself succeeds (#2507)", async () => {
   const h = await continuationPi(1, 20, {});
   await h.publish(); await h.fail();

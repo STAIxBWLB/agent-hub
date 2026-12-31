@@ -38,6 +38,7 @@ function valid(row: Row) {
       && (dep.head === null || /^[a-f0-9]{40}$/.test(dep.head)));
 }
 const same = (row: Row, task: Task) => row.task === task.id && row.created === task.created;
+const rework = (entry: Task["history"][number]) => entry.event === "changes_requested" || entry.event === "reopened";
 
 /** Single daemon writer. The journal owns deliveries and the Pi ledger owns effects. Neither is replayed here. */
 export class PiContinuationRecovery {
@@ -149,10 +150,13 @@ export class PiContinuationRecovery {
       const task = this.ports.get(Number(env.refs.task));
       if (!task || task.owner !== peer || this.ports.private(task)) continue;
       const acceptance = this.ports.acceptance(task);
-      if (acceptance === undefined) {
-        if (task.state === "proposed") offers.set(task.id, { created: task.created, from: task.history.length });
-        continue;
+      // Review can leave changes_requested or reopen in_progress with the old acceptance still current.
+      // Keep that binding unless this turn accepts the pending work through Tasks.
+      if ((task.state === "proposed" && acceptance === undefined) || task.state === "changes_requested"
+        || (task.state === "in_progress" && task.history.findLastIndex(rework) > (acceptance ?? -1))) {
+        offers.set(task.id, { created: task.created, from: task.history.length });
       }
+      if (acceptance === undefined) continue;
       const row = this.find(task, acceptance);
       // The bus can launch this turn inside publish, before the reservation becomes a new published row.
       // A hold acknowledged during this turn still needs a later ordinary success.
@@ -168,7 +172,7 @@ export class PiContinuationRecovery {
       if (!session || this.ports.session(peer) !== session || task.created !== offer.created || task.owner !== peer || this.ports.private(task)) return;
       const acceptance = this.ports.acceptance(task);
       if (acceptance === undefined || acceptance < offer.from || task.history[acceptance]?.by !== peer) return;
-      if (task.history.slice(offer.from, acceptance).some(e => e.event === "accepted" || OWNERSHIP_EVENTS.has(e.event)
+      if (task.history.slice(offer.from, acceptance).some(e => e.event === "accepted" || rework(e) || OWNERSHIP_EVENTS.has(e.event)
         || e.owner !== undefined && e.owner !== peer)) return;
       bindings.set(task.id, { created: task.created, acceptance });
     };

@@ -45,7 +45,7 @@ afterEach(() => { for (const dir of roots.splice(0)) rmSync(dir, { recursive: tr
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "pi-resume-"));
   roots.push(dir);
-  const task = { id: 1, created: 2, owner: "pi", state: "in_progress", refs: { commit: head }, sdlc: { criteria: receipt } } as Task;
+  const task = { id: 1, created: 2, owner: "pi", state: "in_progress", history: [], refs: { commit: head }, sdlc: { criteria: receipt } } as Task;
   const sent: Envelope[] = [];
   const ports = { get: () => task, acceptance: () => 4, private: () => false, session: () => "session",
     delivery: (): string | undefined => undefined, publish: (env: Envelope) => { sent.push(env); return ["pi"]; } };
@@ -166,6 +166,37 @@ test("Pi recovery binds first acceptance only to a referenced public offer in th
     session = "session"; hidden = false;
     expect(turn.matchesFailure(accepted, session, false), change).toBe(change === "none");
   }
+});
+
+test("Pi recovery can bind rework once without clearing the previous acceptance's slot", () => {
+  const { dir, task, ports, publish, sent } = fixture();
+  task.history = [
+    { event: "assigned", at: 1, by: "hub", owner: "pi" },
+    { event: "accepted", at: 2, by: "pi" },
+    { event: "done", at: 3, by: "pi" },
+    { event: "changes_requested", at: 4, by: "user" },
+    { event: "accepted", at: 5, by: "pi" },
+  ];
+  const store = new PiContinuationRecovery(dir, { ...ports, acceptance: t => t.history.findLastIndex(e => e.event === "accepted") });
+  expect(publish(store)).toBe(true);
+  const ordinary = store.turn("pi", sent);
+  task.history.push({ event: "changes_requested", at: 6, by: "user" }, { event: "reopened", at: 6, by: "hub" });
+  const superseded = store.turn("pi", sent);
+  task.history.push({ event: "changes_requested", at: 6, by: "user" }, { event: "reopened", at: 7, by: "hub" });
+  const turn = store.turn("pi", sent);
+  expect(turn.matchesFailure(task, "session", false)).toBe(true);
+  task.history.push({ event: "accepted", at: 8, by: "pi" });
+  ordinary.accepted(task);
+  expect(ordinary.matchesFailure(task, "session", false)).toBe(false);
+  superseded.accepted(task);
+  expect(superseded.matchesFailure(task, "session", false)).toBe(false);
+  turn.accepted(task);
+  expect(turn.matchesFailure(task, "session", false)).toBe(true);
+  turn.success();
+  expect(store.used(task, 4)).toBe(1);
+  task.history.push({ event: "accepted", at: 9, by: "pi" });
+  turn.accepted(task);
+  expect(turn.matchesFailure(task, "session", false)).toBe(false);
 });
 
 test("Pi recovery distinguishes failure identity from permission to settle a successful turn", () => {
