@@ -185,3 +185,21 @@ test("#2247 in-flight tools and unfamiliar receipt states prevent abandonment", 
     expect(() => ledger.abandon(confirm, "user", 2)).toThrow();
   } finally { barrier.resolve("settled"); await ledger.close(); db.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("only the exact in-flight bridge call can be excluded from unsettled Pi receipts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-inspection-"));
+  const ledger = new PiToolReceipts(join(dir, "hub.db"));
+  try {
+    expect(ledger.otherUnsettled("s", "call")).toBe(true);
+    await ledger.execute("s", "call", "hub_checkpoint", {}, async () => {
+      expect(ledger.otherUnsettled("s", "call")).toBe(false);
+      expect(ledger.otherUnsettled("other", "call")).toBe(true);
+      expect(ledger.otherUnsettled("s", "other")).toBe(true);
+      return ledger.execute("s", "other", "hub_status", {}, async () => {
+        expect(ledger.otherUnsettled("s", "call")).toBe(true);
+        return "ok";
+      });
+    });
+    expect(ledger.otherUnsettled("s", "call")).toBe(true);
+  } finally { await ledger.close(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -595,6 +595,19 @@ test("a change of any one of command, checkout, image, goal, owner or attempt ma
   }
 });
 
+for (const [name, binding] of [
+  ["cancelled", current({ cancelled: true })],
+  ["identity changed", current({ identity: { ...IDENTITY, head: hex("d", 40) } })],
+] as const) {
+  test(`another run's exit 75 cannot waive an attempt when ${name} (#2507)`, () => {
+    const other = completion(75, { execution: { ...completion(75).execution!, run: "run-2" } });
+    const result = judge(other, preflight(), binding);
+    expect(result.admission.admitted).toBe(false);
+    expect(attemptCost(result)).toBe(1);
+    expect(result.deferred).toBeUndefined();
+  });
+}
+
 test("a deferral consumes no corrective attempt, and a mismatch before launch is not a command that exited 78", () => {
   const deferred = judge(undefined, preflight({ outcome: "deferred" }));
   const mismatch = judge(undefined, preflight({ outcome: "mismatch" }));

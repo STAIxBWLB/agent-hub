@@ -144,6 +144,7 @@ export interface DaemonScope {
   readonly checkOwners: Map<string, number>;
   readonly checkPending: Set<string>;
   readonly checkpointOwnershipRefusals: Map<string, { requestId: string; reason: "quota" | "context"; current: () => boolean; cause: string; timer: ReturnType<typeof setTimeout>; }>;
+  readonly reconcilePi?: (peer: string, request: string) => boolean;
   readonly checkpointWaits: Map<string, { reason: "quota" | "context"; requestId: string; session: string | undefined; valid: () => boolean; ownershipFailure?: () => string | undefined; done: (summary: string | undefined) => void; }>;
   readonly checkRunner: Pick<ContainerRunner, "available" | "start" | "result" | "consumeOutput" | "cancel" | "sweep" | "stopAll" | "markStale"> & Partial<Pick<ContainerRunner, "unknownReceipts" | "maintenanceUnavailable" | "compactTask">>;
   readonly childToolAuthority: AsyncLocalStorage<{ by: string; current: () => boolean; }>;

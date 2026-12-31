@@ -2742,6 +2742,8 @@
   "src/hub/person-steps-read.ts:histories:inline:row.id < 1=1#0": "contract",
   "src/hub/person-steps-read.ts:periodEvents:inline:segments.at=-1#0": "contract",
   "src/hub/person-steps.ts:token:inline:v.length <= 256=256#0": "safety floor",
+  "src/hub/pi-continuation-recovery.ts:used:inline:previous?.attempt ?? 0=0#0": "contract",
+  "src/hub/pi-continuation-recovery.ts:used:inline:this.find(task, acceptance)?.attempt ?? 0=0#0": "contract",
   "src/hub/pi-exit-policy.ts:PI_SAME_CAUSE_WINDOW_MS:constant:PI_SAME_CAUSE_WINDOW_MS=10 * 60000#0": "operational",
   "src/hub/pi-failure.ts:PI_FAILURE_TEXT_LIMIT:constant:PI_FAILURE_TEXT_LIMIT=300#0": "safety floor",
   "src/hub/pi-route-admission.ts:PI_ROUTE_SUCCESS_MS:constant:PI_ROUTE_SUCCESS_MS=4 * 60000#0": "operational",

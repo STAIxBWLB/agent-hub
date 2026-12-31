@@ -55,6 +55,7 @@ export interface StatusOutput {
   taskStalls?: readonly { task: number; cause: { kind: string; peer?: string; dependency?: number; code: string } }[];
   pendingTaskOffers?: readonly { task: number; peer: string }[];
   isolatedChecks?: { pending?: number; orphans?: string[]; unknownReceipts?: readonly string[]; maintenanceUnavailable?: boolean };
+  piContinuations?: { unavailable: boolean; held: { task: number; used: number }[] };
   memoryRead?: { truncated: boolean; scanned: number; limit: number };
   /** #2371: the deferred settlement queue: counts, and the task numbers still pending, failed or unresolved. Absent from an older hub. */
   memorySettlement?: { pending: number; settled: number; failed: number; unresolved: number; dropped: number; tasks: readonly { task: number; state: string; attempts: number }[] };
@@ -381,6 +382,8 @@ export function renderStatus(data: StatusOutput, columns?: number, now = Date.no
   for (const pending of data.permissionDefaults ?? []) out.push(...detail("permission default", `${pending.peer}: never-ask from ${pending.source}, stays ask until a person confirms in ahub console`, columns, "attention"));
   for (const crash of data.crash ?? []) out.push(...detail("crash recovery", crash, columns, "attention"));
   for (const warning of data.isolatedChecks?.orphans ?? []) out.push(...detail("isolated check warning", warning, columns, "attention"));
+  if (data.piContinuations?.unavailable) out.push(...detail("Pi continuations", "held pending inspection of pi-continuations.json", columns, "attention"));
+  for (const row of data.piContinuations?.held ?? []) out.push(...detail("Pi continuation held", `task #${row.task}, ${row.used} used. Awaiting owner inspection.`, columns, "attention"));
   for (const id of data.isolatedChecks?.unknownReceipts ?? []) out.push(...detail("check receipt", `${id}: unknown; receipt storage unavailable`, columns, "attention"));
   if (data.isolatedChecks?.maintenanceUnavailable) out.push(...detail("check maintenance", "unavailable; saved run outcomes are unchanged", columns, "attention"));
   const s = initialConsoleState(); s.panel = 1; s.peers = data.peers; s.budget = data.budget ?? {};
@@ -508,6 +511,8 @@ export function statusAttention(data: StatusOutput, now = Date.now()): Attention
   for (const pending of data.permissionDefaults ?? []) add("warn", `permission default: ${pending.peer} never-ask from ${pending.source} stays ask until a person confirms`, "ahub console");
   for (const crash of data.crash ?? []) add("warn", `crash recovery: ${crash}`);
   for (const warning of data.isolatedChecks?.orphans ?? []) add("warn", `isolated check: ${warning}`);
+  if (data.piContinuations?.unavailable) add("warn", "Pi continuations held pending inspection of pi-continuations.json");
+  for (const row of data.piContinuations?.held ?? []) add("warn", `Pi continuation held for task #${row.task}, ${row.used} used. Awaiting owner inspection.`);
   for (const id of data.isolatedChecks?.unknownReceipts ?? []) add("warn", `check receipt ${id}: unknown; receipt storage unavailable`);
   if (data.isolatedChecks?.maintenanceUnavailable) add("warn", "check maintenance unavailable; saved run outcomes are unchanged");
   for (const warning of data.attentionItems ?? []) {

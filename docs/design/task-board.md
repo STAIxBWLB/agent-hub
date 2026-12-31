@@ -10,6 +10,7 @@ implements: []
 covers: [task-board]
 tags: [agent-hub, dogfood]
 paths:
+  - src/hub/checkpoint-resume.ts
   - src/hub/ci-check-runs.ts
   - src/hub/review-decision.ts
   - src/hub/arev-command.ts
@@ -126,6 +127,23 @@ with the ceiling class, steps and continuations used; ordinary model/transport
 failures retain `inference_failed`. A stop or recovery abort only logs its class
 and never escalates a task. An accepted-owner history binding, rather than every
 metadata revision, scopes the continuation counter.
+
+With `pi.continuation_recovery` enabled (#2507), the daemon reserves that same
+allowance by task id, creation time and owner acceptance index. The host
+snapshot records the session generation, accepted spec timestamp, attempt and
+remaining allowance, task head and each prerequisite's state and approved
+head. Peer checkpoint text never supplies these facts. Before continuation,
+the host rechecks the criteria receipt against the current head and each
+declared dependency. A changed generation, an unknown input or an undeclared
+dependency invalidates the affected evidence. Today's receipts declare no
+dependencies, so the prompt asks for all checks again. No board verdict,
+receipt or ownership changes as a result of revalidation.
+
+An uncertain reservation blocks continuations across acceptance changes and
+approval withdrawal until the owner acknowledges inspection or the task is
+cancelled. Closed cards receive no requests. Acknowledgement preserves the
+count. Only a later successful ordinary turn for that task and acceptance, or
+successful escalation of an exhausted allowance, clears a spent record.
 
 Pi worktree acceptance (#1447 T5) keeps its existing admission and board-write
 rules. The async accept/self-claim reply additionally waits for bounded host

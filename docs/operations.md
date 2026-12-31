@@ -968,6 +968,24 @@ configuration and start or restart the Pi peer. It is sampled at the next Pi
 start, without changing the running owner's continuation allowance or
 `pi.max_steps` ceiling, and has no `ahub settings` row.
 
+Set `pi.continuation_recovery` to `true` in the same config and restart the
+daemon to keep the spent allowance across Pi sessions and daemon restarts
+(Refs #2507). It defaults to `false`. When disabled, the daemon neither reads
+nor writes `pi-continuations.json` in the hub state directory.
+
+With recovery on, a second identical ceiling without a change in the task's
+recorded goal, head, dependencies or criteria goes straight to `step_limit`.
+After an interrupted publication, the delivery journal handles any matching
+envelope. If there is no match, `ahub status` shows the held task and its
+spent count. An unreadable file holds all automatic continuations.
+
+The hub asks the attached, idle Pi owner to inspect each uncertain operation.
+Inspect the working tree, session and outstanding tool effects before answering
+`hub_checkpoint` with the exact recovery `request_id` and a summary. This
+acknowledges inspection only. It leaves the slot spent. A delivery marked
+`needs_review` still requires the existing person decision. Neither a pressure
+checkpoint nor a recovery answer resolves a tool receipt or retries a write.
+
 ```bash
 ahub models setup       # prepare bounded Qwen3.5 4B MLX in an existing Ollama service
 ahub models start       # verify loopback Ollama/model readiness (no daemon spawn)

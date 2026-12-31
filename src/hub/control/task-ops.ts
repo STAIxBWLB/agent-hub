@@ -510,6 +510,11 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
       const checkpointFields = parseCheckpointFields(a);
       const summary = renderCheckpoint(written, checkpointFields);
       const checkpointNames = CHECKPOINT_FIELDS.filter(name => checkpointFields[name] !== undefined);
+      if (scope.reconcilePi && typeof a.request_id === "string" && a.request_id.startsWith("pi-recovery-")) {
+        if (!inProcess || piiTurn || scope.turns.get(by)?.private || scope.contextPii(by) || !scope.tasks.nameable(summary)
+          || !scope.reconcilePi(by, a.request_id)) throw new PreEffectToolRefusal("Pi inspection request is stale or held. Run ahub status and inspect prior effects and outstanding deliveries.");
+        return "Pi inspection acknowledged. The continuation slot stays spent. No tool or delivery was retried.";
+      }
       const pending = scope.checkpointWaits.get(by);
       if (!pending) {
         const refusal = scope.checkpointOwnershipRefusals.get(by);

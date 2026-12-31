@@ -4,7 +4,7 @@ import { webFetchAllow } from "../../local/web-fetch-config.ts";
 
 /** Native config uses the host's checked schema vocabulary, retaining its shape/path introspection. */
 export function piConfigSchema(v: NativeConfigValidators): Record<string, NativeConfigCheck> {
-  return { pi: v.block({ enabled: v.bool, auto_start: v.bool, cmd: v.argv, backend: v.words(["auto", "dgx", "mlx"]), dgx_coding: v.text, dgx_fast: v.text, max_steps: v.number(1, 1_000_000, true), max_continuations: v.number(0, 10, true) }) };
+  return { pi: v.block({ enabled: v.bool, auto_start: v.bool, cmd: v.argv, backend: v.words(["auto", "dgx", "mlx"]), dgx_coding: v.text, dgx_fast: v.text, max_steps: v.number(1, 1_000_000, true), max_continuations: v.number(0, 10, true), continuation_recovery: v.bool }) };
 }
 export function localConfigSchema(v: NativeConfigValidators): Record<string, NativeConfigCheck> {
   return { local: v.block({ deny: v.strings, bash_network: (value, key) => { if (value !== "direct") v.bool(value, key); }, network_allow: v.strings, max_steps: v.number(1, 1_000_000, true), read_allow: v.strings, doc_read: v.bool, web_fetch: v.block({ allow: (value, key) => { webFetchAllow(value); void key; } }) }) };
@@ -19,6 +19,7 @@ export const PI_SETTINGS: readonly SettingDef[] = [
   { key: "pi.auto_start", group: "Start", label: "Start Pi with the hub", type: "boolean", store: "config", applies: "next use", risk: "raises", floor: false, path: ["pi", "auto_start"] },
 ];
 export const PI_RESTART_REASONS: Readonly<Record<string, string>> = {
+  "pi.continuation_recovery": "The daemon restores continuation slots before delivering queued work",
   "pi.dgx_coding": "Published Pi relay model catalogue requires a new daemon relay",
   "pi.dgx_fast": "Published Pi relay model catalogue requires a new daemon relay",
   "routing.pi": "Pi relay context and model publication are bound to the running relay",
