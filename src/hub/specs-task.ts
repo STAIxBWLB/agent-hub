@@ -1,5 +1,7 @@
 import type { BriefFile } from "./review-brief.ts";
-import { GIT_SAFE_OPTIONS, parseSpecsConfig, SpecsEngine, type SpecsConfig, type SpecsCheckReport, type SpecsCoverReport } from "./specs.ts";
+import { sanitize } from "./envelope.ts";
+import { GIT_SAFE_OPTIONS, parseSpecsConfig, SpecsEngine, type SpecsConfig, type SpecsCheckReport, type SpecsCoverReport, type SpecsFreshnessState } from "./specs.ts";
+import { telemetryId } from "./specs-telemetry.ts";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hubGitSync } from "./git.ts";
@@ -16,8 +18,12 @@ export interface SpecTaskReport {
   truncated?: boolean;
   reason?: string;
 }
+/** #2674: what a covering notice was computed from. `at` is early by EXPOSURE_MARGIN_MS, so an edit made just before the notice also counts as a change. */
+export interface SpecExposure { root: string; at: number; head: string; index: string }
 export interface SpecsStatus { specCount: number; documents: number; errors: number; stale: number; truncated: boolean }
 
+// File times come from a coarser clock than Date.now(), and some file systems keep whole seconds.
+export const EXPOSURE_MARGIN_MS = 2_000;
 const UNAVAILABLE = new Set(["discovery-unavailable", "snapshot-unavailable", "coverage-unavailable"]);
 
 /** Host-bound repository inspection only. Tasks owns caller/privacy projection and every board write. */
@@ -65,21 +71,41 @@ export class SpecTaskInspector {
    * ponytail: an unstaged edit in the daemon's own checkout keeps the key; the roadmap's hour backstop bounds that, and an off-loop check is the upgrade path.
    */
   stateKey(): string | undefined {
+    const git = this.gitState();
+    try { return git && JSON.stringify([this.config(), git.head, git.index]); } catch { return undefined; }
+  }
+
+  /** HEAD and the identity of the index file, in one git call. */
+  private gitState(): Pick<SpecExposure, "head" | "index"> | undefined {
     try {
       const result = hubGitSync(["-C", this.root, ...GIT_SAFE_OPTIONS, "rev-parse", "HEAD", "--git-path", "index"], { encoding: "utf8", timeout: 2000 });
       const [head, index] = result.status === 0 ? String(result.stdout).trim().split("\n") : [];
       if (!head || !index) return undefined;
       const info = statSync(resolve(this.root, index));
-      return JSON.stringify([this.config(), head, info.dev, info.ino, info.size, info.mtimeMs]);
+      return { head, index: [info.dev, info.ino, info.size, info.mtimeMs].join() };
     } catch { return undefined; }
   }
 
-  /** `root` names the checkout the coverage was read from, so #2674 measures the same one. */
-  notice(paths: readonly string[]): SpecsCoverReport & { root: string } | undefined {
+  /** `exposure` is read before the coverage, so #2674 can tell whether the checkout still holds what this notice was computed from. */
+  notice(paths: readonly string[]): SpecsCoverReport & { exposure?: SpecExposure } | undefined {
     const config = this.config();
     if (!config.enabled || config.review === "off" || !paths.length) return undefined;
+    const at = Date.now() - EXPOSURE_MARGIN_MS, git = this.gitState();
     const report = this.engine().covers(paths);
-    return report.specs.length ? { ...report, root: this.root } : undefined;
+    return report.specs.length ? { ...report, ...(git ? { exposure: { root: this.root, at, ...git } } : {}) } : undefined;
+  }
+
+  /** #2674: one state per recorded id as the exposure had it. Null: no single row for the id, or its inputs may have changed since. */
+  freshnessAt(exposure: SpecExposure, ids: readonly string[]): (SpecsFreshnessState | null)[] {
+    const report = this.engine().check();
+    // An incomplete check may hide a second row for an id, so it measures nothing.
+    const rows = report.truncated ? [] : report.freshness.flatMap(row => row.id === undefined ? [] : [{ ...row, id: telemetryId(sanitize(row.id)) }]);
+    const found = ids.map(id => { const own = rows.filter(row => row.id === id); return own.length === 1 ? own[0]! : null; });
+    // Compared after the measurement, so a change while it ran is seen as well.
+    const untouched = this.engine().untouchedSince(new Set(found.flatMap(row => row ? [row.path] : [])), exposure.at);
+    const git = this.gitState();
+    if (!git || git.head !== exposure.head || git.index !== exposure.index) return ids.map(() => null);
+    return found.map(row => row && untouched.has(row.path) ? row.state : null);
   }
 
   read(action: "check", paths: readonly string[]): SpecsCheckReport;

@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { parseSpecsConfig, type SpecsConfig } from "../src/hub/specs.ts";
-import { SpecTaskInspector } from "../src/hub/specs-task.ts";
+import { EXPOSURE_MARGIN_MS, SpecTaskInspector, type SpecExposure } from "../src/hub/specs-task.ts";
 import { telemetryId } from "../src/hub/specs-telemetry.ts";
 import { startSpecsStatusWorker, type SpecsStatusRunner } from "../src/hub/specs-status-worker.ts";
 
@@ -45,6 +45,11 @@ async function entered(gate: Int32Array, count: number): Promise<void> {
 
 function release(gate: Int32Array): void {
   Atomics.store(gate, 1, 1); Atomics.notify(gate, 1);
+}
+
+/** What a notice hands over, dated `at`. The default is ahead of the clock, so files the fixture has just written count as untouched. */
+function exposed(root: string, config: SpecsConfig, at = Date.now() + 60_000): SpecExposure {
+  return { ...new SpecTaskInspector(root, () => config).notice(["src/bus.ts"])!.exposure!, at };
 }
 
 test("one worker read matches the inspector it stands in for", async () => {
@@ -186,7 +191,7 @@ test("#2674 a freshness read answers one state per id in request order and null 
   const config = parseSpecsConfig({ enabled: true }), runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
   const ids = ["stale", "gone", "fresh", "bus", "twice", "elsewhere", "lost", telemetryId(prose)];
   expect(ids.at(-1)).toMatch(/^sha256:/);
-  expect(await runner.freshness({ root, config, generation: 1, ids }, { current: () => true }))
+  expect(await runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids }, { current: () => true }))
     .toEqual({ ok: true, reply: ["stale", null, "fresh", "unverified", null, "nonancestor", "unknown", "unverified"] });
 }, 20_000);
 
@@ -195,12 +200,12 @@ test("#2674 a scan that stopped early measures nothing", async () => {
   writeFileSync(join(root, "stamps.json"), " ".repeat(5 * 1024 * 1024));
   const config = parseSpecsConfig({ enabled: true, stamps_file: "stamps.json" });
   expect(new SpecTaskInspector(root, () => config).read("check", [])).toMatchObject({ truncated: true, freshness: [{ id: "bus", state: "unverified" }] });
-  expect(await runner.freshness({ root, config, generation: 1, ids: ["bus"] }, { current: () => true })).toEqual({ ok: true, reply: [null] });
+  expect(await runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids: ["bus"] }, { current: () => true })).toEqual({ ok: true, reply: [null] });
 }, 20_000);
 
 test("#2674 a waiting freshness read gives its place to a status request and never displaces one", async () => {
   const { root } = repo(), { gate, runner } = gated(), current = { current: () => true };
-  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, ids: ["bus"] };
+  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, exposure: exposed(root, request.config), ids: ["bus"] };
   const first = runner.freshness(measure, current);
   await entered(gate, 1);
   const waiting = runner.freshness(measure, current);
@@ -218,7 +223,7 @@ test("#2674 a waiting freshness read gives its place to a status request and nev
 test("#2674 a freshness read runs out of time while measuring, and one that waited that long never starts", async () => {
   const { root } = repo(), gate = new Int32Array(new SharedArrayBuffer(8)), current = { current: () => true };
   const runner = startSpecsStatusWorker({ gate: gate.buffer as SharedArrayBuffer, timeoutMs: 300 }); drops.push(() => runner.stop());
-  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, ids: ["bus"] };
+  const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, exposure: exposed(root, request.config), ids: ["bus"] };
   expect(await runner.freshness(measure, current)).toEqual({ ok: false, reason: "timeout" });
   const active = runner.status(request, current), waited = runner.freshness(measure, current);
   // Holding this thread past both deadlines expires the wait before the status job can hand over its slot.
@@ -229,7 +234,7 @@ test("#2674 a freshness read runs out of time while measuring, and one that wait
 }, 20_000);
 
 test("#2674 stopping answers a running and a waiting freshness read, and a changed binding never starts one", async () => {
-  const { root } = repo(), { gate, runner } = gated(), measure = { root, config: parseSpecsConfig({ enabled: true }), generation: 1, ids: ["bus"] };
+  const { root } = repo(), { gate, runner } = gated(), config = parseSpecsConfig({ enabled: true }), measure = { exposure: exposed(root, config), config, generation: 1, ids: ["bus"] };
   expect(await runner.freshness(measure, { current: () => false })).toEqual({ ok: false, reason: "stopping" });
   const running = runner.freshness(measure, { current: () => true });
   await entered(gate, 1);
@@ -238,3 +243,56 @@ test("#2674 stopping answers a running and a waiting freshness read, and a chang
   expect(await Promise.all([running, waiting])).toEqual([{ ok: false, reason: "stopping" }, { ok: false, reason: "stopping" }]);
   expect(gate[0]).toBe(1);
 }, 20_000);
+
+test("#2674 an answer that lands after the deadline is a timeout even when its message is read first", async () => {
+  const { root } = repo(), gate = new Int32Array(new SharedArrayBuffer(8)), config = parseSpecsConfig({ enabled: true });
+  const runner = startSpecsStatusWorker({ gate: gate.buffer as SharedArrayBuffer, timeoutMs: 1_500 }); drops.push(() => runner.stop());
+  const late = runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids: ["bus"] }, { current: () => true });
+  await entered(gate, 1);
+  release(gate);
+  // The worker finishes inside this hold, so its message and the timer are both due when the thread comes back.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3_000);
+  expect(await late).toEqual({ ok: false, reason: "timeout" });
+}, 20_000);
+
+test("#2674 a notice hands over the checkout it read, dated early enough to count an edit made just before it", () => {
+  const { root, git } = repo(), before = Date.now(), exposure = new SpecTaskInspector(root, () => parseSpecsConfig({ enabled: true })).notice(["src/bus.ts"])!.exposure!;
+  expect(exposure).toMatchObject({ root, head: git("rev-parse", "HEAD") });
+  expect(exposure.at).toBeGreaterThanOrEqual(before - EXPOSURE_MARGIN_MS);
+  expect(exposure.at).toBeLessThanOrEqual(Date.now() - EXPOSURE_MARGIN_MS);
+});
+
+type Fixture = ReturnType<typeof repo> & { path: (...parts: string[]) => string };
+for (const [change, apply, expected] of [
+  ["nothing", () => {}, ["stale", "unverified"]],
+  ["a new file at the root that no spec covers", ({ path }) => writeFileSync(path("notes.txt"), "beside\n"), [null, null]],
+  ["a covered file", ({ path }) => writeFileSync(path("src", "bus.ts"), "export const bus = 2;\n"), [null, "unverified"]],
+  ["a covered file whose mtime is put back", ({ path }) => {
+    const { atime, mtime } = statSync(path("src", "bus.ts"));
+    writeFileSync(path("src", "bus.ts"), "export const bus = 2;\n"); utimesSync(path("src", "bus.ts"), atime, mtime);
+  }, [null, "unverified"]],
+  ["an untracked covered file, deleted", ({ path }) => rmSync(path("src", "lib", "draft.ts")), [null, "unverified"]],
+  ["an ignore rule that hides a covered file", ({ path }) => appendFileSync(path("src", ".gitignore"), "draft.ts\n"), [null, "unverified"]],
+  ["the stamp of the other spec", ({ path, git }) => {
+    const file = path("docs", "design", "bus.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace("title: Bus", `title: Bus\nverified-against: ${git("rev-parse", "HEAD")}`));
+  }, ["stale", null]],
+  ["the index", ({ git }) => { git("rm", "-q", "--cached", "src/lib/one.ts"); }, [null, null]],
+  ["the commit", ({ git }) => { git("commit", "-q", "--allow-empty", "-m", "next"); }, [null, null]],
+] as [string, (f: Fixture) => void, (string | null)[]][])
+  test(`#2674 a state is kept only while its inputs are those of the notice: ${change}`, async () => {
+    const { root, git } = repo(), { gate, runner } = gated(), config = parseSpecsConfig({ enabled: true });
+    const path = (...parts: string[]) => join(root, ...parts);
+    mkdirSync(path("src", "lib")); writeFileSync(path("src", "lib", "one.ts"), "export {};\n"); writeFileSync(path("src", ".gitignore"), "*.log\n");
+    git("add", "-A"); git("commit", "-qm", "library");
+    writeFileSync(path("docs", "design", "stamped.md"), ["---", "id: stamped", "type: module", "title: Stamped", "paths: [src/bus.ts, 'src/lib/**']", `verified-against: ${git("rev-parse", "HEAD")}`, "---", "", "Design.", ""].join("\n"));
+    git("add", "-A"); git("commit", "-qm", "stamp");
+    writeFileSync(path("src", "lib", "draft.ts"), "export {};\n"); // Untracked, so the notice saw a stale spec.
+    await Bun.sleep(50); // File times may lag the clock by a tick.
+    const measuring = runner.freshness({ exposure: exposed(root, config, Date.now()), config, generation: 1, ids: ["stamped", "bus"] }, { current: () => true });
+    await entered(gate, 1);
+    await Bun.sleep(50);
+    apply({ root, git, path });
+    release(gate);
+    expect(await measuring).toEqual({ ok: true, reply: expected } as never);
+  }, 20_000);

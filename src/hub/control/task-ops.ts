@@ -32,13 +32,13 @@ import type { SpecFreshnessMeasure } from "../tasks-specs.ts";
 /** #2674: off the event loop; the notice never waits for it. A partial scope without the runner measures nothing. */
 function specFreshnessFor(scope: DaemonScope): SpecFreshnessMeasure | undefined {
   if (!scope.specsStatus) return undefined;
-  return async (root, ids) => {
+  return async (exposure, ids) => {
     const generation = scope.configRevision;
     const current = () => !scope.stopping && scope.configRevision === generation;
-    const outcome = await scope.specsStatus.freshness({ root, config: scope.config.specs, generation, ids }, { current });
+    const outcome = await scope.specsStatus.freshness({ exposure, config: scope.config.specs, generation, ids }, { current });
     if (outcome.ok) return current() ? outcome.reply : undefined;
     if (outcome.reason !== "busy" && outcome.reason !== "stopping")
-      scope.log(`specs freshness unavailable: ${outcome.reason === "failed" ? outcome.cause : outcome.reason}`);
+      scope.log(`specs freshness unavailable: ${outcome.reason === "failed" ? outcome.cause : outcome.reason}; this notice's specs stay unmeasured; if it repeats, run ahub specs check in the project checkout`);
     return undefined;
   };
 }

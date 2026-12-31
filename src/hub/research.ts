@@ -254,7 +254,8 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
       const hidden = e.pii !== false || e.private !== undefined && e.private !== false;
       if (hidden) a.pii = true;
       const snapshot = parseSpecEvent(e);
-      if (!snapshot) continue;
+      // The measured row (#2674) repeats an earlier notice; folding it again would make that notice look like the latest one.
+      if (!snapshot || e.specsFreshness !== undefined) continue;
       a.specReads = addSpecObservation(a.specReads, snapshot, hidden, e.batchSize);
       if (!hidden && e.turn !== undefined) involve(a, e.peer);
       continue;

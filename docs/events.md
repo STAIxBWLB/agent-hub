@@ -66,6 +66,8 @@ Before ingesting a release with spec telemetry, a strict collector must accept
 the `spec_read` kind and the optional fields `specsCoveringCount`, `specsReadCount`,
 `specsReadRatio`, `specsRead` and `specsCovering` under `agent-hub.events-export/v1`.
 Before a release with spec freshness it must also accept `specsFreshness` (#2674).
+For agent-server that means 0.7.8 or later on the server and for the `asrv` CLI on
+every machine that pushes.
 
 A public `spec_read` row exports `specsCovering` as an array of up to 64 distinct
 SHA-256 hex digests of the recorded identifiers, hashed exactly like `specsRead[].id`.
@@ -97,8 +99,10 @@ measured once for each task and spec, at the first public notice that names the
 spec. The notice's own row is written at once without it. When the measurement
 ends, one more row repeats that notice's coverage and adds the states, so a
 collector must not count notices by counting rows. A spec with no entry was not
-measured: the check was busy, failed or ran out of its 15 seconds, or it found no
-row or several rows for the id. A row never carries an empty list or `null`, and a
+measured: the check was busy, failed or ran out of its 15 seconds, it found no row
+or several rows for the id, or the checkout's HEAD, index, the spec or a covered
+file changed before the measurement finished. A change up to two seconds before the
+notice counts too. Once a task has 64 recorded ids, no more are measured. A row never carries an empty list or `null`, and a
 later notice does not measure that spec again. `unknown` is different: the check
 ran and could not decide. No path, title, commit id or commit count is exported.
 An entry list that breaks these rules is left out and the row is still exported.

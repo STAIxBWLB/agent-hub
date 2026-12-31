@@ -826,6 +826,43 @@ export class SpecsEngine {
     return report;
   }
 
+  /**
+   * #2674: of the named spec files, those whose freshness inputs nobody has touched since `at`: the spec itself and, once it has a stamp, every file its
+   * paths select. ctime, because an editor or a checkout can set mtime. A directory's ctime shows a deleted or renamed entry.
+   * ponytail: a deleted untracked file with no covered neighbour in its directory, an ignore rule outside the tree and a clock set back go unseen; a content
+   * manifest taken with the notice is the upgrade path, at about one Git call per pathspec on the event loop.
+   */
+  untouchedSince(specs: ReadonlySet<string>, at: number): Set<string> {
+    const untouched = new Set<string>(), times = new Map<string, number>();
+    const changedAt = (path: string): number => {
+      const known = times.get(path); if (known !== undefined) return known;
+      let time = Infinity;
+      try { time = lstatSync(join(this.root, path)).ctimeMs; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") time = 0; } // Its directory carries the time of the deletion.
+      times.set(path, time);
+      return time;
+    };
+    for (const node of this.scan().nodes) {
+      if (!specs.has(node.path)) continue;
+      const files = [node.path];
+      if (node.verifiedAgainst) {
+        const listed = this.git(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...node.paths]);
+        const selected = listed.status === 0 ? splitNul(listed.stdout) : [];
+        if (!selected.length || selected.length > MAX_TRACKED_PATHS_PER_SCOPE) continue;
+        files.push(...selected);
+      }
+      const inputs = new Set(files);
+      for (const file of files) for (let end = file.lastIndexOf("/"); ; end = file.lastIndexOf("/", end - 1)) {
+        const directory = end > 0 ? file.slice(0, end) : ".";
+        if (inputs.has(directory)) break;
+        inputs.add(directory).add(`${directory}/.gitignore`);
+        if (directory === ".") break;
+      }
+      if ([...inputs].every(path => changedAt(path) < at)) untouched.add(node.path);
+    }
+    return untouched;
+  }
+
   private freshness(nodes: SpecNode[], items: SpecsDiagnostic[]): { rows: SpecsFreshness[]; truncated: boolean } {
     const rows: SpecsFreshness[] = [];
     for (const node of nodes) {

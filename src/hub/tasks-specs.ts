@@ -7,6 +7,7 @@ import { buildEntryDiagnostic } from "./build-entry.ts";
 import { HUB, USER, newEnvelope, sanitize, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem } from "./inference.ts";
 import { renderSpecTaskReport, type BriefFile } from "./review-brief.ts";
+import type { SpecExposure } from "./specs-task.ts";
 import { assign, isRemotePeerId, ownerRoleOfClass } from "./routing.ts";
 import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecAcceptance, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { missingReadbackRefs, type SpecReadbackReport } from "./spec-readback.ts";
@@ -31,7 +32,7 @@ export interface PreparedSpecInspection {
 }
 
 /** #2674: the state of each id in one checkout, in id order; undefined when nothing was measured. It never holds the caller. */
-export type SpecFreshnessMeasure = (root: string, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
+export type SpecFreshnessMeasure = (exposure: SpecExposure, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
 
 interface SpecHost {
   cleanRefs: (input: unknown) => TaskRefs;
@@ -306,10 +307,10 @@ export class SpecDomain {
   }
 
   /** Narrow public task-path notice used by the tool response after propose/accept. */
-  specNotice(task: Task, by?: PeerId, emit?: (event: HubEvent) => void, held = false, measure?: SpecFreshnessMeasure): string {
+  specNotice(task: Task, by?: PeerId, emit?: (event: HubEvent) => void | boolean, held = false, measure?: SpecFreshnessMeasure): string {
     const config = this.d.specsConfig?.() ?? DEFAULT_SPECS_CONFIG;
     if (!config.enabled || config.review === "off" || this.host.isPii(task) || by && this.d.privateTurn?.(by)) return "";
-    let report: SpecsCoverReport & { root?: string } | undefined;
+    let report: SpecsCoverReport & { exposure?: SpecExposure } | undefined;
     try { report = this.d.specNotice?.(task); } catch { return ""; }
     const current = this.d.board.get(task.id);
     if (!current || this.host.isPii(current) || by && this.d.privateTurn?.(by)
@@ -322,11 +323,11 @@ export class SpecDomain {
       if (by && refs.length && !held && !this.host.reviewObserverTurn(by, task.id)) {
         const prior = this.namedSpecs(task.id);
         const notice = this.host.recordSpecsCovering(task.id, refs.map(spec => sanitize(spec.id)));
-        emit?.({ type: "spec_read", task: task.id, peer: by, pii: false, ...notice });
+        const logged = emit?.({ type: "spec_read", task: task.id, peer: by, pii: false, ...notice }) !== false;
         // ponytail: the ledger keeps 64 ids, so at 64 an earlier id may have been dropped and would look new; measure nothing
-        // more for that task. A stored first-notice mark is the upgrade path.
+        // more for that task (contract in #2674). A stored first-notice mark is the upgrade path.
         const first = prior && prior.length < MAX_SPECS ? notice.specsCovering.filter(id => !prior.includes(id)) : [];
-        if (emit && measure && report.root && first.length) void this.recordFreshness(task.id, by, notice, emit, first, measure(report.root, first));
+        if (emit && logged && measure && report.exposure && first.length) void this.recordFreshness(task.id, by, notice, emit, first, measure(report.exposure, first));
       }
     } catch { /* telemetry never refuses the spec notice */ }
     const lines = refs.length ? [`Specs covering these paths: ${refs.map(spec => `${spec.id} (${spec.path})`).join(", ")}`] : [];
@@ -341,7 +342,7 @@ export class SpecDomain {
   }
 
   /** #2674: one more receipt of the same notice once its first-named specs are measured. Log only; the ledger already has the notice. */
-  private async recordFreshness(task: number, by: PeerId, notice: SpecTelemetry, emit: (event: HubEvent) => void, ids: readonly string[], measured: ReturnType<SpecFreshnessMeasure>): Promise<void> {
+  private async recordFreshness(task: number, by: PeerId, notice: SpecTelemetry, emit: (event: HubEvent) => void | boolean, ids: readonly string[], measured: ReturnType<SpecFreshnessMeasure>): Promise<void> {
     try {
       const states = await measured;
       const specsFreshness = ids.flatMap((id, index) => states?.[index] ? [{ id, state: states[index]! }] : []);

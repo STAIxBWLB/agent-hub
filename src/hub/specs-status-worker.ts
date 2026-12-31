@@ -3,10 +3,9 @@
 // The daemon owns the request, its policy binding and the single reply; the worker owns one read-only inspection of one
 // root at one config generation, and is reclaimed after it answers.
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { sanitize } from "./envelope.ts";
 import { parseSpecsConfig, type SpecsConfig, type SpecsFreshnessState } from "./specs.ts";
-import { SpecTaskInspector, type SpecsStatus } from "./specs-task.ts";
-import { MAX_SPECS, SPEC_FRESHNESS_STATES, telemetryId } from "./specs-telemetry.ts";
+import { SpecTaskInspector, type SpecExposure, type SpecsStatus } from "./specs-task.ts";
+import { MAX_SPECS, SPEC_FRESHNESS_STATES } from "./specs-telemetry.ts";
 
 type SpecStatusRequest = { root: string; config: SpecsConfig; generation: number };
 export type SpecStatusReply = { status: SpecsStatus | undefined; missingBlock: boolean | undefined };
@@ -15,7 +14,7 @@ type FailureCause = "spawn" | "worker-error" | "worker-exit" | "unexpected-outpu
 type Unavailable = { ok: false; reason: "failed"; cause: FailureCause }
   | { ok: false; reason: Exclude<SpecStatusUnavailable, "failed"> };
 type Outcome<Reply> = { ok: true; reply: Reply } | Unavailable;
-/** One entry per requested id, in request order. Null: the check has no single row for that id, so nothing was measured. */
+/** One entry per requested id, in request order. Null: nothing the notice's own inputs can vouch for (see freshnessAt). */
 type SpecFreshnessStates = (SpecsFreshnessState | null)[];
 
 /** The caller's binding: false once the socket, the hub, the request or the config generation it read has changed. */
@@ -23,8 +22,8 @@ interface SpecStatusBinding { current: () => boolean; signal?: AbortSignal }
 
 export interface SpecsStatusRunner {
   status(request: SpecStatusRequest, bind: SpecStatusBinding): Promise<Outcome<SpecStatusReply>>;
-  /** #2674: the state of each named spec (ids in the recorded form of specs-telemetry). Waiting and measuring share one timeout. */
-  freshness(request: SpecStatusRequest & { ids: readonly string[] }, bind: SpecStatusBinding): Promise<Outcome<SpecFreshnessStates>>;
+  /** #2674: the state each named spec had at the exposure (ids in the recorded form of specs-telemetry). Waiting and measuring share one timeout. */
+  freshness(request: Omit<SpecStatusRequest, "root"> & { exposure: SpecExposure; ids: readonly string[] }, bind: SpecStatusBinding): Promise<Outcome<SpecFreshnessStates>>;
   stop(): Promise<void>;
 }
 
@@ -33,7 +32,7 @@ interface SpecsStatusWorkerData {
   root: string;
   config: SpecsConfig;
   /** Present for a freshness measurement only. */
-  ids?: string[];
+  freshness?: { ids: string[]; exposure: SpecExposure };
   /** The exact environment the host projected; the worker refuses anything else in `process.env`. */
   env: string[];
   gate?: SharedArrayBuffer;
@@ -66,7 +65,7 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     request: SpecStatusRequest;
     bind: SpecStatusBinding;
     /** Freshness only: the ids to measure, and when waiting plus measuring must be over. */
-    freshness?: { ids: string[]; expires: number };
+    freshness?: { ids: string[]; exposure: SpecExposure; expires: number };
     /** The reply without its id, validated; undefined refuses it. */
     read: (reply: Record<string, unknown>) => Reply | undefined;
   };
@@ -91,14 +90,14 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     const fail = (cause: FailureCause) => settle({ ok: false, reason: "failed", cause });
     reclaimers.add(settle);
     if (signal?.aborted) return cancel();
-    const budgetMs = freshness ? freshness.expires - performance.now() : hardTimeoutMs;
-    if (budgetMs <= 0) return settle({ ok: false, reason: "timeout" });
+    const remaining = () => freshness ? freshness.expires - performance.now() : hardTimeoutMs;
+    if (remaining() <= 0) return settle({ ok: false, reason: "timeout" });
     signal?.addEventListener("abort", cancel, { once: true });
     const env = workerEnvironment();
     try {
       worker = new Worker(new URL("./specs-status-worker.js", import.meta.url), {
         env, execArgv: [], stdout: true, stderr: true,
-        workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(freshness ? { ids: freshness.ids } : {}), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
+        workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(freshness ? { freshness: { ids: freshness.ids, exposure: freshness.exposure } } : {}), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
       });
     } catch { return fail("spawn"); }
     const started = worker;
@@ -110,6 +109,8 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
       started.stdout?.on("data", () => fail("unexpected-output"));
       started.stderr?.on("data", () => fail("unexpected-output"));
       started.on("message", (message: unknown) => {
+        // A busy event loop can deliver a reply before the timer that should have refused it.
+        if (remaining() <= 0) return settle({ ok: false, reason: "timeout" });
         if (!message || typeof message !== "object" || Array.isArray(message)) return fail("invalid-reply");
         const { id: answered, ...body } = message as Record<string, unknown>;
         const reply = answered === id ? read(body) : undefined;
@@ -117,7 +118,7 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
         settle({ ok: true, reply });
       });
     } catch { return fail("listener-setup"); } // Return ownership even if runtime stream setup failed.
-    timer = setTimeout(() => settle({ ok: false, reason: "timeout" }), budgetMs);
+    timer = setTimeout(() => settle({ ok: false, reason: "timeout" }), Math.max(0, remaining()));
   });
 
   const run = (job: Job) => {
@@ -165,7 +166,7 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
 
   return {
     status: (request, bind) => enqueue({ request, bind, read: readStatusReply }),
-    freshness: ({ ids, ...request }, bind) => enqueue({ request, bind, freshness: { ids: [...ids], expires: performance.now() + hardTimeoutMs }, read: reply => readFreshnessReply(reply, ids.length) }),
+    freshness: ({ ids, exposure, ...request }, bind) => enqueue({ request: { ...request, root: exposure.root }, bind, freshness: { ids: [...ids], exposure, expires: performance.now() + hardTimeoutMs }, read: reply => readFreshnessReply(reply, ids.length) }),
     stop() {
       if (stopWork) return stopWork;
       stopping = true;
@@ -195,18 +196,6 @@ function prepareSpecsStatusWorker(root: string, config: SpecsConfig): SpecStatus
   return { status: inspector.status(), missingBlock: inspector.missingBlock() };
 }
 
-/** Match by recorded id. An incomplete check may hide a second row for an id, so it measures nothing. */
-function prepareSpecsFreshness(root: string, config: SpecsConfig, ids: readonly string[]): SpecFreshnessStates {
-  const report = new SpecTaskInspector(root, () => config).read("check", []);
-  const states = new Map<string, SpecsFreshnessState | null>();
-  if (!report.truncated) for (const row of report.freshness) {
-    if (row.id === undefined) continue;
-    const id = telemetryId(sanitize(row.id));
-    states.set(id, states.has(id) ? null : row.state);
-  }
-  return ids.map(id => states.get(id) ?? null);
-}
-
 function workerEnvironment(): Record<string, string> {
   // `env: {}` replaces the worker's whole process.env, and the inspection shells out to git, which needs these to resolve
   // a binary, a data home and its configuration. Do not project repository redirection,
@@ -233,6 +222,12 @@ function readFreshnessReply(reply: Record<string, unknown>, count: number): Spec
     && states.every(state => state === null || SPEC_FRESHNESS_STATES.has(state)) ? states : undefined;
 }
 
+function isFreshnessRequest(value: SpecsStatusWorkerData["freshness"], root: string): boolean {
+  const ids = value?.ids, exposure = value?.exposure;
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_SPECS && ids.every(id => typeof id === "string" && id)
+    && exposure?.root === root && Number.isFinite(exposure.at) && [exposure.head, exposure.index].every(part => typeof part === "string" && part);
+}
+
 function isCount(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }
 
 function isSpecsStatus(value: unknown): value is SpecsStatus | null {
@@ -254,7 +249,7 @@ if (!isMainThread) {
     throw new Error("specs status worker environment is invalid");
   if (typeof data?.id !== "number" || !Number.isSafeInteger(data.id) || data.id < 1 || typeof data.root !== "string" || !data.root)
     throw new Error("specs status worker request is invalid");
-  if (data.ids !== undefined && (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > MAX_SPECS || !data.ids.every(id => typeof id === "string" && id)))
+  if (data.freshness !== undefined && !isFreshnessRequest(data.freshness, data.root))
     throw new Error("specs status worker request is invalid");
   const config = parseSpecsConfig(data.config);
   const gate = data.gate === undefined ? undefined : new Int32Array(data.gate);
@@ -263,7 +258,7 @@ if (!isMainThread) {
     Atomics.add(gate, 0, 1); Atomics.notify(gate, 0);
     while (Atomics.load(gate, 1) === 0) Atomics.wait(gate, 1, 0);
   }
-  if (data.ids) port.postMessage({ id: data.id, states: prepareSpecsFreshness(data.root, config, data.ids) });
+  if (data.freshness) port.postMessage({ id: data.id, states: new SpecTaskInspector(data.root, () => config).freshnessAt(data.freshness.exposure, data.freshness.ids) });
   else {
     const reply = prepareSpecsStatusWorker(data.root, config);
     port.postMessage({ id: data.id, missingBlock: reply.missingBlock ?? null, status: reply.status ?? null });

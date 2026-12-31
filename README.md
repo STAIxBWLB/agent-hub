@@ -356,7 +356,7 @@ Live checks that still need a real account or a person are listed in the
 
 ## Documentation
 
-Use `ahub export --format jsonl --read-only` to export the current project's event metadata while its hub is stopped. Pass the returned cursor to resume. Task rows say what happened (event, state, class) and usage rows name the provider and served model when the hub recorded them; PII rows carry neither. [Event export and cursor recovery](docs/events.md#read-only-event-export)
+Use `ahub export --format jsonl --read-only` to export the current project's event metadata while its hub is stopped. Pass the returned cursor to resume. Task rows say what happened (event, state, class) and usage rows name the provider and served model when the hub recorded them; PII rows carry neither. If you push the export to agent-server, update the server and the `asrv` CLI on every pushing machine to 0.7.8 or later first; older ones refuse rows with `specsFreshness`. [Event export and cursor recovery](docs/events.md#read-only-event-export)
 
 | Read | For |
 | --- | --- |
