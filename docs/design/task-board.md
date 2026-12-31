@@ -130,6 +130,10 @@ metadata revision, scopes the continuation counter.
 
 With `pi.continuation_recovery` enabled (#2507), the daemon reserves that same
 allowance by task id, creation time and owner acceptance index. The host
+can start a turn with an offer that Pi has yet to accept. Only the first
+acceptance written by Tasks through that turn's `hub_task_accept` call
+can bind the offer. Reassignment or a later acceptance invalidates the
+turn's claim, even if the same peer owns the task again. The host
 snapshot records the session generation, accepted spec timestamp, attempt and
 remaining allowance, task head and each prerequisite's state and approved
 head. Peer checkpoint text never supplies these facts. Before continuation,

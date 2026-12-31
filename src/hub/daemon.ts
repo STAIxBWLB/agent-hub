@@ -2019,6 +2019,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const routeAdmissionRegistry = createAdapterRouteAdmissionRegistry();
   // #2646: bound to the drift runtime once it exists; until then the same local answer.
   let holdUntouchedDriftNotices: () => boolean = () => !!opts.agentDrift && agentOwnership(opts.cwd) === "other";
+  const piAcceptance = config.pi.continuation_recovery ? new AsyncLocalStorage<(task: Task) => void>() : undefined;
   const tasks: Tasks = new Tasks({
     holdUntouchedDriftNotices: () => holdUntouchedDriftNotices(),
     reviewSessionAttested: peer => {
@@ -2098,7 +2099,10 @@ export async function startDaemon(opts: DaemonOptions) {
     projectedReview: task => reviewProjection(task),
     reviewMaterials,
     ownerWrites: (task, since) => ownerWriteEvidence(task, since),
-    ownerAccepted: task => captureOwnerWriteStart(task),
+    ownerAccepted: task => {
+      captureOwnerWriteStart(task);
+      piAcceptance?.getStore()?.(task);
+    },
     prepareReviewBrief: async task => {
       if (tasks.isPii(task)) return;
       const submission = task.submission === "done";
@@ -6291,6 +6295,7 @@ export async function startDaemon(opts: DaemonOptions) {
           const humanBash = context?.userBash === true && name === "bash";
           const launch = humanBash ? undefined : piLaunch(pi.budgetEnvelopes);
           const launchContext: TurnAttribution = launch?.context ?? { trigger: "manual" };
+          const accepting = name === "hub_task_accept" ? piTurn : undefined;
           let exitCode: number | null = null;
           const result = await piReceipts!.execute(sessionId ?? "", callId, name, humanBash ? { origin: "verified-user-bash", args: raw } : raw, async () => {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) return "error: invalid tool arguments";
@@ -6298,6 +6303,9 @@ export async function startDaemon(opts: DaemonOptions) {
             const generation = pi.sessionGeneration;
             const taskTool = () => taskOp(peer, name, raw as Record<string, unknown>, true);
             const invokeTask = () => {
+              if (piAcceptance && accepting) return piAcceptance.run(task => {
+                if (piTurn === accepting && bus.peers.get(peer) === pi && !signal?.aborted && context?.isCurrent?.()) accepting.accepted(task);
+              }, taskTool);
               if (name === "hub_checkpoint" && piRecovery) return piInspection.run({ peer,
                 valid: () => !signal?.aborted && !stopping && !recoveryActive() && bus.peers.get(peer) === pi
                   && !!generation && generation === pi.sessionGeneration && !piReceipts.otherUnsettled(sessionId ?? "", callId),

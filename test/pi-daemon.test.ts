@@ -1601,7 +1601,7 @@ test("a Pi bridge client that drops a waiting hub_ask leaves the question open f
 
 /** #1447: real Bus/adapter/daemon callbacks, fake Pi only; routing is spied at the escalation boundary. */
 async function continuationPi(maxContinuations = DEFAULT_CONFIG.pi.max_continuations, permissionTimeoutMs = 20,
-  recovery?: { stateDir?: string; holds?: number; approved?: boolean; rejectEscalation?: boolean }) {
+  recovery?: { stateDir?: string; holds?: number; approved?: boolean; rejectEscalation?: boolean; offered?: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "pi-continuation-fake-")); cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const config = { ...DEFAULT_CONFIG, batch_ms: 0,
     pi: { ...DEFAULT_CONFIG.pi, enabled: true, max_continuations: maxContinuations, continuation_recovery: !!recovery, cmd: [process.execPath, fakePi(dir)] },
@@ -1627,7 +1627,8 @@ async function continuationPi(maxContinuations = DEFAULT_CONFIG.pi.max_continuat
   cleanup.push(async () => { await h.daemon.stop(); rmSync(h.stateDir, { recursive: true, force: true }); });
   const board = new Board(join(h.stateDir, "hub.db")); cleanup.push(() => board.close());
   const task = board.get(1) ?? board.propose("user", { title: "Pi continuation fixture", class: "implement" });
-  if (!stateDir) board.update(task.id, "pi", "accepted", { owner: "pi", reviewer: "user", state: "in_progress" });
+  if (recovery?.offered) board.update(task.id, "hub", "assigned", { owner: "pi", reviewer: "user" });
+  else if (!stateDir) board.update(task.id, "pi", "accepted", { owner: "pi", reviewer: "user", state: "in_progress" });
   const inspections: ReturnType<typeof newEnvelope>[] = [];
   h.daemon.bus.tap(value => {
     if (value.t !== "envelope" || value.env.from !== "hub") return;
@@ -1749,6 +1750,47 @@ test("successful turns and renewed owner acceptance each reset Pi continuation s
   h.board.update(h.task.id, "pi", "accepted", {});
   await h.fail(); await h.wait(() => h.continuations.length === 3, "new acceptance reset the scope");
   expect(h.continuations[2]!.body).toContain("Continuation 1/1"); expect(h.escalations).toEqual([]);
+}, 20_000);
+
+for (const cause of ["ceiling", "model", "shutdown"] as const) test("Pi recovery honors first acceptance in the offered turn after " + cause + " (#2507)", async () => {
+  const h = await continuationPi(1, 20, { offered: true });
+  await h.publish();
+  expect(h.board.get(h.task.id)!.state).toBe("proposed");
+  expect((await piToolCall(h.pi, "hub_task_accept", { id: h.task.id }, randomUUID())).failed).not.toBe(true);
+  const accepted = h.board.get(h.task.id)!;
+  expect(accepted.state).toBe("in_progress");
+  if (cause === "shutdown") await h.event({ type: "session_shutdown" });
+  else await h.fail("fixture failure", cause === "ceiling");
+  await h.wait(() => h.failureLines().length === 1, "failure classified after acceptance");
+  if (cause === "ceiling") {
+    expect(h.continuations).toHaveLength(1);
+    expect(h.rows()[0]).toMatchObject({ task: h.task.id, ownerGeneration: accepted.history.findLastIndex(e => e.event === "accepted"), attempt: 1 });
+    await h.start(h.continuations[0]!); await h.fail();
+    await h.wait(() => h.escalations.length === 1, "the accepted task spent its only continuation");
+    expect(h.escalations[0]!.reason).toBe("step_limit");
+    expect(h.continuations).toHaveLength(1);
+  } else {
+    expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+    expect(h.continuations).toEqual([]);
+  }
+}, 20_000);
+
+for (const change of ["reaccept", "reassign", "outside"] as const) test("Pi recovery rejects a replacement first acceptance after " + change + " (#2507)", async () => {
+  const h = await continuationPi(1, 20, { offered: true });
+  await h.publish();
+  const accept = () => piToolCall(h.pi, "hub_task_accept", { id: h.task.id }, randomUUID());
+  if (change === "reassign") {
+    h.board.update(h.task.id, "hub", "reassigned", { owner: "other" });
+    h.board.update(h.task.id, "hub", "assigned", { owner: "pi" });
+  }
+  if (change === "outside") h.board.update(h.task.id, "user", "accepted", { state: "in_progress" });
+  else expect((await accept()).failed).not.toBe(true);
+  if (change === "reaccept") expect((await accept()).failed).not.toBe(true);
+  await h.fail();
+  await h.wait(() => h.failureLines().length === 1, "the old turn settled");
+  expect(h.continuations).toEqual([]);
+  expect(h.escalations).toEqual([]);
+  expect(existsSync(h.file)).toBe(false);
 }, 20_000);
 
 test("Pi recovery releases the durable slot when the continuation itself succeeds (#2507)", async () => {

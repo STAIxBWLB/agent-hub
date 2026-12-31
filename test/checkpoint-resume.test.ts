@@ -148,6 +148,26 @@ test("Pi recovery binds a turn launched inside publish to the same durable opera
   expect(open().used(task, 4)).toBe(0);
 });
 
+test("Pi recovery binds first acceptance only to a referenced public offer in the same session", () => {
+  const { dir, task, ports } = fixture();
+  const env = newEnvelope("hub", "offer", { refs: { task: "1" } });
+  for (const change of ["none", "session", "created", "private", "unrelated", "prior"] as const) {
+    const offer: Task = { ...task, state: "proposed", history: [{ event: "assigned", at: 1, by: "hub", owner: "pi" }] };
+    let session = "session", hidden = false;
+    const store = new PiContinuationRecovery(dir, { ...ports, get: () => offer, session: () => session, private: () => hidden,
+      acceptance: t => t.state === "in_progress" ? t.history.length - 1 : undefined });
+    const turn = store.turn("pi", change === "unrelated" ? [] : [env]);
+    if (change === "session") session = "new";
+    if (change === "private") hidden = true;
+    const accepted: Task = { ...offer, created: change === "created" ? 3 : task.created, state: "in_progress",
+      history: [...offer.history, { event: change === "prior" ? "accepted" : "planned", at: 2, by: "pi" },
+        { event: "accepted", at: 3, by: "pi" }] };
+    turn.accepted(accepted);
+    session = "session"; hidden = false;
+    expect(turn.matchesFailure(accepted, session, false), change).toBe(change === "none");
+  }
+});
+
 test("Pi recovery distinguishes failure identity from permission to settle a successful turn", () => {
   const { open, ports, publish, task, sent } = fixture();
   const store = open();

@@ -6,6 +6,7 @@ import { continuationStop, resumeCriteria, type ResumeSnapshot } from "./checkpo
 import { criterionId } from "./criteria-receipt.ts";
 import { HUB, newEnvelope, type Envelope } from "./envelope.ts";
 import { atomicPrivateJSON, operationIdPattern } from "./recovery-store.ts";
+import { OWNERSHIP_EVENTS } from "./tasks.ts";
 
 interface Row extends ResumeSnapshot {
   peer: string;
@@ -142,12 +143,16 @@ export class PiContinuationRecovery {
   turn(peer: string, envs: readonly Envelope[]) {
     const session = this.ports.session(peer);
     const bindings = new Map<number, { created: number; acceptance: number; operation?: string }>();
+    const offers = new Map<number, { created: number; from: number }>();
     for (const env of envs) {
       if (!env.refs?.task) continue;
       const task = this.ports.get(Number(env.refs.task));
       if (!task || task.owner !== peer || this.ports.private(task)) continue;
       const acceptance = this.ports.acceptance(task);
-      if (acceptance === undefined) continue;
+      if (acceptance === undefined) {
+        if (task.state === "proposed") offers.set(task.id, { created: task.created, from: task.history.length });
+        continue;
+      }
       const row = this.find(task, acceptance);
       // The bus can launch this turn inside publish, before the reservation becomes a new published row.
       // A hold acknowledged during this turn still needs a later ordinary success.
@@ -155,6 +160,18 @@ export class PiContinuationRecovery {
         ? row.operation : undefined;
       bindings.set(task.id, { created: task.created, acceptance, operation });
     }
+    // Only Tasks' write from this turn's accept call can bind an offer. A second acceptance never retargets the turn.
+    const accepted = (task: Task) => {
+      const offer = offers.get(task.id);
+      if (!offer) return;
+      offers.delete(task.id);
+      if (!session || this.ports.session(peer) !== session || task.created !== offer.created || task.owner !== peer || this.ports.private(task)) return;
+      const acceptance = this.ports.acceptance(task);
+      if (acceptance === undefined || acceptance < offer.from || task.history[acceptance]?.by !== peer) return;
+      if (task.history.slice(offer.from, acceptance).some(e => e.event === "accepted" || OWNERSHIP_EVENTS.has(e.event)
+        || e.owner !== undefined && e.owner !== peer)) return;
+      bindings.set(task.id, { created: task.created, acceptance });
+    };
     const matchesTask = (task: Task) => {
       const start = bindings.get(task.id);
       return !!start && task.created === start.created && task.owner === peer && this.ports.acceptance(task) === start.acceptance
@@ -163,7 +180,7 @@ export class PiContinuationRecovery {
     // Reporting a failure uses the native owner at failure. Teardown can already have released its claim.
     const matchesFailure = (task: Task, owner: string | undefined, offline: boolean) =>
       matchesTask(task) && (owner === session || (offline && owner === undefined));
-    return { matchesFailure, success: () => {
+    return { accepted, matchesFailure, success: () => {
       if (!session || this.ports.session(peer) !== session) return;
       const keep = this.rows.filter(row => {
         const start = bindings.get(row.task);

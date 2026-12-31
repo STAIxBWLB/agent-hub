@@ -537,7 +537,10 @@ one failure class per turn; public diagnostics are screened before clipping and
 PII/private turns carry only the class.
 
 Optional `pi.continuation_recovery` (#2507, default off) persists the count
-across session changes. The daemon publishes the private reservation with
+across session changes. For a task offered at launch, the bridge records
+the first acceptance from that turn's own tool call while the same native
+session and assignment are current. A cached tool reply cannot bind it.
+The daemon publishes the private reservation with
 operation and envelope ids before calling the bus. Known non-delivery restores
 the prior count. On startup the delivery journal owns a matching envelope,
 and an unmatched reservation stays held. No automatic retry follows a hold,
