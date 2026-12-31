@@ -31,6 +31,15 @@ paths:
   - src/hub/specs.ts
   - src/hub/contract-evidence.ts
   - src/hub/check-receipt-identity.ts
+  - src/hub/attempt-plan.ts
+  - src/hub/cohorts.ts
+  - verification/cohort/Cohort.cfg
+  - verification/cohort/Cohort.tla
+  - verification/cohort/MissingTree.cfg
+  - verification/cohort/README.md
+  - verification/cohort/model.ts
+  - verification/cohort/oracle.ts
+  - verification/cohort/vectors.txt
   - src/hub/specs-telemetry.ts
   - src/hub/skill-observer.ts
   - src/hub/skill-roots.ts
@@ -692,10 +701,15 @@ even if the parent stays open. The total includes that run once. Missing
 token usage in any row makes the total unknown. Only a current, eligible arm that
 the caller explicitly selects can count. Two eligible results for one
 criterion tie regardless of time. No eligible result means no winner.
+Only a passed or failed result can be disqualified for exceeding its limits
+or using a different rubric. Late, lost, unknown and stale results keep
+their original outcomes.
 
 Attempt numbers increase within the fixture. Recombination requires one
 selection per criterion, the exact selected heads and trees, and a later
-full verifier observation for the combined tree. The preview uses the
+full verifier observation for the combined tree. A fragment that makes no
+change can leave the combined tree identical to another selected fragment.
+The full check still needs its own attempt and case list. The preview uses the
 same confirmation predicate as `Cohorts.holds`. It requires an applicable
 confirmation and a pass on every declared case. Passing fragments alone
 leave the parent open. The existing Tasks completion path owns any actual

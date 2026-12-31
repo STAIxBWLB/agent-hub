@@ -164,3 +164,46 @@ test("combined verifier usage includes the losing arm and the full check exactly
   expect(() => run({ tokens: Number.MAX_SAFE_INTEGER })).toThrow();
   expect(() => run({ attempt: 1 })).toThrow();
 });
+
+test("replay preserves late, lost, unknown and stale outcomes when limits or rubric also disagree", () => {
+  const first = result(1);
+  const classify = (patch: Partial<typeof first>, activeRevision = binding.goalRevision) => {
+    const report = replay({ activeRevision, results: [{ ...first, ...patch }], select: [1] });
+    expect(report.selected).toEqual([]);
+    return report.attempts[0]!.outcome;
+  };
+  for (const excess of [{ tokens: 21 }, { elapsedMs: 101 }]) {
+    for (const status of ["late", "lost", "unknown"] as const) expect(classify({ ...excess, status })).toBe(status);
+    expect(classify(excess, binding.goalRevision + 1)).toBe("stale");
+    expect(classify({ ...excess, observation: pass({ ...key(1, "AC1"), tree: "old" }) })).toBe("stale");
+    expect(classify(excess)).toBe("disqualified");
+    expect(classify({ ...excess, observation: failure })).toBe("disqualified");
+  }
+  expect(classify({ rubric: "other", observation: pass({ ...key(1, "AC1"), head: "old" }) })).toBe("stale");
+  expect(classify({ rubric: "other", observation: undefined })).toBe("unrun");
+  expect(classify({ rubric: "other" })).toBe("disqualified");
+});
+
+test("a no-op fragment permits an unchanged tree only with a fresh confirmed full check", () => {
+  const full = { ...check, attempt: 3, criterion: "parent", matrix: ["left", "right"] };
+  const preview = previewAttempts(input({ arms: [arm(1), arm(2)], full }));
+  const results = [result(1), result(2, "AC2")];
+  const target = candidate(1);
+  const combined: NonNullable<AttemptReplay["combined"]> = {
+    parts: [1, 2].map(attempt => ({ ...candidate(attempt), attempt })),
+    cohort: { id: 1, revision: 1, silent: true, members: new Map(), intents: new Map(), held: new Set(),
+      integration: { task: binding.task, owner: "pi", gen: binding.ownerGeneration, revision: 1,
+        tree: target.tree, at: 1, requests: 1, confirmed: true } },
+    result: { ...result(3, "parent"), candidate: target,
+      observation: { key: { ...key(3, "parent"), ...target }, executed: 2, passed: 2, failed: 0,
+        cases: { left: "passed", right: "passed" } } },
+  };
+  const evaluate = (change: Partial<typeof combined>) => replayAttempts(preview, {
+    activeRevision: 3, results, select: [1, 2], combined: { ...combined, ...change },
+  }).parent;
+  expect(evaluate({})).toBe("passed");
+  expect(evaluate({ cohort: undefined })).toBe("unconfirmed");
+  expect(evaluate({ result: { ...combined.result, observation: results[0]!.observation } })).toBe("stale");
+  expect(evaluate({ result: { ...combined.result, observation: { ...pass(combined.result.observation!.key),
+    cases: { left: "passed" } } } })).toBe("incomplete");
+});

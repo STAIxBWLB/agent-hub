@@ -165,7 +165,8 @@ function recombination(input: AttemptPlanInput, combined: AttemptReplay["combine
   const target = result.candidate;
   if (!target || parts.length !== selected.length || !selected.every(s => parts.some(p =>
     p.attempt === s.attempt && p.head === s.candidate?.head && p.tree === s.candidate.tree))) return "stale";
-  if (selected.some(s => s.candidate?.tree === target.tree || s.attempt >= full.attempt)) return "stale";
+  // A no-op fragment can leave the tree unchanged. The full run must still be later than every part.
+  if (selected.some(s => s.attempt >= full.attempt)) return "stale";
   if (cohortConfirmation(cohort, input.task, input.ownerGeneration, target.tree) !== true) return "unconfirmed";
   return verified;
 }
@@ -187,12 +188,13 @@ export function replayAttempts(preview: AttemptPreview, replay: AttemptReplay) {
   const arms = input.arms.map((arm, index) => {
     const step = steps[index]!;
     const result = results.get(arm.attempt);
+    if (step.blockers.length) return attemptRow(arm, result, "blocked");
+    const state = outcome(input, arm, result, replay.activeRevision);
     const overBudget = result && ((result.tokens !== undefined && result.tokens > arm.tokens)
       || (result.elapsedMs !== undefined && result.elapsedMs > arm.timeMs));
-    const state = step.blockers.length ? "blocked"
-      : overBudget || (step.contested && result?.status === "finished" && result.rubric !== input.rubric) ? "disqualified"
-      : outcome(input, arm, result, replay.activeRevision);
-    return attemptRow(arm, result, state);
+    const disqualified = (state === "passed" || state === "failed")
+      && (overBudget || (step.contested && result?.rubric !== input.rubric));
+    return attemptRow(arm, result, disqualified ? "disqualified" : state);
   });
   const eligible = Map.groupBy(arms.filter(a => a.outcome === "passed"), a => a.criterion);
   const ties = [...eligible].filter(([, group]) => group.length > 1)
