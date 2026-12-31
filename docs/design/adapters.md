@@ -544,9 +544,11 @@ and an unmatched reservation stays held. No automatic retry follows a hold,
 an exhausted allowance or the same ceiling without new recorded evidence.
 A successful ordinary turn clears only the operation it started with, even
 if the bus started that turn before publication returned. A turn that began
-with a hold cannot clear the slot by acknowledging it. Offline failure
-handoff still requires the same task and acceptance and grants no live
-session authority.
+with a hold cannot clear the slot by acknowledging it. A delivery in
+`needs_review` still reports a model error as `inference_failed` or an
+unsafe ceiling as `step_limit` while Pi is online. Failure handoff requires
+the same task and acceptance, respects an explicit pause or stop, and
+leaves the delivery held.
 
 For each held row the idle Pi owner receives an inspection request bound to
 the task incarnation, held and current acceptances, operation and native

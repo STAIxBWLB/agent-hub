@@ -1763,6 +1763,55 @@ test("Pi recovery releases the durable slot when the continuation itself succeed
   expect(h.escalations).toEqual([]);
 }, 20_000);
 
+test("Pi recovery hands off a live model failure without retrying the held continuation (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => !!h.continuations.length, "first continuation");
+  const env = h.continuations[0]!;
+  await h.start(env);
+  await h.fail("model failed while Pi stayed online", false);
+  await h.wait(() => h.pi.state === "idle" && h.failureLines().length === 2, "model failure classified");
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(env.id) && r.state === "needs_review")).toBe(true);
+  expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+  expect(h.continuations).toHaveLength(1);
+  expect(h.rows()[0].attempt).toBe(1);
+}, 20_000);
+
+test("Pi recovery hands off a live unsafe ceiling without continuing the held delivery (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  const env = await h.publish();
+  // Hold a real bridge call across the ceiling signal, then settle it before the turn ends.
+  const execute = PiToolReceipts.prototype.execute;
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  PiToolReceipts.prototype.execute = async function (...args) {
+    entered.resolve(); await release.promise;
+    return execute.apply(this, args);
+  };
+  try {
+    const call = piToolCall(h.pi, "hub_task_list", {}, randomUUID());
+    await entered.promise;
+    await h.event({ type: "ceiling", generation: 1, kind: PI_CEILING_KIND, unit: PI_CEILING_UNIT, count: 31, limit: 30 });
+    release.resolve(); await call;
+  } finally { release.resolve(); PiToolReceipts.prototype.execute = execute; }
+  await h.fail("Operation aborted", false);
+  await h.wait(() => h.pi.state === "idle" && h.failureLines().length === 1, "unsafe ceiling classified");
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(env.id) && r.state === "needs_review")).toBe(true);
+  expect(h.escalations.map(row => row.reason)).toEqual(["step_limit"]);
+  expect(h.continuations).toEqual([]);
+  expect(existsSync(h.file)).toBe(false);
+}, 20_000);
+
+for (const change of ["reaccept", "pause"] as const) test("Pi recovery ignores live failure after " + change + " (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish();
+  if (change === "reaccept") h.board.update(h.task.id, "pi", "accepted", {});
+  else h.daemon.bus.pause("pi");
+  await h.fail("live model failure", false);
+  await h.wait(() => h.failureLines().length === 1, "failure classified");
+  expect(h.escalations).toEqual([]);
+  expect(h.continuations).toEqual([]);
+}, 20_000);
+
 for (const cause of ["exit", "shutdown", "failure"] as const) test("Pi recovery preserves failure handoff after " + cause + " (#2507)", async () => {
   const h = await continuationPi(1, 20, {});
   const env = await h.publish();

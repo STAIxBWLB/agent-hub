@@ -148,6 +148,21 @@ test("Pi recovery binds a turn launched inside publish to the same durable opera
   expect(open().used(task, 4)).toBe(0);
 });
 
+test("Pi recovery distinguishes failure identity from permission to settle a successful turn", () => {
+  const { open, ports, publish, task, sent } = fixture();
+  const store = open();
+  expect(publish(store)).toBe(true);
+  const turn = store.turn("pi", sent);
+  ports.session = () => "";
+  expect(turn.matchesFailure(task, "session", false)).toBe(true);
+  expect(turn.matchesFailure(task, undefined, false)).toBe(false);
+  expect(turn.matchesFailure(task, undefined, true)).toBe(true);
+  expect(turn.matchesFailure(task, "replacement", false)).toBe(false);
+  expect(turn.matchesFailure(task, "replacement", true)).toBe(false);
+  turn.success();
+  expect(open().used(task, 4)).toBe(1);
+});
+
 test("Pi recovery keeps a slot acknowledged during a mixed inspection and task turn", () => {
   const { open, ports, publish, task, sent } = fixture();
   const store = open(), send = ports.publish;

@@ -6425,9 +6425,13 @@ export async function startDaemon(opts: DaemonOptions) {
             const acceptance = tasks.ownerAcceptance(task)?.index;
             if (acceptance !== accepted.get(id)) { piContinuations.delete(id); continue; }
             if (piRecovery) {
-              // The failed delivery itself can hold the bus. Only its failure handoff may outlive the session.
-              const offline = !ceiling && pi.state === "offline" && !bus.isPaused(peer) && !requestedPeerStops.has(peer) && rosterChanging !== peer;
-              if (!launched?.current(task, offline ? { owner } : undefined)) continue;
+              // A failed delivery can hold its own queue until inspection, even while Pi stays online.
+              // Only a settled ceiling may publish more work, so keep the full delivery fence there.
+              if (!membershipAllowed(peer) || bus.isPaused(peer) || requestedPeerStops.has(peer) || rosterChanging === peer) continue;
+              const offline = pi.state === "offline";
+              if ((offline && ceiling) || (!offline && !pi.sessionGeneration)) continue;
+              if (settledCeiling && bus.held(peer)) continue;
+              if (!launched?.matchesFailure(task, owner, offline)) continue;
             }
             const previous = piContinuations.get(id);
             const used = piRecovery?.used(task, acceptance) ?? (previous?.created === task.created && previous.acceptance === acceptance && previous.owner === owner ? previous.used : 0);

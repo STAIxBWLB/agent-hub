@@ -155,20 +155,22 @@ export class PiContinuationRecovery {
         ? row.operation : undefined;
       bindings.set(task.id, { created: task.created, acceptance, operation });
     }
-    const current = (task: Task, offlineFailure?: { owner: string | undefined }) => {
+    const matchesTask = (task: Task) => {
       const start = bindings.get(task.id);
       return !!start && task.created === start.created && task.owner === peer && this.ports.acceptance(task) === start.acceptance
-        && !!session && !this.ports.private(task)
-        // A failed native owner can lose its claim before handoff. Success always needs a live session.
-        && (offlineFailure ? !offlineFailure.owner || offlineFailure.owner === session : this.ports.session(peer) === session);
+        && !!session && !this.ports.private(task);
     };
-    return { current, success: () => {
+    // Reporting a failure uses the native owner at failure. Teardown can already have released its claim.
+    const matchesFailure = (task: Task, owner: string | undefined, offline: boolean) =>
+      matchesTask(task) && (owner === session || (offline && owner === undefined));
+    return { matchesFailure, success: () => {
+      if (!session || this.ports.session(peer) !== session) return;
       const keep = this.rows.filter(row => {
         const start = bindings.get(row.task);
         if (row.state !== "published" || !start || start.operation !== row.operation
           || start.created !== row.created || start.acceptance !== row.ownerGeneration) return true;
         const task = this.ports.get(row.task);
-        return !task || !current(task) || this.ports.delivery(row.peer, row.envelope) === "needs_review";
+        return !task || !matchesTask(task) || this.ports.delivery(row.peer, row.envelope) === "needs_review";
       });
       if (keep.length !== this.rows.length) this.save(keep);
     } };
