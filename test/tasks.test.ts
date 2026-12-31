@@ -2945,6 +2945,28 @@ test("a second rejection whose escalation lifts a silent cohort returns the save
   expect(notices.filter((l) => l.includes("delivery is not confirmed") && l.includes(`ahub task assign ${first.id} codex`))).toHaveLength(1);
 });
 
+test("cohort confirmation after an edit and a handoff needs the new owner's own check (#2506)", async () => {
+  const { tasks, state, stop, later } = await turnFreeRig();
+  const { first, second } = await pair(tasks);
+  await tasks.done("kimi", first.id, "first");
+  stop("kimi");
+  await tasks.done("codex", second.id, "second");
+  state.tree = "t2";
+  later();
+  const edited = await tasks.done("codex", second.id, "checked the original tree");
+  expect(edited.history.at(-1)?.note).toContain("integration request 2 of 3): the files changed");
+  await tasks.assignTo(second.id, "claude");
+  const fresh = await tasks.done("claude", second.id, "took over");
+  expect(fresh.history.at(-1)?.event).toBe("integration requested");
+  expect(tasks.cohorts.of(second.id)?.integration).toMatchObject({ owner: "claude", tree: "t2", requests: 1 });
+  const retry = await tasks.done("claude", second.id, "retry");
+  expect(retry.history).toEqual(fresh.history);
+  later();
+  const confirmed = await tasks.done("claude", second.id, "checked the edited tree");
+  expect(confirmed.history.slice(-2).map(h => h.event)).toEqual(["integrated", "done"]);
+  expect(confirmed.history.filter(h => h.event === "integrated")).toHaveLength(1);
+});
+
 test("propose, assignTo, decline and a manual escalation each print exactly one console notice and keep their error (#297)", async () => {
   const { tasks, bus, notices, board } = await setup(undefined, undefined, undefined, 8);
   const undelivered = () => notices.filter((l) => l.includes("delivery is not confirmed")).length;

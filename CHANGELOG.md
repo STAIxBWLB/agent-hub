@@ -6,6 +6,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - A read-only projection joins, for one acceptance criterion, its covering rule or gap, the symbol structure, the executed verifier result and the review evidence as separate fields, and marks a result for another candidate stale (Refs #2504). No command or screen uses it yet.
 - A check receipt now reports what happened to it (ran, deferred, mismatch before launch, lost, cancelled, timed out, contradictory, late) apart from whether it counts as evidence, and a native remote receipt reads as identity incomplete (Refs #2505). A deferral (exit 75) costs no attempt and exit 78 stays a command result.
 
+- The cohort verification suite replays 100 waiting states against the integration check and tests whether a later file edit invalidates confirmation (Refs #2506).
+
 - The console plugin targets agent-console 0.4.4. The Guidance panel has a Read lineage button that shows the selected task's execution lineage in a console that supports non-navigation reads. The plugin declares its board revision so such a console can skip an unchanged poll. When a revision is not known the plugin answers a value that never repeats, so the console always fetches. Older 0.2.x consoles keep working and refuse the lineage read, which the panel shows as a one-line error. When a lineage has more pages, the panel names the command that reads the next one, cursor included (Refs #1632, #1635).
 
 ## 0.75.0
