@@ -5,6 +5,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 ## Unreleased
 - A read-only projection joins, for one acceptance criterion, its covering rule or gap, the symbol structure, the executed verifier result and the review evidence as separate fields, and marks a result for another candidate stale (Refs #2504). No command or screen uses it yet.
 - A check receipt now reports what happened to it (ran, deferred, mismatch before launch, lost, cancelled, timed out, contradictory, late) apart from whether it counts as evidence, and a native remote receipt reads as identity incomplete (Refs #2505). A deferral (exit 75) costs no attempt and exit 78 stays a command result.
+- Set `pi.continuation_recovery` to keep spent Pi continuation slots across restarts. Uncertain sends wait for owner inspection and `ahub status` lists the holds. The setting defaults to off. A remote deferral now waives the attempt cost only for the matching run (Refs #2507).
 
 - The cohort verification suite replays 100 waiting states against the integration check and tests whether a later file edit invalidates confirmation (Refs #2506).
 

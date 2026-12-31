@@ -49,3 +49,10 @@ test("Pi continuations retain config-only next-use application like the existing
   expect(PI_SETTINGS.some(row => row.key === "pi.max_continuations")).toBe(false);
   expect(PI_SETTINGS.some(row => row.key === "pi.max_steps")).toBe(false);
 });
+
+test("durable Pi continuation recovery is an explicit boolean opt-in", () => {
+  expect(configApply("pi.continuation_recovery").applies).toBe("restart");
+  expect(loadConfig(project()).pi.continuation_recovery).toBe(false);
+  expect(loadConfig(project(), [{ name: "config.json", raw: { pi: { continuation_recovery: true } } }]).pi.continuation_recovery).toBe(true);
+  expect(() => validateRawConfig({ pi: { continuation_recovery: "true" } })).toThrow("pi.continuation_recovery");
+});

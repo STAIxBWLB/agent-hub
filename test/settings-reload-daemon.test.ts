@@ -201,6 +201,21 @@ test("#439 restart-only file differences are reported without opening native mem
   expect(status.memoryProfile.state).toBe("disabled");
 }, 15_000);
 
+for (const enabled of [false, true]) test(`#2507 Pi continuation recovery stays ${enabled} across a daemon reload`, async () => {
+  const local = (value: boolean) => ({ pi: { continuation_recovery: value } });
+  const f = await fixture({ local: local(enabled) });
+  const status = async () => (await f.client.request({ t: "status" })).status;
+  expect(!!(await status()).piContinuations).toBe(enabled);
+  writeFileSync(f.file("config.local.json"), JSON.stringify(local(!enabled)));
+  const pending = await f.personReload();
+  expect(pending.ok).toBe(true);
+  expect(pending.pendingRestart.map((item: { key: string }) => item.key)).toContain("pi.continuation_recovery");
+  expect(!!(await status()).piContinuations).toBe(enabled);
+  writeFileSync(f.file("config.local.json"), JSON.stringify(local(enabled)));
+  expect((await f.personReload()).pendingRestart).toEqual([]);
+  expect(!!(await status()).piContinuations).toBe(enabled);
+}, 15_000);
+
 test("#439 snapshots enabled by reload captures a later real peer turn", async () => {
   const f = await fixture();
   expect((await f.set("snapshots.enabled", true)).ok).toBe(true);

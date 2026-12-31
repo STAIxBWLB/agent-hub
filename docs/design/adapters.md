@@ -7,6 +7,7 @@ parent: agent-hub-architecture
 paths:
   - src/adapters/**
   - src/pi/**
+  - src/hub/pi-continuation-recovery.ts
   - src/hub/peers.ts
   - src/hub/permission-mode.ts
   - src/hub/tool-refusal.ts
@@ -526,7 +527,7 @@ The host grants `pi.max_continuations` extra turns after the first safe ceiling
 stop (default 2, range 0..10, sampled at peer start). The stop after the last
 continuation escalates with task move reason `step_limit`, the same `ceiling`
 class, steps and continuations used. Model/transport failures retain
-`inference_failed` with class `model_error`. Continuation state is scoped to the
+`inference_failed` with class `model_error`. By default continuation state is scoped to the
 current accepted owner binding and native session and resets on a turn without
 a ceiling stop, task movement or session replacement. Every per-task effect
 rechecks ownership, privacy, stop/recovery and turn identity after awaited work.
@@ -534,6 +535,34 @@ Private or uncertain turns never continue. The new prompt requests a checkpoint
 and inspection of prior effects without replaying uncertain writes. Logs emit
 one failure class per turn; public diagnostics are screened before clipping and
 PII/private turns carry only the class.
+
+Optional `pi.continuation_recovery` (#2507, default off) persists the count
+across session changes. In both modes the host reads the acceptance at
+failure and checks it again after the tool receipts drain. A change before
+failure starts a new count. A change during the drain stops the handoff.
+At launch the host records the native session, task identity and the operation
+that a successful turn may clear.
+
+Before calling the bus the daemon replaces the task's published rows with
+a private reservation containing the new operation and envelope ids.
+Known non-delivery restores those rows. On startup the delivery journal owns a matching envelope,
+and an unmatched reservation stays held. No automatic retry follows a hold,
+an exhausted allowance or the same ceiling without new recorded evidence.
+A successful ordinary turn clears only the operation it started with, even
+if the bus started that turn before publication returned. A turn that began
+with a hold cannot clear the slot by acknowledging it. A delivery in
+`needs_review` still reports a model error as `inference_failed` or an
+unsafe ceiling as `step_limit` while Pi is online. Failure handoff respects
+an explicit pause or stop and leaves the delivery held. Offline Pi can
+report failure but cannot start a continuation.
+
+For each held row the idle Pi owner receives an inspection request bound to
+the task incarnation, held and current acceptances, operation and native
+session. The host accepts its `hub_checkpoint` answer once, in a public turn,
+only while those bindings still match. The tool ledger excludes only that
+active bridge call by session and call id. Other unsettled calls or a
+`needs_review` delivery block acknowledgement. An inspection turn grants no
+additional allowance and the summary has no authority over effects.
 
 Observation-only `onTurnAborted` reports explicit stop/recovery, withdrawal or
 cancelled settlement once per active logical turn. These paths do not invoke
