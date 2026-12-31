@@ -45,7 +45,9 @@ afterEach(() => { for (const dir of roots.splice(0)) rmSync(dir, { recursive: tr
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "pi-resume-"));
   roots.push(dir);
-  const task = { id: 1, created: 2, owner: "pi", state: "in_progress", history: [], refs: { commit: head }, sdlc: { criteria: receipt } } as Task;
+  const task: Task = { id: 1, title: "Pi recovery", detail: "", class: "implement", created: 2, updated: 2,
+    owner: "pi", reviewer: null, state: "in_progress", signals: [], rejections: 0, history: [],
+    refs: { commit: head }, sdlc: { stage: "build", criteria: receipt } };
   const sent: Envelope[] = [];
   const ports = { get: () => task, acceptance: () => 4, private: () => false, session: () => "session",
     delivery: (): string | undefined => undefined, publish: (env: Envelope) => { sent.push(env); return ["pi"]; } };
