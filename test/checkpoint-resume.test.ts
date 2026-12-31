@@ -134,6 +134,36 @@ test("a repeated ceiling spends no more slots without new information and old su
   expect(open().used(task, 4)).toBe(0);
 });
 
+test("Pi recovery binds a turn launched inside publish to the same durable operation", () => {
+  const { open, ports, publish, task } = fixture();
+  const store = open();
+  let success!: () => void;
+  ports.publish = env => {
+    success = store.turn("pi", [env]).success;
+    return ["pi"];
+  };
+  expect(publish(store)).toBe(true);
+  expect(open().used(task, 4)).toBe(1);
+  success();
+  expect(open().used(task, 4)).toBe(0);
+});
+
+test("Pi recovery keeps a slot acknowledged during a mixed inspection and task turn", () => {
+  const { open, ports, publish, task, sent } = fixture();
+  const store = open(), send = ports.publish;
+  ports.publish = () => { throw new Error("uncertain"); };
+  expect(publish(store)).toBe(false);
+  ports.publish = send;
+  store.offer("pi");
+  const ordinary = newEnvelope("hub", "task", { refs: { task: "1" } });
+  const turn = store.turn("pi", [ordinary, ...sent]);
+  expect(store.acknowledge("pi", sent[0]!.body.split(" ").at(-1)!)).toBe(true);
+  turn.success();
+  expect(open().used(task, 4)).toBe(1);
+  store.turn("pi", [ordinary]).success();
+  expect(open().used(task, 4)).toBe(0);
+});
+
 test("unreadable or malformed Pi state holds work without overwriting evidence", () => {
   const { file, publish, open } = fixture();
   for (const bad of ["{", "null", "[{}]"]) {

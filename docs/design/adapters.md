@@ -542,6 +542,11 @@ operation and envelope ids before calling the bus. Known non-delivery restores
 the prior count. On startup the delivery journal owns a matching envelope,
 and an unmatched reservation stays held. No automatic retry follows a hold,
 an exhausted allowance or the same ceiling without new recorded evidence.
+A successful ordinary turn clears only the operation it started with, even
+if the bus started that turn before publication returned. A turn that began
+with a hold cannot clear the slot by acknowledging it. Offline failure
+handoff still requires the same task and acceptance and grants no live
+session authority.
 
 For each held row the idle Pi owner receives an inspection request bound to
 the task incarnation, held and current acceptances, operation and native

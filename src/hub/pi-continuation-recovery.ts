@@ -141,22 +141,32 @@ export class PiContinuationRecovery {
   /** Capture before starting a turn. Never clear a later operation, even under the same acceptance. */
   turn(peer: string, envs: readonly Envelope[]) {
     const session = this.ports.session(peer);
-    const bindings = new Map<number, { created: number; acceptance: number; row?: Row }>();
+    const bindings = new Map<number, { created: number; acceptance: number; operation?: string }>();
     for (const env of envs) {
       if (!env.refs?.task) continue;
       const task = this.ports.get(Number(env.refs.task));
       if (!task || task.owner !== peer || this.ports.private(task)) continue;
       const acceptance = this.ports.acceptance(task);
-      if (acceptance !== undefined) bindings.set(task.id, { created: task.created, acceptance, row: this.find(task, acceptance) });
+      if (acceptance === undefined) continue;
+      const row = this.find(task, acceptance);
+      // The bus can launch this turn inside publish, before the reservation becomes a new published row.
+      // A hold acknowledged during this turn still needs a later ordinary success.
+      const operation = row?.state === "published" || (row?.state === "reserved" && envs.some(e => e.id === row.envelope))
+        ? row.operation : undefined;
+      bindings.set(task.id, { created: task.created, acceptance, operation });
     }
-    const current = (task: Task) => {
+    const current = (task: Task, offlineFailure?: { owner: string | undefined }) => {
       const start = bindings.get(task.id);
       return !!start && task.created === start.created && task.owner === peer && this.ports.acceptance(task) === start.acceptance
-        && !!session && this.ports.session(peer) === session && !this.ports.private(task);
+        && !!session && !this.ports.private(task)
+        // A failed native owner can lose its claim before handoff. Success always needs a live session.
+        && (offlineFailure ? !offlineFailure.owner || offlineFailure.owner === session : this.ports.session(peer) === session);
     };
     return { current, success: () => {
       const keep = this.rows.filter(row => {
-        if (row.state !== "published" || bindings.get(row.task)?.row !== row) return true;
+        const start = bindings.get(row.task);
+        if (row.state !== "published" || !start || start.operation !== row.operation
+          || start.created !== row.created || start.acceptance !== row.ownerGeneration) return true;
         const task = this.ports.get(row.task);
         return !task || !current(task) || this.ports.delivery(row.peer, row.envelope) === "needs_review";
       });

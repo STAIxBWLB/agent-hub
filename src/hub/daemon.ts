@@ -6424,7 +6424,11 @@ export async function startDaemon(opts: DaemonOptions) {
             if (!task || !before || task.owner !== peer || task.created !== before.created || tasks.isPii(task) || !["proposed", "in_progress", "changes_requested"].includes(task.state)) { piContinuations.delete(id); continue; }
             const acceptance = tasks.ownerAcceptance(task)?.index;
             if (acceptance !== accepted.get(id)) { piContinuations.delete(id); continue; }
-            if (piRecovery && !launched?.current(task)) continue;
+            if (piRecovery) {
+              // The failed delivery itself can hold the bus. Only its failure handoff may outlive the session.
+              const offline = !ceiling && pi.state === "offline" && !bus.isPaused(peer) && !requestedPeerStops.has(peer) && rosterChanging !== peer;
+              if (!launched?.current(task, offline ? { owner } : undefined)) continue;
+            }
             const previous = piContinuations.get(id);
             const used = piRecovery?.used(task, acceptance) ?? (previous?.created === task.created && previous.acceptance === acceptance && previous.owner === owner ? previous.used : 0);
             if (ceiling && settledCeiling === true && !privateNow && pi.acceptingTools && pi.state !== "offline" && pi.sessionGeneration === owner && acceptance !== undefined && used < piMaxContinuations) {

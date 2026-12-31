@@ -1751,6 +1751,41 @@ test("successful turns and renewed owner acceptance each reset Pi continuation s
   expect(h.continuations[2]!.body).toContain("Continuation 1/1"); expect(h.escalations).toEqual([]);
 }, 20_000);
 
+test("Pi recovery releases the durable slot when the continuation itself succeeds (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish(); await h.fail();
+  await h.wait(() => h.continuations.length === 1, "first continuation");
+  await h.start(h.continuations[0]!); await h.settle();
+  expect(h.rows()).toEqual([]);
+  await h.publish(); await h.fail();
+  await h.wait(() => h.continuations.length === 2, "success restored the allowance");
+  expect(h.continuations[1]!.body).toContain("Continuation 1/1");
+  expect(h.escalations).toEqual([]);
+}, 20_000);
+
+for (const cause of ["exit", "shutdown", "failure"] as const) test("Pi recovery preserves failure handoff after " + cause + " (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  const env = await h.publish();
+  if (cause === "exit") h.native.proc.kill("SIGKILL");
+  else if (cause === "shutdown") await h.event({ type: "session_shutdown" });
+  else await h.pi.stop(undefined, undefined, "failure");
+  await h.wait(() => h.pi.state === "offline" && h.failureLines().length === 1, "offline failure classified");
+  expect(h.escalations.map(row => row.reason)).toEqual(["inference_failed"]);
+  expect(h.daemon.bus.queueMetadata("pi").some(r => r.envelopeIds.includes(env.id) && r.state === "needs_review")).toBe(true);
+  expect(h.continuations).toEqual([]);
+}, 20_000);
+
+for (const change of ["reaccept", "pause"] as const) test("Pi recovery ignores offline failure after " + change + " (#2507)", async () => {
+  const h = await continuationPi(1, 20, {});
+  await h.publish();
+  if (change === "reaccept") h.board.update(h.task.id, "pi", "accepted", {});
+  else h.daemon.bus.pause("pi");
+  await h.event({ type: "session_shutdown" });
+  await h.wait(() => h.failureLines().length === 1, "shutdown classified");
+  expect(h.escalations).toEqual([]);
+  expect(h.continuations).toEqual([]);
+}, 20_000);
+
 test("an explicitly aborted Pi turn is observed without escalation and resets continuation scope (#1447)", async () => {
   const h = await continuationPi(1); await h.publish(); await h.fail();
   await h.wait(() => h.continuations.length === 1, "first continuation"); await h.start(h.continuations[0]!); await h.settle(true);
