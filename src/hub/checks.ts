@@ -1,4 +1,5 @@
 import { childEnv } from "./child-process.ts";
+import { checkDisposition, type RunDisposition } from "./check-receipt-identity.ts";
 
 interface CheckResult {
   code: number | null;
@@ -41,6 +42,10 @@ const KILL_GRACE_MS = 1000;
 
 /** The last lines of the output, capped by lines and characters: the one shape every result's tail has, a failed spawn's included. */
 const tailOf = (text: string): string => text.replace(/\s+$/, "").split("\n").slice(-TAIL_LINES).join("\n").slice(-TAIL_CHARS);
+
+/** What happened to a finished check, apart from whether it passed: a deferral (exit 75) ran nothing, 78 is a command result, a stop or an unknown exit is never a pass. `code` keeps its meaning. */
+// used-by: test/check-runner-remote.test.ts
+export const checkOutcome = (result: Pick<CheckResult, "code" | "timedOut" | "interrupted">): RunDisposition => checkDisposition(result);
 
 /** Runs one check command in the project root, in its own process group so a timeout stops what it started. */
 export function runCheck(command: string, cwd: string, timeoutMs: number, running?: Set<() => void>, spawnChild: CheckSpawn = bunSpawn): Promise<CheckResult> {

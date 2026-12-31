@@ -10,6 +10,7 @@ import { stopOwnedProcess, trackGroup } from "./child-process.ts";
 import { hostExecutable } from "./host-executable.ts";
 import { installScriptsRefused } from "./install-policy.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
+import { nativeConsumption, type NativeConsumption } from "./check-receipt-identity.ts";
 import { processLiveness, processSignature } from "../pi/process-signature.ts";
 
 // used-by: test/pi-capabilities-daemon.test.ts
@@ -33,6 +34,8 @@ export interface RunReceipt extends CheckRequest {
   exit: number | null; timed_out: boolean; cancelled: boolean; interrupted: boolean;
   duration_ms: number; tail: string; output_bytes: number; truncated: boolean; output_withheld: boolean;
   error?: string;
+  /** Set only on the copy handed to `onResult`, never stored: what happened to the receipt, and that a native receipt carries no full run identity (#2505). */
+  consumption?: NativeConsumption;
 }
 interface RunHandle { run: string; done: Promise<RunReceipt> }
 interface CommandResult { code: number | null; stdout: string; outputBytes?: number }
@@ -478,7 +481,7 @@ export class ContainerRunner {
       try { await mkdir(dir, { recursive: true, mode: 0o700 }); await writeFile(join(dir, "output.log"), r.truncated ? Buffer.concat([output.subarray(0, MAX_OUTPUT - 7), Buffer.from("\n[cut]\n")]) : output, { mode: 0o600 }); await this.save(r); } catch { r.error = "check receipt storage unavailable"; r.tail = ""; r.output_withheld = true; }
       await this.maintain(); // Maintenance never changes an outcome already saved for this run.
       if (!this.current(r)) { r.status = "stale"; await this.save(r).catch(() => {}); }
-      try { if (r.status !== "stale") await this.options.onResult?.({ ...r }); } catch { /* A notice cannot retry a completed check. */ }
+      try { if (r.status !== "stale") await this.options.onResult?.({ ...r, consumption: nativeConsumption(r) }); } catch { /* A notice cannot retry a completed check. */ }
     }
   }
   private async cleanup(name: string): Promise<boolean> {
@@ -542,7 +545,7 @@ export class ContainerRunner {
         receipt.error = "check receipt storage unavailable"; receipt.output_withheld = true;
         throw new Error("check receipt storage unavailable");
       } finally { entry.resolve({ ...receipt }); }
-      try { if (receipt.status !== "stale") await this.options.onResult?.({ ...receipt }); } catch { /* A saved cancellation is never retried. */ }
+      try { if (receipt.status !== "stale") await this.options.onResult?.({ ...receipt, consumption: nativeConsumption(receipt) }); } catch { /* A saved cancellation is never retried. */ }
       return;
     }
     if (entry === this.active) await this.cleanup(entry.receipt.container);
