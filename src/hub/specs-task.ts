@@ -19,7 +19,7 @@ export interface SpecTaskReport {
   reason?: string;
 }
 /** #2674: what a covering notice was computed from. `at` is early by EXPOSURE_MARGIN_MS, so an edit made just before the notice also counts as a change. */
-export interface SpecExposure { root: string; at: number; head: string; index: string }
+export interface SpecExposure { root: string; at: number; head: string; index: string; untracked: string }
 export interface SpecsStatus { specCount: number; documents: number; errors: number; stale: number; truncated: boolean }
 
 // File times come from a coarser clock than Date.now(), and some file systems keep whole seconds.
@@ -86,13 +86,19 @@ export class SpecTaskInspector {
     } catch { return undefined; }
   }
 
+  /** With the file times, everything a spec's state is computed from. */
+  private checkoutState(): Omit<SpecExposure, "root" | "at"> | undefined {
+    const git = this.gitState(), untracked = git && this.engine().untrackedKey();
+    return git && untracked ? { ...git, untracked } : undefined;
+  }
+
   /** `exposure` is read before the coverage, so #2674 can tell whether the checkout still holds what this notice was computed from. */
   notice(paths: readonly string[]): SpecsCoverReport & { exposure?: SpecExposure } | undefined {
     const config = this.config();
     if (!config.enabled || config.review === "off" || !paths.length) return undefined;
-    const at = Date.now() - EXPOSURE_MARGIN_MS, git = this.gitState();
+    const at = Date.now() - EXPOSURE_MARGIN_MS, checkout = this.checkoutState();
     const report = this.engine().covers(paths);
-    return report.specs.length ? { ...report, ...(git ? { exposure: { root: this.root, at, ...git } } : {}) } : undefined;
+    return report.specs.length ? { ...report, ...(checkout ? { exposure: { root: this.root, at, ...checkout } } : {}) } : undefined;
   }
 
   /** #2674: one state per recorded id as the exposure had it. Null: no single row for the id, or its inputs may have changed since. */
@@ -103,8 +109,8 @@ export class SpecTaskInspector {
     const found = ids.map(id => { const own = rows.filter(row => row.id === id); return own.length === 1 ? own[0]! : null; });
     // Compared after the measurement, so a change while it ran is seen as well.
     const untouched = this.engine().untouchedSince(new Set(found.flatMap(row => row ? [row.path] : [])), exposure.at);
-    const git = this.gitState();
-    if (!git || git.head !== exposure.head || git.index !== exposure.index) return ids.map(() => null);
+    const checkout = this.checkoutState();
+    if (!checkout || checkout.head !== exposure.head || checkout.index !== exposure.index || checkout.untracked !== exposure.untracked) return ids.map(() => null);
     return found.map(row => row && untouched.has(row.path) ? row.state : null);
   }
 

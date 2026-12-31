@@ -100,8 +100,8 @@ spec. The notice's own row is written at once without it. When the measurement
 ends, one more row repeats that notice's coverage and adds the states, so a
 collector must not count notices by counting rows. A spec with no entry was not
 measured: the check was busy, failed or ran out of its 15 seconds, it found no row
-or several rows for the id, or the checkout's HEAD, index, the spec or a covered
-file changed before the measurement finished. A change up to two seconds before the
+or several rows for the id, or the checkout's HEAD, index, set of untracked files,
+the spec or a covered file changed before the measurement finished. A change up to two seconds before the
 notice counts too. Once a task has 64 recorded ids, no more are measured. A row never carries an empty list or `null`, and a
 later notice does not measure that spec again. `unknown` is different: the check
 ran and could not decide. No path, title, commit id or commit count is exported.

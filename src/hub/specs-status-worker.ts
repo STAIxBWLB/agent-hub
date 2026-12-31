@@ -48,7 +48,8 @@ const STOPPING: Unavailable = { ok: false, reason: "stopping" };
 
 /**
  * One job runs at a time and one more may wait; further requests answer `busy` instead of extending a queue. A waiting
- * freshness measurement gives its place to a status request, which a person is waiting for. A job's
+ * freshness measurement gives its place to a status request, which a person is waiting for; a running one keeps the slot,
+ * and every job's time limit counts from its request. A job's
  * worker is terminated on every outcome, so a hang, a crash or a shutdown leaves no live inspection behind.
  */
 export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): SpecsStatusRunner {
@@ -64,14 +65,15 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
   type Work<Reply> = {
     request: SpecStatusRequest;
     bind: SpecStatusBinding;
-    /** Freshness only: the ids to measure, and when waiting plus measuring must be over. */
-    freshness?: { ids: string[]; exposure: SpecExposure; expires: number };
+    /** Freshness only: what to measure. */
+    freshness?: { ids: string[]; exposure: SpecExposure };
     /** The reply without its id, validated; undefined refuses it. */
     read: (reply: Record<string, unknown>) => Reply | undefined;
   };
-  type Job = Work<unknown> & { resolve: (outcome: Outcome<unknown>) => void; leaveQueue?: () => void };
+  /** `expires`: when waiting plus inspecting must be over, so a job behind a slow one still answers inside its caller's budget. */
+  type Job = Work<unknown> & { expires: number; resolve: (outcome: Outcome<unknown>) => void; leaveQueue?: () => void };
 
-  const inspect = ({ request, freshness, read, bind: { signal } }: Job): Promise<Outcome<unknown>> => new Promise<Outcome<unknown>>(resolve => {
+  const inspect = ({ request, freshness, expires, read, bind: { signal } }: Job): Promise<Outcome<unknown>> => new Promise<Outcome<unknown>>(resolve => {
     const id = ++sequence;
     let settled = false, worker: Worker | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,14 +92,14 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     const fail = (cause: FailureCause) => settle({ ok: false, reason: "failed", cause });
     reclaimers.add(settle);
     if (signal?.aborted) return cancel();
-    const remaining = () => freshness ? freshness.expires - performance.now() : hardTimeoutMs;
+    const remaining = () => expires - performance.now();
     if (remaining() <= 0) return settle({ ok: false, reason: "timeout" });
     signal?.addEventListener("abort", cancel, { once: true });
     const env = workerEnvironment();
     try {
       worker = new Worker(new URL("./specs-status-worker.js", import.meta.url), {
         env, execArgv: [], stdout: true, stderr: true,
-        workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(freshness ? { freshness: { ids: freshness.ids, exposure: freshness.exposure } } : {}), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
+        workerData: { id, root: request.root, config: request.config, env: Object.keys(env).sort(), ...(freshness ? { freshness } : {}), ...(options.gate ? { gate: options.gate } : {}) } satisfies SpecsStatusWorkerData,
       });
     } catch { return fail("spawn"); }
     const started = worker;
@@ -146,7 +148,7 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
     if (stopping || bind.signal?.aborted || !bind.current()) return Promise.resolve(STOPPING);
     return new Promise<Outcome<Reply>>(resolve => {
       // The queue holds both kinds; `read` is what ties a job's reply to the type its caller awaits.
-      const job: Job = { ...work, resolve: resolve as (outcome: Outcome<unknown>) => void };
+      const job: Job = { ...work, expires: performance.now() + hardTimeoutMs, resolve: resolve as (outcome: Outcome<unknown>) => void };
       if (!running) return run(job);
       if (queued) {
         if (!queued.freshness || job.freshness) return resolve({ ok: false, reason: "busy" });
@@ -166,7 +168,7 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
 
   return {
     status: (request, bind) => enqueue({ request, bind, read: readStatusReply }),
-    freshness: ({ ids, exposure, ...request }, bind) => enqueue({ request: { ...request, root: exposure.root }, bind, freshness: { ids: [...ids], exposure, expires: performance.now() + hardTimeoutMs }, read: reply => readFreshnessReply(reply, ids.length) }),
+    freshness: ({ ids, exposure, ...request }, bind) => enqueue({ request: { ...request, root: exposure.root }, bind, freshness: { ids: [...ids], exposure }, read: reply => readFreshnessReply(reply, ids.length) }),
     stop() {
       if (stopWork) return stopWork;
       stopping = true;
@@ -225,7 +227,7 @@ function readFreshnessReply(reply: Record<string, unknown>, count: number): Spec
 function isFreshnessRequest(value: SpecsStatusWorkerData["freshness"], root: string): boolean {
   const ids = value?.ids, exposure = value?.exposure;
   return Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_SPECS && ids.every(id => typeof id === "string" && id)
-    && exposure?.root === root && Number.isFinite(exposure.at) && [exposure.head, exposure.index].every(part => typeof part === "string" && part);
+    && exposure?.root === root && Number.isFinite(exposure.at) && [exposure.head, exposure.index, exposure.untracked].every(part => typeof part === "string" && part);
 }
 
 function isCount(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }

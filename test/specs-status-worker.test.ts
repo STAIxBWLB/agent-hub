@@ -266,13 +266,17 @@ type Fixture = ReturnType<typeof repo> & { path: (...parts: string[]) => string 
 for (const [change, apply, expected] of [
   ["nothing", () => {}, ["stale", "unverified"]],
   ["a new file at the root that no spec covers", ({ path }) => writeFileSync(path("notes.txt"), "beside\n"), [null, null]],
-  ["a covered file", ({ path }) => writeFileSync(path("src", "bus.ts"), "export const bus = 2;\n"), [null, "unverified"]],
+  ["a file only the other spec covers", ({ path }) => writeFileSync(path("src", "lib", "one.ts"), "export const one = 1;\n"), [null, "unverified"]],
+  ["a covered file", ({ path }) => writeFileSync(path("src", "bus.ts"), "export const bus = 2;\n"), [null, null]],
   ["a covered file whose mtime is put back", ({ path }) => {
     const { atime, mtime } = statSync(path("src", "bus.ts"));
     writeFileSync(path("src", "bus.ts"), "export const bus = 2;\n"); utimesSync(path("src", "bus.ts"), atime, mtime);
-  }, [null, "unverified"]],
-  ["an untracked covered file, deleted", ({ path }) => rmSync(path("src", "lib", "draft.ts")), [null, "unverified"]],
-  ["an ignore rule that hides a covered file", ({ path }) => appendFileSync(path("src", ".gitignore"), "draft.ts\n"), [null, "unverified"]],
+  }, [null, null]],
+  ["an untracked covered file, deleted", ({ path }) => rmSync(path("src", "lib", "draft.ts")), [null, null]],
+  ["an ignore rule that hides a covered file", ({ path }) => appendFileSync(path("src", ".gitignore"), "draft.ts\n"), [null, null]],
+  ["the only covered file of its directory, deleted", ({ path }) => rmSync(path("src", "generated", "only.ts")), [null, null]],
+  ["an ignore rule beside the only covered file", ({ path }) => appendFileSync(path("src", "generated", ".gitignore"), "only.ts\n"), [null, null]],
+  ["an ignore rule outside the tree", ({ path }) => appendFileSync(path(".git", "info", "exclude"), "only.ts\n"), [null, null]],
   ["the stamp of the other spec", ({ path, git }) => {
     const file = path("docs", "design", "bus.md");
     writeFileSync(file, readFileSync(file, "utf8").replace("title: Bus", `title: Bus\nverified-against: ${git("rev-parse", "HEAD")}`));
@@ -283,11 +287,12 @@ for (const [change, apply, expected] of [
   test(`#2674 a state is kept only while its inputs are those of the notice: ${change}`, async () => {
     const { root, git } = repo(), { gate, runner } = gated(), config = parseSpecsConfig({ enabled: true });
     const path = (...parts: string[]) => join(root, ...parts);
-    mkdirSync(path("src", "lib")); writeFileSync(path("src", "lib", "one.ts"), "export {};\n"); writeFileSync(path("src", ".gitignore"), "*.log\n");
+    mkdirSync(path("src", "lib")); mkdirSync(path("src", "generated")); writeFileSync(path("src", "generated", ".gitignore"), "*.log\n"); writeFileSync(path("src", "lib", "one.ts"), "export {};\n"); writeFileSync(path("src", ".gitignore"), "*.log\n");
     git("add", "-A"); git("commit", "-qm", "library");
-    writeFileSync(path("docs", "design", "stamped.md"), ["---", "id: stamped", "type: module", "title: Stamped", "paths: [src/bus.ts, 'src/lib/**']", `verified-against: ${git("rev-parse", "HEAD")}`, "---", "", "Design.", ""].join("\n"));
+    writeFileSync(path("docs", "design", "stamped.md"), ["---", "id: stamped", "type: module", "title: Stamped", "paths: [src/bus.ts, 'src/lib/**', 'src/generated/*.ts']", `verified-against: ${git("rev-parse", "HEAD")}`, "---", "", "Design.", ""].join("\n"));
     git("add", "-A"); git("commit", "-qm", "stamp");
     writeFileSync(path("src", "lib", "draft.ts"), "export {};\n"); // Untracked, so the notice saw a stale spec.
+    writeFileSync(path("src", "generated", "only.ts"), "export {};\n");
     await Bun.sleep(50); // File times may lag the clock by a tick.
     const measuring = runner.freshness({ exposure: exposed(root, config, Date.now()), config, generation: 1, ids: ["stamped", "bus"] }, { current: () => true });
     await entered(gate, 1);
@@ -296,3 +301,17 @@ for (const [change, apply, expected] of [
     release(gate);
     expect(await measuring).toEqual({ ok: true, reply: expected } as never);
   }, 20_000);
+
+test("#2674 a spec over the engine's bound on covered files is unknown, not unmeasured", async () => {
+  const { root, git } = repo(), config = parseSpecsConfig({ enabled: true }), runner = startSpecsStatusWorker(); drops.push(() => runner.stop());
+  mkdirSync(join(root, "src", "many"));
+  for (let index = 0; index < 4_096; index++) writeFileSync(join(root, "src", "many", `${index}.ts`), "");
+  git("add", "-A"); git("commit", "-qm", "many");
+  const head = git("rev-parse", "HEAD");
+  writeFileSync(join(root, "docs", "design", "many.md"), ["---", "id: many", "type: module", "title: Many", "paths: ['src/many/**']", `verified-against: ${head}`, "---", "", "Design.", ""].join("\n"));
+  git("add", "-A"); git("commit", "-qm", "stamp");
+  const measure = async () => runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids: ["many"] }, { current: () => true });
+  expect(await measure()).toEqual({ ok: true, reply: ["fresh"] });
+  writeFileSync(join(root, "src", "many", "4096.ts"), ""); git("add", "-A"); git("commit", "-qm", "one more");
+  expect(await measure()).toEqual({ ok: true, reply: ["unknown"] });
+}, 60_000);

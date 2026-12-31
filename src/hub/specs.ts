@@ -827,10 +827,9 @@ export class SpecsEngine {
   }
 
   /**
-   * #2674: of the named spec files, those whose freshness inputs nobody has touched since `at`: the spec itself and, once it has a stamp, every file its
-   * paths select. ctime, because an editor or a checkout can set mtime. A directory's ctime shows a deleted or renamed entry.
-   * ponytail: a deleted untracked file with no covered neighbour in its directory, an ignore rule outside the tree and a clock set back go unseen; a content
-   * manifest taken with the notice is the upgrade path, at about one Git call per pathspec on the event loop.
+   * #2674: of the named spec files, those that nobody has touched since `at`, nor any file their paths select. ctime, because an editor or a checkout can set
+   * mtime. A directory's ctime shows a deleted or renamed entry. The caller compares the index and the untracked set, which decide what the paths select.
+   * ponytail: a clock set back goes unseen; a content manifest taken with the notice is the upgrade path, at one read per covered file on the event loop.
    */
   untouchedSince(specs: ReadonlySet<string>, at: number): Set<string> {
     const untouched = new Set<string>(), times = new Map<string, number>();
@@ -845,22 +844,28 @@ export class SpecsEngine {
     for (const node of this.scan().nodes) {
       if (!specs.has(node.path)) continue;
       const files = [node.path];
-      if (node.verifiedAgainst) {
-        const listed = this.git(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...node.paths]);
-        const selected = listed.status === 0 ? splitNul(listed.stdout) : [];
-        if (!selected.length || selected.length > MAX_TRACKED_PATHS_PER_SCOPE) continue;
-        files.push(...selected);
+      const pathspecs = node.paths.filter(isSafePathspec);
+      if (pathspecs.length) {
+        const listed = this.git(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...pathspecs]);
+        if (listed.status !== 0) continue;
+        for (const file of splitNul(listed.stdout)) files.push(file);
       }
       const inputs = new Set(files);
       for (const file of files) for (let end = file.lastIndexOf("/"); ; end = file.lastIndexOf("/", end - 1)) {
         const directory = end > 0 ? file.slice(0, end) : ".";
         if (inputs.has(directory)) break;
-        inputs.add(directory).add(`${directory}/.gitignore`);
+        inputs.add(directory);
         if (directory === ".") break;
       }
       if ([...inputs].every(path => changedAt(path) < at)) untouched.add(node.path);
     }
     return untouched;
+  }
+
+  /** #2674: a digest of every untracked path Git does not ignore. A deletion or an ignore rule changes it, wherever the rule is. */
+  untrackedKey(): string | undefined {
+    const listed = this.git(["ls-files", "--others", "--exclude-standard", "-z"]);
+    return listed.status === 0 ? createHash("sha256").update(listed.stdout).digest("hex") : undefined;
   }
 
   private freshness(nodes: SpecNode[], items: SpecsDiagnostic[]): { rows: SpecsFreshness[]; truncated: boolean } {

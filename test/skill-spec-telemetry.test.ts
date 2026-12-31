@@ -326,7 +326,7 @@ type Freshness = Awaited<ReturnType<import("../src/hub/specs-status-worker.ts").
 
 /** The accept dispatcher with a runner the test answers by hand. */
 function measured(held?: () => boolean) {
-  const f = observation(held), exposure = { root: f.dir, at: 1, head: "head", index: "index" };
+  const f = observation(held), exposure = { root: f.dir, at: 1, head: "head", index: "index", untracked: "untracked" };
   const asked: { exposure: unknown; ids: readonly string[]; answer: (outcome: Freshness) => Promise<void> }[] = [], logs: string[] = [];
   const scope = Object.assign(f, { stopping: false, configRevision: 1, config: { specs: DEFAULT_SPECS_CONFIG }, log: (line: string) => { logs.push(line); },
     specsStatus: { freshness: ({ exposure, ids }: { exposure: unknown; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
@@ -344,7 +344,7 @@ test("#2674 a first notice logs its receipt at once and one more row when its sp
   expect(await f.accept()).toContain("bus (bus.md)");
   expect(f.events).toHaveLength(1);
   expect(f.events[0]).not.toHaveProperty("specsFreshness");
-  expect(f.asked).toMatchObject([{ exposure: { root: f.dir, at: 1, head: "head", index: "index" }, ids: ["bus", "routing", "gone"] }]);
+  expect(f.asked).toMatchObject([{ exposure: { root: f.dir, at: 1, head: "head", index: "index", untracked: "untracked" }, ids: ["bus", "routing", "gone"] }]);
   const ledger = f.board.specTelemetry(f.task.id), before = folded(f.events);
   await f.asked[0]!.answer({ ok: true, reply: ["stale", "unknown", null] });
   expect(f.events).toHaveLength(2);
@@ -442,4 +442,7 @@ test("#2674 a measured row that lands after a later notice leaves the research c
   const read = { ...later, turn: "first", specsReadCount: 1, specsRead: [{ id: "later-0", sha256: digest("later-0") }], batchSize: 1 } as HubEvent;
   expect(folded([first, later, read])).toMatchObject({ specsCoveringCount: 64, specsReadRatio: 1 / 64 });
   expect(folded([first, later, measuredRow, read])).toEqual(folded([first, later, read]));
+  // Only a measured row is a repeat: a read whose field is damaged still counts.
+  for (const damaged of [null, [], [{ id: "later-0", state: "new" }], [{ id: "later-0", state: "fresh" }]])
+    expect(folded([first, later, { ...read, specsFreshness: damaged } as unknown as HubEvent])).toEqual(folded([first, later, read]));
 });
