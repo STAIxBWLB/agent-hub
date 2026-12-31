@@ -14,6 +14,14 @@ import { unmetCriteriaIds } from "../src/hub/workflow.ts";
 // #507b (AC3): a task's acceptance criteria are the #481 S8 checklist, ids and all. The review request lists them and a verdict's
 // unmet items that start with an id name that criterion on the board.
 const A = "a".repeat(40);
+test("the criterionReview marker names a value caller, not just a type import", async () => {
+  const source = await Bun.file(join(import.meta.dir, "../src/hub/criteria-receipt.ts")).text();
+  const caller = source.match(/\/\/ used-by: (src\/[\w./-]+)\nexport function criterionReview\(/)?.[1];
+  expect(caller).toBeDefined();
+  const code = await Bun.file(join(import.meta.dir, "..", caller!)).text();
+  expect(code).toMatch(/\bcriterionReview\(/);
+});
+
 class Peer extends BasePeer {
   readonly got: Envelope[] = [];
   async start() { this.setState("idle"); }

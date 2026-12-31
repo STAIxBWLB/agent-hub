@@ -40,6 +40,18 @@ test("control: the unchanged case passes the full grid, and structure, execution
   expect(Object.keys(result).sort()).toEqual(["criterion", "execution", "review", "rule", "structure"]);
 });
 
+test("a single observed test title cannot establish unchanged structure", () => {
+  for (const title of [{ testBefore: "equal" }, { testAfter: "equal" }]) {
+    expect(project({ structure: { before: fact(), after: fact(), ...title } }).structure.state).toBe("unknown");
+  }
+});
+
+test("an observation matching the expected key cannot pass against a different current contract", () => {
+  const after = fact({ signature: "(a: string, b: string): boolean" });
+  expect(project({ structure: { before: fact(), after } }).execution)
+    .toMatchObject({ state: "stale", mismatched: ["contractRevision"] });
+});
+
 test("the eight changes: structure drift, execution result and staleness are reported independently", () => {
   const swapped = fact({ body: "return b === a" }), renamed = fact({ name: "renamed" }), widened = fact({ signature: "(a: number, b?: number): boolean" });
   const oldKey = keyFor(fact());

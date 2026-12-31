@@ -5,7 +5,7 @@ import { peerTakeoverMessage, kimiLaunchEndMessage, terminalLaunchMessage, nativ
 import { roomMessage, budgetRenewMessage, budgetMessage, usageMessage, permitMessage, answerMessage, questionsMessage, resultSeenMessage, resultsMessage, worktreesRefreshPrsMessage } from "./operations-messages.ts";
 import { nativeHookLaunchMessage, nativeFactsMessage, instructionExecuteMessage, instructionHookMessage, factsMessage } from "./native-messages.ts";
 import { requestCancelMessage, permissionFailureProbeMessage, permissionRequestMessage, permissionDefaultMessage, permissionMessage, executionBudgetMessage, recoveryRestoreMessage, recoveryAuthorityMessage, recoveryMessage } from "./recovery-messages.ts";
-import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanceProbeMessage, lineageMessage, reviewBlob, reviewCommentWrite, reviewCommentsRead, taskCatalogRole, taskHandoff, taskHandoffByKey, taskHandoffEvent, taskHandoffStates, taskMessage } from "./board-messages.ts";
+import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanceProbeMessage, evidenceMessage, lineageMessage, reviewBlob, reviewCommentWrite, reviewCommentsRead, taskCatalogRole, taskHandoff, taskHandoffByKey, taskHandoffEvent, taskHandoffStates, taskMessage } from "./board-messages.ts";
 import { piReceiptsMessage } from "./pi-receipts.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "./receipt-messages.ts";
 import { sdlcMessage } from "./sdlc-messages.ts";
@@ -63,6 +63,7 @@ const handlers = Object.freeze({
   guidance_probe_show: guidanceProbeMessage,
   guidance_probe_receipts: guidanceProbeMessage,
   guidance_probe_cancel: guidanceProbeMessage,
+  evidence_show: evidenceMessage,
   lineage_show: lineageMessage,
   lineage_link: lineageMessage,
   model: modelMessage,

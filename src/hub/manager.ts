@@ -1,5 +1,6 @@
 import { parseGuidanceListQuery, parseGuidanceIdQuery, parseGuidancePageResult, parseGuidanceDiffResult } from "./guidance-variants.ts";
 import { parseGuidanceProbeReceiptExport, probeSha256 } from "./guidance-probes.ts";
+import { evidenceTaskId, parseEvidenceView } from "../ui/evidence-view.ts";
 import type { ActionMeta, InboxAnswers } from "@staix/agent-console/contract";
 import { assertExecutableRuntimeRoot } from "./project-runtime-state.ts";
 import { BACKLOG_SPLIT_SCREEN_TIMEOUT_MS } from "./planning.ts";
@@ -286,6 +287,21 @@ export function projectConsole(options: { registry: Registry; lifecycle: Lifecyc
     } catch (error) { return { ok: false, error: safeError(error) }; }
     finally { client?.close(); }
   };
+  const evidence = async (target: { projectId: unknown; instanceId: unknown }, query: unknown) => {
+    const taskId = evidenceTaskId(query);
+    const project = typeof target.projectId === "string" ? registry.get(target.projectId) : undefined;
+    if (!taskId || !project || typeof target.instanceId !== "string" || !target.instanceId || options.stopping?.())
+      return { ok: false, error: "Select a current project, instance and task." } as const;
+    let client: ControlClient | undefined;
+    try {
+      client = await ControlClient.connect(project.stateDir, { role: "console", projectId: project.id, projectRoot: project.root, instanceId: target.instanceId });
+      if (!client.features.includes("task_evidence")) return { ok: false, error: "Please upgrade and restart the hub to read evidence." } as const;
+      const result = await client.request({ t: "evidence_show", taskId }, options.forwardTimeoutMs?.("evidence_show", 10_000) ?? 10_000);
+      if (result.ok === true) return { ok: true, evidence: parseEvidenceView(result.evidence, taskId) } as const;
+    } catch { /* Never propagate transport diagnostics or an unchecked reply to the panel. */ }
+    finally { client?.close(); }
+    return { ok: false, error: "Refresh the project and check the selected task." } as const;
+  };
   /** Producer-only read port; never forwards an action, actor or person-metadata claim. */
   const guidance = async (target: { projectId: unknown; instanceId: unknown }, op: "list" | "show", input: unknown) => {
     if (options.stopping?.()) return { ok: false, error: "guidance read is unavailable while the manager stops; reconnect before retrying" };
@@ -340,7 +356,7 @@ export function projectConsole(options: { registry: Registry; lifecycle: Lifecyc
     } catch { return undefined; }
     finally { client?.close(); }
   };
-  return { list, act, answer, receipt, consoleControl, lineage, guidance, guidanceProbe, boardRevision };
+  return { list, act, answer, receipt, consoleControl, lineage, evidence, guidance, guidanceProbe, boardRevision };
 }
 
 export async function startManager(options: ManagerOptions = {}): Promise<ManagerHandle> {

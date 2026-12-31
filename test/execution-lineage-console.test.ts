@@ -10,7 +10,10 @@ import { guidancePanelAssets } from "../src/ui/guidance-panel.ts";
 import { DASHBOARD_VIEWS, renderDashboard } from "../src/hub/ui.ts";
 import type { ConsoleProvider } from "@staix/agent-console/contract";
 import type { Lifecycle, ProjectRecord } from "../src/hub/manager.ts";
-import { PROTOCOL } from "../src/hub/control-client.ts";
+import { ControlClient, PROTOCOL } from "../src/hub/control-client.ts";
+import { DEFAULT_CONFIG, startDaemon } from "../src/hub/daemon.ts";
+import { Board } from "../src/hub/board.ts";
+import { realPath } from "../src/hub/project.ts";
 import { renderExecutionLineage, validateLineageReply } from "../src/cli/lineage.ts";
 import { PanelElement } from "./helpers/panel-element.ts";
 import { until500TriesAt10Ms as until } from "./helpers/until.ts";
@@ -37,7 +40,7 @@ function fixture() {
     message(ws, data) {
       const m = JSON.parse(String(data));
       if (m.t === "hello") { hellos.push(m); return void ws.send(JSON.stringify({ rid: m.rid, t: "welcome", cwd: project.root, projectId: project.id, instanceId: "i1" })); }
-      if (m.t === "lineage_show") { requests.push(m); return void ws.send(JSON.stringify({ rid: m.rid, ...reply })); }
+      if (m.t === "lineage_show" || m.t === "evidence_show") { requests.push(m); return void ws.send(JSON.stringify({ rid: m.rid, ...reply })); }
       if (m.t === "ui_action") { actions.push(m.action); return void ws.send(JSON.stringify({ rid: m.rid, ok: true })); }
       if (m.t === "board_revision") return void ws.send(JSON.stringify({ rid: m.rid, ok: true, boardRevision: 3 }));
       return void ws.send(JSON.stringify({ rid: m.rid, ok: true, cursor: 1, peers: {}, permissions: [], tasks: [], events: [] }));
@@ -77,10 +80,12 @@ describe("acon lineage provider port (#1220 T3)", () => {
   test("lineage reading executes nothing and adds no dashboard panel or action", async () => {
     const { provider, actions } = fixture();
     expect(plugin.manifest.panels.map((panel) => panel.id)).toEqual([...DASHBOARD_VIEWS, "guidance"]);
-    expect(plugin.manifest.capabilities).toMatchObject({ reads: ["lineage"] });
+    expect(plugin.manifest.capabilities).toMatchObject({ reads: ["lineage", "evidence"] });
     const tabs = [...renderDashboard().markup.matchAll(/data-view-target="([^"]+)"/g)].map((match) => match[1]);
     expect(tabs.length).toBeGreaterThan(0);
     expect(tabs).not.toContain("lineage");
+    expect(tabs).not.toContain("evidence");
+    expect((plugin.manifest.capabilities?.actions ?? []).some(name => name.startsWith("evidence"))).toBe(false);
     expect((plugin.manifest.capabilities?.actions ?? []).some((name) => name.startsWith("lineage"))).toBe(false);
     for (const query of [{ taskId: 7 }, { attemptId: attempt.id }, { root: task, task: { id: 7, created: 100 }, nodes: 5, edges: 2, bytes: 4096, cursor: "opaque_cursor" }]) {
       expect((await provider.snapshot({ after: 0, panel: "lineage", projectId: "p1", instanceId: "i1", ...query })).ok).toBe(true);
@@ -176,8 +181,8 @@ async function openConsole(specifier: string) {
   const script = async (provider: ConsoleProvider) => { await plugins[0].provider.close?.(); plugins[0].provider = provider; };
   return { version, plugins, start, script };
 }
-/** Clicks "Read lineage" in the plugin's own generated panels, mounted on the shipped shell's own `hostFor` over the console's real routes. */
-async function readLineageInPanel(acon: Awaited<ReturnType<Awaited<ReturnType<typeof openConsole>>["start"]>>) {
+/** Click the generated Guidance button via the shipped shell's hostFor and the console's real routes. */
+async function readLineageInPanel(acon: Awaited<ReturnType<Awaited<ReturnType<typeof openConsole>>["start"]>>, read = "lineage") {
   const document = { createElement: (tag: string): PanelElement => new PanelElement(tag, document) };
   const body = document.createElement("div"), sent: Record<string, unknown>[] = [];
   const host = runInNewContext(await acon.shellSource("function hostFor(tool, p)", "async function showTool(") + "\nhostFor(tool, p)", {
@@ -193,13 +198,68 @@ async function readLineageInPanel(acon: Awaited<ReturnType<Awaited<ReturnType<ty
   const busy = () => root.attributes.get("aria-busy") === "true";
   panel.show("guidance", { project: "p1", taskId: "7" });
   await until(() => !busy());
-  root.all().find((node) => node.tag === "button" && node.textContent === "Read lineage")!.dispatch("click");
+  root.all().find((node) => node.tag === "button" && node.textContent === "Read " + read)!.dispatch("click");
   expect(busy()).toBe(true);
   await until(() => !busy());
-  expect(sent).toEqual([{ after: 0, ...LINEAGE }]);
+  expect(sent).toEqual([{ after: 0, ...LINEAGE, panel: read }]);
   return { notice: root.all().find((node) => node.attributes.get("role") === "status")!.textContent, output: root.all().find((node) => node.tag === "pre")!.textContent };
 }
 const LINEAGE = { panel: "lineage", projectId: "p1", instanceId: "i1", taskId: 7 };
+
+test("API 1 evidence read via Guidance, provider, manager and daemon returns only public evidence", async () => {
+  const home = realPath(mkdtempSync(join(tmpdir(), "ahub-evidence-"))); dirs.push(home);
+  const stateDir = join(home, "state"); mkdirSync(stateDir); mkdirSync(join(home, "kimi-home"));
+  const board = new Board(join(stateDir, "hub.db"));
+  const head = "a".repeat(40), check = "b".repeat(40);
+  for (let i = 0; i < 7; i++) board.propose("user", { title: "private prompt", class: "implement" });
+  board.update(7, "user", "assigned", { owner: "codex", refs: { commit: head, paths: ["/secret/path"] },
+    sdlc: { stage: "implement", criteria: { id: "test", head, criteria: [{ id: "AC1", required: true, result: "verified", refs: ["sha256:" + "f".repeat(64)] }] } } });
+  for (let i = 0; i < 6; i++) board.update(7, "hub", "check run passed", {}, undefined, { checkKey: "test", requestHead: check });
+  const config = { ...DEFAULT_CONFIG, roster: {}, start: { agents: [] }, configWatch: false,
+    memory: { ...DEFAULT_CONFIG.memory, enabled: false, native: false }, inference: { ...DEFAULT_CONFIG.inference, enabled: false },
+    pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false }, specs: { ...DEFAULT_CONFIG.specs, enabled: false },
+    snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false }, task_sweep: { ...DEFAULT_CONFIG.task_sweep, enabled: false } };
+  const daemon = await startDaemon({ cwd: home, stateDir, projectId: "p1", instanceId: "i1", kimiHome: join(home, "kimi-home"), config,
+    controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, memorySyncTrigger: () => {} });
+  try {
+    const project = { id: "p1", root: home, stateDir, instanceId: "i1", pid: process.pid, basePort: 4700 };
+    const registry = { get: (id: string) => id === project.id ? project : undefined, list: () => [project], close() {} } as any;
+    const provider = createProvider({ home, registry });
+    const { script, start } = await openConsole("@staix/agent-console");
+    await script(provider);
+    const acon = await start(), before = board.get(7);
+    const result = await readLineageInPanel(acon, "evidence");
+    expect(result.notice).toBe("Evidence read.");
+    expect(result.output).toContain("AC1 · execution unlinked · review verified");
+    expect(result.output).toContain("owner generation 1");
+    expect(result.output).toContain("Check request: " + check);
+    expect(result.output).not.toMatch(/secret|prompt|passed/);
+    expect(board.get(7)).toEqual(before);
+    const input = { after: 0, ...LINEAGE, panel: "evidence" };
+    for (const change of [{ instanceId: "wrong" }, { command: "run" }, { taskId: -1 }]) {
+      expect((await provider.snapshot({ ...input, ...change })).ok).toBe(false);
+    }
+    for (const role of ["console", "tools"] as const) {
+      const client = await ControlClient.connect(stateDir, role === "tools" ? { role, peer: "codex" } : { role });
+      try {
+        const reply = await client.request({ t: "evidence_show", taskId: 7, ...(role === "console" ? { unknown: true } : {}) });
+        expect(reply.ok).toBe(false);
+      } finally { client.close(); }
+    }
+    board.update(7, "user", "private", { signals: ["pii"] });
+    const stub = await provider.snapshot(input);
+    expect(stub.evidence).toEqual({ state: "private", taskId: 7 });
+    expect(stub.lines).toEqual(["Task #7 [pii]"]);
+  } finally { await daemon.stop(); board.close(); }
+});
+
+test("a daemon without a task evidence read gets no evidence request", async () => {
+  const { provider, requests, actions } = fixture();
+  const reply = await provider.snapshot({ after: 0, ...LINEAGE, panel: "evidence" });
+  expect(reply.ok).toBe(false);
+  expect(reply.error).toContain("upgrade");
+  expect(requests).toEqual([]); expect(actions).toEqual([]);
+});
 
 test("acon 0.4.4 admits the lineage read and serves the provider's lineage page, with no lineage tab (#1632)", async () => {
   const { version, plugins, start, script } = await openConsole("@staix/agent-console");
@@ -257,7 +317,7 @@ test("acon 0.2.0 still loads the manifest and the Guidance panel shows its linea
   const { version, plugins, start } = await openConsole("acon-0-2");
   expect(version).toBe("0.2.0");
   expect(plugins[0]?.status).toBe("ready");
-  expect(plugins[0]?.manifest.capabilities).toMatchObject({ reads: ["lineage"], revision: true });
+  expect(plugins[0]?.manifest.capabilities).toMatchObject({ reads: ["lineage", "evidence"], revision: true });
   const acon = await start();
   const refusal = await acon.post("/p/ahub/snapshot", LINEAGE);
   expect(refusal.status).toBe(400);
@@ -267,4 +327,8 @@ test("acon 0.2.0 still loads the manifest and the Guidance panel shows its linea
   const panel = await readLineageInPanel(acon);
   expect(panel.notice).toBe("Lineage unavailable: this agent-console refuses the lineage read (unknown panel). Upgrade agent-console or run ahub lineage show --task 7 in the project directory.");
   expect(panel.output).toBe("");
+  const evidence = await readLineageInPanel(acon, "evidence");
+  expect(evidence.output).toBe("");
+  expect(evidence.notice).toContain("Upgrade agent-console");
+  expect(evidence.notice).not.toContain("\n");
 });
