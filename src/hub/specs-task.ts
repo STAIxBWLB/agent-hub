@@ -23,7 +23,7 @@ export interface SpecExposure { root: string; at: number; head: string; index: s
 export interface SpecsStatus { specCount: number; documents: number; errors: number; stale: number; truncated: boolean }
 
 // File times come from a coarser clock than Date.now(), and some file systems keep whole seconds.
-export const EXPOSURE_MARGIN_MS = 2_000;
+const EXPOSURE_MARGIN_MS = 2_000;
 const UNAVAILABLE = new Set(["discovery-unavailable", "snapshot-unavailable", "coverage-unavailable"]);
 
 /** Host-bound repository inspection only. Tasks owns caller/privacy projection and every board write. */

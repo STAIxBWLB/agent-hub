@@ -6,7 +6,7 @@ import { Worker } from "node:worker_threads";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { parseSpecsConfig, type SpecsConfig } from "../src/hub/specs.ts";
-import { EXPOSURE_MARGIN_MS, SpecTaskInspector, type SpecExposure } from "../src/hub/specs-task.ts";
+import { SpecTaskInspector, type SpecExposure } from "../src/hub/specs-task.ts";
 import { telemetryId } from "../src/hub/specs-telemetry.ts";
 import { startSpecsStatusWorker, type SpecsStatusRunner } from "../src/hub/specs-status-worker.ts";
 
@@ -258,8 +258,8 @@ test("#2674 an answer that lands after the deadline is a timeout even when its m
 test("#2674 a notice hands over the checkout it read, dated early enough to count an edit made just before it", () => {
   const { root, git } = repo(), before = Date.now(), exposure = new SpecTaskInspector(root, () => parseSpecsConfig({ enabled: true })).notice(["src/bus.ts"])!.exposure!;
   expect(exposure).toMatchObject({ root, head: git("rev-parse", "HEAD") });
-  expect(exposure.at).toBeGreaterThanOrEqual(before - EXPOSURE_MARGIN_MS);
-  expect(exposure.at).toBeLessThanOrEqual(Date.now() - EXPOSURE_MARGIN_MS);
+  expect(exposure.at).toBeGreaterThanOrEqual(before - 2_000);
+  expect(exposure.at).toBeLessThanOrEqual(Date.now() - 2_000);
 });
 
 type Fixture = ReturnType<typeof repo> & { path: (...parts: string[]) => string };

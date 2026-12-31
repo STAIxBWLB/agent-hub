@@ -10,7 +10,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
 import { parseSpecsConfig } from "../src/hub/specs.ts";
 import type { SpecsStatusWorkerOptions } from "../src/hub/specs-status-worker.ts";
-import { EXPOSURE_MARGIN_MS, SpecTaskInspector } from "../src/hub/specs-task.ts";
+import { SpecTaskInspector } from "../src/hub/specs-task.ts";
 import { untilExpectDeadlineTimeoutSleep10AsyncP1 } from "./helpers/until.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -317,7 +317,7 @@ test("#2674 a proposal and another client are answered while the freshness of it
   const gate = new Int32Array(new SharedArrayBuffer(8));
   const f = await project(0, true, "report", { gate: gate.buffer as SharedArrayBuffer }), person = await f.connect("console"), codex = await f.connect("tools", "codex");
   const rows = () => readFileSync(join(f.stateDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row.type === "spec_read");
-  await Bun.sleep(EXPOSURE_MARGIN_MS + 200); // A fixture written within the margin would count as changed since the notice.
+  await Bun.sleep(2_200); // A fixture written within the margin would count as changed since the notice.
   const proposed = await person.request({ t: "task", op: "hub_task_propose", args: { title: "change bus", class: "implement", backlog: true, refs: { paths: ["src/hub/bus.ts"] } } });
   expect(proposed.text).toContain("Specs covering these paths: bus (docs/design/bus.md)");
   await entered(gate, 1);
