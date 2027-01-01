@@ -31,7 +31,7 @@ import type { Briefs, NativeItem } from "../memory/brief.ts";
 import type { MemoryClient } from "../memory/client.ts";
 import type { CandidateStore, MemoryStore } from "@staix/agent-mem";
 import type { TaskStall, Board, Task, TaskClass, SpecAck, SpecTaskReport } from "./board.ts";
-import type { SpecExposure } from "./specs-task.ts";
+import type { SpecExposureRead } from "./specs-task.ts";
 import type { Bus } from "./bus.ts";
 import type { PeerId } from "./envelope.ts";
 import type { PiiVerdict, ScreenRecord } from "./inference.ts";
@@ -135,7 +135,7 @@ export interface TasksDeps {
   /** #2143: ids of the open findings that have neither a rationale nor an earlier description in the ledger (the daemon wires `undescribedFindings`). */
   undescribedFindings?: (task: Task, input: Pick<HubReviewRecord, "head" | "pr" | "findings">) => string[];
   /** Current public coverage for a task's declared paths; absent when notices are disabled or no specs exist. */
-  specNotice?: (task: Task) => SpecsCoverReport & { exposure?: () => SpecExposure | undefined } | undefined;
+  specNotice?: (task: Task) => SpecsCoverReport & { exposure?: SpecExposureRead } | undefined;
   /** Inspect spec metadata at a verified task head; undefined is authoritative quiet (no specs/stamps or review off). */
   inspectSpecs?: (task: Task, head: string, changedFiles: readonly BriefFile[] | undefined, acks: readonly SpecAck[]) => Promise<SpecTaskReport | undefined>;
   /** Effective shared and machine-local specs policy. */

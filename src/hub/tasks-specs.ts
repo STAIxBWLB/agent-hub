@@ -7,7 +7,7 @@ import { buildEntryDiagnostic } from "./build-entry.ts";
 import { HUB, USER, newEnvelope, sanitize, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem } from "./inference.ts";
 import { renderSpecTaskReport, type BriefFile } from "./review-brief.ts";
-import type { SpecExposure } from "./specs-task.ts";
+import type { SpecExposureRead } from "./specs-task.ts";
 import { assign, isRemotePeerId, ownerRoleOfClass } from "./routing.ts";
 import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecAcceptance, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { missingReadbackRefs, type SpecReadbackReport } from "./spec-readback.ts";
@@ -32,7 +32,7 @@ export interface PreparedSpecInspection {
 }
 
 /** #2674: the state of each id in one checkout, in id order; undefined when nothing was measured. It never holds the caller. */
-export type SpecFreshnessMeasure = (exposure: () => SpecExposure | undefined, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
+export type SpecFreshnessMeasure = (exposure: SpecExposureRead, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
 
 interface SpecHost {
   cleanRefs: (input: unknown) => TaskRefs;

@@ -29,11 +29,11 @@ import { briefField, planStructureNotice, checkpointRefusalMessage, reviewerView
 import { taskOpPart2 } from "./task-ops-more.ts";
 import type { SpecFreshnessMeasure } from "../tasks-specs.ts";
 
-/** #2674: off the event loop; the notice never waits for it. A partial scope without the runner measures nothing. The exposure is read only when the runner has room, and before the first await, so before the notice is answered. */
+/** #2674: off the event loop; the notice never waits for it. A partial scope without the runner measures nothing. The exposure is read only when the runner has room and an id can get a state, and before the first await, so before the notice is answered. */
 function specFreshnessFor(scope: DaemonScope): SpecFreshnessMeasure | undefined {
   if (!scope.specsStatus) return undefined;
   return async (read, ids) => {
-    const exposure = scope.specsStatus.acceptsFreshness() ? read() : undefined;
+    const exposure = scope.specsStatus.acceptsFreshness() ? read(ids) : undefined;
     if (!exposure) return undefined;
     const generation = scope.configRevision;
     const current = () => !scope.stopping && scope.configRevision === generation;

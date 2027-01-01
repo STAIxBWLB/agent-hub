@@ -20,9 +20,10 @@ export interface SpecTaskReport {
 }
 /**
  * #2674: the checkout just before a covering notice was answered. `at` is early by EXPOSURE_MARGIN_MS, so an edit made just before the notice also counts as a
- * change. `specs` holds the file behind each covering id (in its recorded form) that no other spec had.
+ * change. `specs` holds the file behind each measured id (in its recorded form) that no other spec had.
  */
 export interface SpecExposure { root: string; at: number; head: string; index: string; shallow: string; untracked: string; specs: readonly { id: string; path: string }[] }
+export type SpecExposureRead = (ids: readonly string[]) => SpecExposure | undefined;
 export interface SpecsStatus { specCount: number; documents: number; errors: number; stale: number; truncated: boolean }
 
 // File times come from a coarser clock than Date.now(), and some file systems keep whole seconds.
@@ -101,18 +102,21 @@ export class SpecTaskInspector {
     return git && untracked ? { ...git, untracked } : undefined;
   }
 
-  /** `exposure` is for the caller that measures (#2674), to be read before the notice is answered. Its `at` precedes the coverage, so a later edit counts. */
-  notice(paths: readonly string[]): SpecsCoverReport & { exposure?: () => SpecExposure | undefined } | undefined {
+  /**
+   * `exposure` is for the caller that measures the recorded `ids` (#2674), to be read before the notice is answered. Its `at` precedes the coverage, so a later
+   * edit counts. Undefined, with nothing read, when none of the ids can get a state.
+   */
+  notice(paths: readonly string[]): SpecsCoverReport & { exposure?: SpecExposureRead } | undefined {
     const config = this.config();
     if (!config.enabled || config.review === "off" || !paths.length) return undefined;
     const scanned: string[] = [], at = Date.now() - EXPOSURE_MARGIN_MS, report = this.engine().covers(paths, scanned);
     if (!report.specs.length) return undefined;
-    return { ...report, exposure: () => {
-      const checkout = this.checkoutState();
-      if (!checkout) return undefined;
+    return { ...report, exposure: ids => {
       const uses = new Map<string, number>();
       for (const id of scanned.map(recordedId)) uses.set(id, (uses.get(id) ?? 0) + 1);
-      return { root: this.root, at, ...checkout, specs: report.specs.map(spec => ({ id: recordedId(spec.id), path: spec.path })).filter(spec => uses.get(spec.id) === 1) };
+      const specs = report.specs.map(spec => ({ id: recordedId(spec.id), path: spec.path })).filter(spec => ids.includes(spec.id) && uses.get(spec.id) === 1);
+      const checkout = specs.length ? this.checkoutState() : undefined;
+      return checkout && { root: this.root, at, ...checkout, specs };
     } };
   }
 
@@ -123,7 +127,7 @@ export class SpecTaskInspector {
    * meanwhile turns `unknown` into `nonancestor`. A snapshot of the inputs is the upgrade path.
    */
   freshnessAt(exposure: SpecExposure, ids: readonly string[]): (SpecsFreshnessState | null)[] {
-    const measured = this.engine().measured();
+    const measured = exposure.specs.some(spec => ids.includes(spec.id)) ? this.engine().measured() : undefined;
     if (!measured) return ids.map(() => null);
     const rows = measured.rows.flatMap(row => row.id === undefined ? [] : [{ ...row, id: recordedId(row.id) }]);
     const found = ids.map(id => {

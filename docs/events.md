@@ -106,16 +106,20 @@ says nothing about a state recorded on another row. The row with the states can 
 after a later notice or a read row of the same task. If a log holds several states
 for one task and id, the one at the lowest offset counts.
 
-A spec without an entry on any row of the task was not measured, for one of these reasons:
+A spec without an entry on any row of the task has no recorded state. The absence does not
+say why. Reasons include:
 
-- The check was busy, failed or ran out of its 15 seconds.
-- The check found no row or several rows for the id, or the specs could not be read
-  whole then or at the notice.
+- The notice came from a hub older than this field.
+- The check was busy, failed or ran out of its 15 seconds, or the hub was stopping.
+- The hub's configuration changed or the task became private before the state was written.
+- The check found no row or several rows for the id, or the specs or the stamps file could
+  not be read whole then or at the notice. One unreadable Markdown file is enough.
+- The spec has a path that the hub refuses, or Git could not list a spec's files.
 - Two specs shared the id at the notice, or the id belonged to another file afterwards.
 - The checkout's HEAD, index, shallow boundary or set of untracked files, the spec or a
   covered file changed before the measurement finished. A change up to two seconds
   before the notice counts too.
-- More than 4096 untracked files were covered by specs.
+- Specs covered more than 4096 untracked files, whatever the state of each spec.
 - The task already had 64 recorded ids.
 
 A change that appears while the measurement runs and is completely undone before it ends

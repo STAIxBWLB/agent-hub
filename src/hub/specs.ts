@@ -21,7 +21,10 @@ const GIT_TIMEOUT_MS = 2000;
 const MAX_PARSED_BLOB_CACHE_BYTES = 16 * 1024 * 1024;
 const MAX_BLOB_BATCH_BYTES = 8 * 1024 * 1024;
 const MAX_TRACKED_PATHS_PER_SCOPE = 4096;
-/** Untracked covered files one freshness measurement keeps, over all its specs (#2674). */
+/**
+ * Untracked covered files one freshness measurement keeps, over all its specs (#2674). Kept as a safety floor: whoever writes files in the checkout decides how
+ * many Git lists, and past the bound nothing is measured. 4096 is also the most tracked files one spec may cover (MAX_TRACKED_PATHS_PER_SCOPE).
+ */
 const MAX_UNTRACKED_PATHS = 4096;
 const MAX_REPORT_ITEMS = 500;
 export const GIT_SAFE_OPTIONS = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "diff.external=", "-c", "core.pager=cat", "-c", "credential.helper=", "-c", "core.askpass="];
@@ -142,10 +145,18 @@ interface ScanResult {
   nodes: SpecNode[];
   items: SpecsDiagnostic[];
   truncated: boolean;
+  /** #2674: a live Markdown file could not be read, or changed while it was, so the ids are not all known. */
+  unread: boolean;
 }
 
 function item(severity: SpecsSeverity, code: string, message: string, cause: string, nextSteps: string, extra: Partial<SpecsDiagnostic> = {}): SpecsDiagnostic {
   return { severity, code, message, cause, nextSteps, ...extra };
+}
+
+/** Adds the listed paths to `seen` and stops at the first one over the bound, answering false. */
+function keepUntracked(seen: Set<string>, listed: string): boolean {
+  for (const path of splitNul(listed)) { seen.add(path); if (seen.size > MAX_UNTRACKED_PATHS) return false; }
+  return true;
 }
 
 function isSafeRepoPath(value: string): boolean {
@@ -562,7 +573,8 @@ export class SpecsEngine {
     return this.config.roots.flatMap(root => { const literal = escapeGitGlobLiteral(root); return [`:(glob)${literal}/*.md`, `:(glob)${literal}/**/*.md`]; });
   }
 
-  private readCandidate(path: string): CachedFile | undefined {
+  /** Undefined: not a file this engine reads. "unread": it is one, and reading it failed. */
+  private readCandidate(path: string): CachedFile | "unread" | undefined {
     if (this.commit) return this.readCommittedCandidate(path);
     if (!isSafeRepoPath(path) || !path.toLowerCase().endsWith(".md")) return undefined;
     const absolute = resolve(this.root, path);
@@ -579,7 +591,7 @@ export class SpecsEngine {
         if (index === pieces.length - 1 && !stat.isFile()) return undefined;
       }
       before = lstatSync(absolute);
-    } catch { return undefined; }
+    } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : "unread"; } // A tracked file may be deleted in the working tree.
     const previous = this.cache.get(path);
     if (previous && previous.size === before.size && previous.mtimeMs === before.mtimeMs && previous.dev === before.dev && previous.ino === before.ino) return previous;
 
@@ -587,7 +599,7 @@ export class SpecsEngine {
     try {
       fd = openSync(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       const opened = fstatSync(fd);
-      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return undefined;
+      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) return "unread";
       const prefix = Buffer.alloc(Math.min(opened.size, MAX_FRONTMATTER_BYTES + 16));
       let got = 0;
       while (got < prefix.length) { const count = readSync(fd, prefix, got, prefix.length - got, got); if (!count) break; got += count; }
@@ -602,12 +614,12 @@ export class SpecsEngine {
         node = { path, id: scalar("id"), type: scalar("type"), title: scalar("title"), status: scalar("status"), parent: scalar("parent"), dependsOn: list("depends-on"), references: list("references"), implements: list("implements"), supersededBy: scalar("superseded-by"), covers: list("covers"), tags: list("tags"), paths: list("paths"), verifiedAgainst: scalar("verified-against"), sha256: openSpecSha256(fd, opened.size, MAX_COMMITTED_SPEC_BYTES), bodyLinks: parsed.closing ? scanBodyLinks(fd, parsed.bodyOffset, opened.size) : [], ...(!parsed.closing ? { frontmatterIncomplete: true } : {}) };
       }
       const after = lstatSync(absolute);
-      if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return undefined;
+      if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return "unread";
       const cached = { size: before.size, mtimeMs: before.mtimeMs, dev: before.dev, ino: before.ino, node, items: diagnostics, truncated: candidate && parsed.tooLarge };
       this.cache.set(path, cached);
       return cached;
     } catch {
-      return undefined;
+      return "unread";
     } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* closed */ } }
   }
 
@@ -618,10 +630,10 @@ export class SpecsEngine {
     const result = this.commit ? { status: tree ? 0 : 1, stdout: tree ? [...tree].filter(([path, entry]) => ["100644", "100755"].includes(entry.mode) && path.endsWith(".md") && (!this.config.roots.length || this.config.roots.some(root => path.startsWith(`${root}/`)))).map(([path]) => path).join("\0") : "", stderr: "committed spec tree unavailable", error: undefined }
       : this.git(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...this.discoveryPathspecs()]);
     if (result.status !== 0) {
-      return { files: [], nodes: [], items: [item("error", "discovery-unavailable", "spec discovery is unavailable", result.error?.message ?? result.stderr ?? "git ls-files failed", "check that this is a readable Git worktree", { path: this.root })], truncated: false };
+      return { files: [], nodes: [], items: [item("error", "discovery-unavailable", "spec discovery is unavailable", result.error?.message ?? result.stderr ?? "git ls-files failed", "check that this is a readable Git worktree", { path: this.root })], truncated: false, unread: false };
     }
     const discovered = splitNul(result.stdout).sort(comparePath);
-    let truncated = discovered.length > MAX_FILES;
+    let truncated = discovered.length > MAX_FILES, unread = false;
     const files = discovered.slice(0, MAX_FILES);
     const nodes: SpecNode[] = [], items: SpecsDiagnostic[] = [];
     if (this.commit) this.warmCommittedCandidates(files);
@@ -629,13 +641,14 @@ export class SpecsEngine {
     for (const old of this.cache.keys()) if (!seen.has(old)) this.cache.delete(old);
     for (const file of files) {
       const cached = this.readCandidate(file);
-      if (!cached) continue; // Symlinks, unsafe names and unreadable entries are never followed.
+      if (cached === "unread") unread = true;
+      if (!cached || cached === "unread") continue; // Symlinks, unsafe names and unreadable entries are never followed.
       items.push(...cached.items);
       if (cached.node) nodes.push(cached.node);
       if (cached.truncated) truncated = true;
     }
     if (discovered.length > MAX_FILES) items.push(item("warning", "scan-truncated", `spec scan stopped at ${MAX_FILES} Markdown files`, `the discovery result has more than ${MAX_FILES} paths`, "set specs.roots to the design areas this project uses", { path: this.root }));
-    return { files, nodes, items, truncated };
+    return { files, nodes, items, truncated, unread };
   }
 
   private pathspecMatches(pathspec: string, trackedOnly: boolean): string[] {
@@ -800,7 +813,7 @@ export class SpecsEngine {
   /** `scanned` receives the id of every spec, covering or not, and nothing when the scan was not whole (#2674). */
   covers(paths: readonly string[], scanned?: string[]): SpecsCoverReport {
     const scan = this.scan(), analysis = this.analyze(scan);
-    if (scanned && !scan.truncated) for (const node of scan.nodes) if (node.id) scanned.push(node.id);
+    if (scanned && !scan.truncated && !scan.unread) for (const node of scan.nodes) if (node.id) scanned.push(node.id);
     const valid = paths.filter(isSafeRepoPath), invalid = paths.filter(path => !isSafeRepoPath(path));
     const items = [...analysis.items, ...invalid.map(path => item("error", "invalid-cover-path", `cannot check unsafe path ${path}`, "covers accepts repository-relative file paths only", "remove absolute paths, dot segments and option-like values", { path }))];
     const requested = [...new Set(valid)];
@@ -832,8 +845,9 @@ export class SpecsEngine {
   }
 
   /**
-   * #2674: of the named spec files, those that nobody has touched since `at`, nor any file their paths select. ctime, because an editor or a checkout can set
-   * mtime. A directory's ctime shows a deleted or renamed entry. The caller compares the index and the untracked set, which decide what the paths select.
+   * #2674: of the named spec files, those that nobody has touched since `at`, nor any file their paths select. A path this hub refuses may still select files
+   * for Git, so its spec is left out. ctime, because an editor or a checkout can set mtime. A directory's ctime shows a deleted or renamed entry. The caller
+   * compares the index and the untracked set, which decide what the paths select.
    * ponytail: a clock set back goes unseen; a content manifest taken with the notice is the upgrade path, at one read per covered file on the event loop.
    */
   untouchedSince(specs: ReadonlySet<string>, at: number): Set<string> {
@@ -847,11 +861,10 @@ export class SpecsEngine {
       return time;
     };
     for (const node of this.scan().nodes) {
-      if (!specs.has(node.path)) continue;
+      if (!specs.has(node.path) || !node.paths.every(isSafePathspec)) continue;
       const files = [node.path];
-      const pathspecs = node.paths.filter(isSafePathspec);
-      if (pathspecs.length) {
-        const listed = this.git(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...pathspecs]);
+      if (node.paths.length) {
+        const listed = this.git(["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ...node.paths]);
         if (listed.status !== 0) continue;
         for (const file of splitNul(listed.stdout)) files.push(file);
       }
@@ -879,13 +892,22 @@ export class SpecsEngine {
   }
 
   /**
-   * #2674: the freshness rows of `check` without its diagnostics, and the untracked covered files that made any of them dirty. Undefined when the scan or the
-   * stamps file was not read whole: a second row for an id may be missing. A long diagnostic list hides no row. Undefined as well when there are more such
-   * files than one check keeps.
+   * #2674: the freshness rows of `check` without its diagnostics, and every untracked file the specs cover. Undefined when a spec or the stamps file was not
+   * read whole: a second row for an id may be missing. A long diagnostic list hides no row. Undefined as well when there are more such files than one check
+   * keeps.
    */
   measured(): { rows: SpecsFreshness[]; untracked: Set<string> } | undefined {
-    const scan = this.scan(), untracked = new Set<string>(), fresh = this.freshness(scan.nodes, [], untracked);
-    return scan.truncated || fresh.truncated || untracked.size > MAX_UNTRACKED_PATHS ? undefined : { rows: fresh.rows, untracked };
+    const scan = this.scan(), untracked = new Set<string>();
+    if (scan.truncated || scan.unread) return undefined;
+    // Counted on their own: a spec without a stamp, or with a staged change, has its state before its untracked files are listed.
+    for (const node of scan.nodes) {
+      const paths = node.paths.filter(isSafePathspec);
+      if (!paths.length) continue;
+      const listed = this.git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]);
+      if (listed.status !== 0 || !keepUntracked(untracked, listed.stdout)) return undefined;
+    }
+    const fresh = this.freshness(scan.nodes, [], untracked);
+    return fresh.truncated || untracked.size > MAX_UNTRACKED_PATHS ? undefined : { rows: fresh.rows, untracked };
   }
 
   private freshness(nodes: SpecNode[], items: SpecsDiagnostic[], untracked?: Set<string>): { rows: SpecsFreshness[]; truncated: boolean } {
@@ -948,7 +970,7 @@ export class SpecsEngine {
     const untracked = this.git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]);
     if (untracked.status !== 0) return undefined;
     if (untracked.stdout) {
-      if (seen) for (const path of splitNul(untracked.stdout)) { if (seen.size > MAX_UNTRACKED_PATHS) break; seen.add(path); }
+      if (seen) keepUntracked(seen, untracked.stdout);
       return true;
     }
     const tracked = this.git(["ls-files", "--stage", "-z", "--", ...paths]);

@@ -332,8 +332,8 @@ function measured(held?: () => boolean) {
     specsStatus: { acceptsFreshness: () => room.free, freshness: ({ exposure, ids }: { exposure: unknown; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
       asked.push({ exposure, ids, answer: async outcome => { resolve(outcome); await Bun.sleep(0); } });
     }) } });
-  const reads = { count: 0 }, room = { free: true };
-  Object.assign(f.report, { exposure: () => { reads.count++; return exposure; } });
+  const reads: { count: number; ids?: readonly string[] } = { count: 0 }, room = { free: true };
+  Object.assign(f.report, { exposure: (ids: readonly string[]) => { reads.count++; reads.ids = ids; return exposure; } });
   const accept = (review = false) => taskOpPart1(scope as never, "codex", "hub_task_accept", { id: f.task.id }, false, false, undefined, review);
   const covering = (...ids: string[]) => { f.report.specs = ids.map(id => ({ id, path: `${id}.md`, title: id, sha256: f.sha256 })); };
   return Object.assign(scope, { accept, asked, logs, covering, reads, room });
@@ -346,6 +346,7 @@ test("#2674 a first notice logs its receipt at once and one more row when its sp
   expect(f.events).toHaveLength(1);
   expect(f.events[0]).not.toHaveProperty("specsFreshness");
   expect(f.asked).toMatchObject([{ exposure: { root: f.dir, at: 1, head: "head", index: "index", shallow: "absent", untracked: "untracked", specs: [] }, ids: ["bus", "routing", "gone"] }]);
+  expect(f.reads.ids).toEqual(["bus", "routing", "gone"]);
   const ledger = f.board.specTelemetry(f.task.id), before = folded(f.events);
   await f.asked[0]!.answer({ ok: true, reply: ["stale", "unknown", null] });
   expect(f.events).toHaveLength(2);

@@ -1,11 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { hubGitSync } from "../src/hub/git.ts";
 import { realPath } from "../src/hub/project.ts";
-import { parseSpecsConfig, type SpecsConfig } from "../src/hub/specs.ts";
+import { parseSpecsConfig, SpecsEngine, type SpecsConfig } from "../src/hub/specs.ts";
 import { SpecTaskInspector, type SpecExposure } from "../src/hub/specs-task.ts";
 import { telemetryId } from "../src/hub/specs-telemetry.ts";
 import { startSpecsStatusWorker, type SpecsStatusRunner } from "../src/hub/specs-status-worker.ts";
@@ -47,9 +48,15 @@ function release(gate: Int32Array): void {
   Atomics.store(gate, 1, 1); Atomics.notify(gate, 1);
 }
 
-/** What a notice of `paths` hands over, dated `at`. The default is ahead of the clock, so files the fixture has just written count as untouched. */
+/** What a notice of `paths` hands over for `ids`, by default for every spec it names. Undefined when none of them can get a state. */
+function read(root: string, config: SpecsConfig, paths = ["src/bus.ts"], ids?: readonly string[]): SpecExposure | undefined {
+  const notice = new SpecTaskInspector(root, () => config).notice(paths)!;
+  return notice.exposure!(ids ?? notice.specs.map(spec => telemetryId(spec.id)));
+}
+
+/** The same, dated `at`. The default is ahead of the clock, so files the fixture has just written count as untouched. */
 function exposed(root: string, config: SpecsConfig, at = Date.now() + 60_000, paths = ["src/bus.ts"]): SpecExposure {
-  return { ...new SpecTaskInspector(root, () => config).notice(paths)!.exposure!()!, at };
+  return { ...read(root, config, paths)!, at };
 }
 
 /** A design spec named `file` that covers `path`. */
@@ -302,7 +309,7 @@ test("#2674 an answer that lands after the deadline is a timeout even when its m
 }, 20_000);
 
 test("#2674 a notice hands over the checkout it read, dated early enough to count an edit made just before it", () => {
-  const { root, git } = repo(), before = Date.now(), exposure = new SpecTaskInspector(root, () => parseSpecsConfig({ enabled: true })).notice(["src/bus.ts"])!.exposure!()!;
+  const { root, git } = repo(), before = Date.now(), exposure = read(root, parseSpecsConfig({ enabled: true }))!;
   expect(exposure).toMatchObject({ root, head: git("rev-parse", "HEAD") });
   expect(exposure.at).toBeGreaterThanOrEqual(before - 2_000);
   expect(exposure.at).toBeLessThanOrEqual(Date.now() - 2_000);
@@ -321,26 +328,24 @@ for (const [change, before, after, bound, expected] of [
   ["nothing moved", "other", "other", ["bus"], ["unverified"]],
   ["the id moved to another spec's file", "other", "swap", ["bus"], [null]],
   ["another spec took the id as well", "other", "bus", ["bus"], [null]],
-  ["another spec had the id and gave it up", "bus", "other", [], [null]],
+  ["another spec had the id and gave it up", "bus", "other", [], []], // Nothing is asked of the worker.
 ] as [string, string, string, string[], (string | null)[]][])
   // `at` is ahead of the clock here, so the file times withhold nothing and only the file behind the id is tested.
   test(`#2674 a state belongs to the file its id named at the notice: ${change}`, () => {
     const { root, git } = repo(), config = parseSpecsConfig({ enabled: true });
     design(root, "bus", "bus", "src/bus.ts"); design(root, "other", before, "src/elsewhere.ts", git("rev-parse", "HEAD"));
     git("add", "-A"); git("commit", "-qm", "two specs");
-    const exposure = exposed(root, config);
-    expect(exposure.specs).toEqual(bound.map(id => ({ id, path: "docs/design/bus.md" })));
+    const named = read(root, config);
+    expect(named?.specs).toEqual(bound.length ? bound.map(id => ({ id, path: "docs/design/bus.md" })) : undefined);
     if (after === "swap") design(root, "bus", "moved", "src/bus.ts");
     design(root, "other", after === "swap" ? "bus" : after, "src/elsewhere.ts", git("rev-parse", "HEAD~1"));
-    expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus"]) as unknown[]).toEqual(expected);
+    if (named) expect(new SpecTaskInspector(root, () => config).freshnessAt({ ...named, at: Date.now() + 60_000 }, ["bus"]) as unknown[]).toEqual(expected);
   });
 
 test("#2674 a notice that could not read every spec names no file for an id", () => {
   const { root } = repo(), config = parseSpecsConfig({ enabled: true }), long = join(root, "docs", "design", "long.md");
   writeFileSync(long, `---\nid: long\ntype: module\ntitle: ${"x".repeat(9 * 1024)}\n---\n`);
-  const exposure = exposed(root, config);
-  expect(exposure.specs).toEqual([]);
-  expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus"])).toEqual([null]);
+  expect(read(root, config)).toBeUndefined();
   rmSync(long);
   expect(exposed(root, config).specs).toEqual([{ id: "bus", path: "docs/design/bus.md" }]);
 });
@@ -411,3 +416,60 @@ test("#2674 one check keeps a bounded number of untracked covered files, each co
   writeFileSync(join(root, "src", "many", "4096.ts"), "");
   expect(measure()).toEqual([null, null, null]);
 }, 60_000);
+
+for (const [state, staged] of [["unverified", false], ["stale", true]] as const)
+  test(`#2674 the bound on untracked covered files holds for a spec whose state needs no listing of them: ${state}`, () => {
+    const { root, git } = repo(), config = parseSpecsConfig({ enabled: true });
+    design(root, "many", "many", "src/many/**", staged ? git("rev-parse", "HEAD") : undefined);
+    mkdirSync(join(root, "src", "many"));
+    writeFileSync(join(root, "src", "many", "tracked.ts"), ""); git("add", "-A"); if (!staged) git("commit", "-qm", "many");
+    for (let index = 0; index < 4_096; index++) writeFileSync(join(root, "src", "many", `${index}.ts`), "");
+    const measure = () => new SpecTaskInspector(root, () => config).freshnessAt(exposed(root, config, undefined, ["src/many/tracked.ts"]), ["many"]);
+    expect(measure()).toEqual([state]);
+    writeFileSync(join(root, "src", "many", "4096.ts"), "");
+    expect(measure()).toEqual([null]);
+  }, 60_000);
+
+test("#2674 a spec with a path this hub refuses has no state, because Git may still select files with it", () => {
+  const { root, git } = repo(), config = parseSpecsConfig({ enabled: true }), file = join(root, "docs", "design", "bus.md");
+  const measure = () => new SpecTaskInspector(root, () => config).freshnessAt(exposed(root, config), ["bus"]);
+  expect(measure()).toEqual(["unverified"]);
+  writeFileSync(file, readFileSync(file, "utf8").replace("paths: [src/bus.ts]", "paths: [src/bus.ts, ':(exclude)src/lib.ts']")); git("commit", "-qam", "refused path");
+  expect(new SpecTaskInspector(root, () => config).read("check", []).freshness).toMatchObject([{ id: "bus", state: "unverified" }]);
+  expect(measure()).toEqual([null]);
+});
+
+test("#2674 a Markdown file that cannot be read withholds every state, and one that is gone withholds none", () => {
+  const { root, git } = repo(), config = parseSpecsConfig({ enabled: true }), other = join(root, "docs", "design", "other.md");
+  design(root, "other", "other", "src/other.ts"); git("add", "-A"); git("commit", "-qm", "other");
+  const exposure = exposed(root, config), freshness = () => new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus"]);
+  expect(freshness()).toEqual(["unverified"]);
+  // A read error that holds for root as well, which a file mode does not.
+  const open = fs.openSync, opened = spyOn(fs, "openSync").mockImplementation(((path: string, ...rest: [number]) => {
+    if (path === other) throw Object.assign(new Error("unreadable"), { code: "EIO" });
+    return open(path, ...rest);
+  }) as typeof open);
+  try {
+    expect(read(root, config)).toBeUndefined();
+    expect(freshness()).toEqual([null]);
+  } finally { opened.mockRestore(); }
+  rmSync(other);
+  expect(read(root, config)?.specs).toEqual([{ id: "bus", path: "docs/design/bus.md" }]);
+  expect(freshness()).toEqual(["unverified"]);
+});
+
+test("#2674 nothing of the checkout is read for ids that cannot get a state", () => {
+  const { root, git } = repo(), config = parseSpecsConfig({ enabled: true });
+  const states = spyOn(SpecTaskInspector.prototype as unknown as { checkoutState: () => unknown }, "checkoutState"), scans = spyOn(SpecsEngine.prototype, "measured");
+  try {
+    expect(read(root, config, undefined, ["another"])).toBeUndefined();
+    design(root, "twin", "bus", "src/twin.ts"); git("add", "-A"); git("commit", "-qm", "twin");
+    expect(read(root, config)).toBeUndefined();
+    expect(states).not.toHaveBeenCalled();
+    rmSync(join(root, "docs", "design", "twin.md"));
+    const exposure = read(root, config)!;
+    expect(states).toHaveBeenCalledTimes(1);
+    expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["another"])).toEqual([null]);
+    expect(scans).not.toHaveBeenCalled();
+  } finally { states.mockRestore(); scans.mockRestore(); }
+});
