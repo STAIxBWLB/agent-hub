@@ -18,7 +18,7 @@ export interface SpecTaskReport {
   truncated?: boolean;
   reason?: string;
 }
-/** #2674: what a covering notice was computed from. `at` is early by EXPOSURE_MARGIN_MS, so an edit made just before the notice also counts as a change. */
+/** #2674: the checkout just before a covering notice was answered. `at` is early by EXPOSURE_MARGIN_MS, so an edit made just before the notice also counts as a change. */
 export interface SpecExposure { root: string; at: number; head: string; index: string; untracked: string }
 export interface SpecsStatus { specCount: number; documents: number; errors: number; stale: number; truncated: boolean }
 
@@ -87,29 +87,31 @@ export class SpecTaskInspector {
   }
 
   /** With the file times, everything a spec's state is computed from. */
-  private checkoutState(): Omit<SpecExposure, "root" | "at"> | undefined {
-    const git = this.gitState(), untracked = git && this.engine().untrackedKey();
+  private checkoutState(seen?: readonly string[]): Omit<SpecExposure, "root" | "at"> | undefined {
+    const git = this.gitState(), untracked = git && this.engine().untrackedKey(seen);
     return git && untracked ? { ...git, untracked } : undefined;
   }
 
-  /** `exposure` is read before the coverage, so #2674 can tell whether the checkout still holds what this notice was computed from. */
-  notice(paths: readonly string[]): SpecsCoverReport & { exposure?: SpecExposure } | undefined {
+  /** `exposure` is for the caller that measures (#2674), to be read before the notice is answered. Its `at` precedes the coverage, so a later edit counts. */
+  notice(paths: readonly string[]): SpecsCoverReport & { exposure?: () => SpecExposure | undefined } | undefined {
     const config = this.config();
     if (!config.enabled || config.review === "off" || !paths.length) return undefined;
-    const at = Date.now() - EXPOSURE_MARGIN_MS, checkout = this.checkoutState();
-    const report = this.engine().covers(paths);
-    return report.specs.length ? { ...report, ...(checkout ? { exposure: { root: this.root, at, ...checkout } } : {}) } : undefined;
+    const at = Date.now() - EXPOSURE_MARGIN_MS, report = this.engine().covers(paths);
+    return report.specs.length ? { ...report, exposure: () => { const checkout = this.checkoutState(); return checkout && { root: this.root, at, ...checkout }; } } : undefined;
   }
 
-  /** #2674: one state per recorded id as the exposure had it. Null: no single row for the id, or its inputs may have changed since. */
+  /**
+   * #2674: one state per recorded id as the exposure had it. Null: no single row for the id, or its inputs may have changed since.
+   * ponytail: a tracked change, index or HEAD that came and went while this ran can go unseen (limit stated in #2674). A snapshot of the inputs is the upgrade path.
+   */
   freshnessAt(exposure: SpecExposure, ids: readonly string[]): (SpecsFreshnessState | null)[] {
-    const report = this.engine().check();
-    // An incomplete check may hide a second row for an id, so it measures nothing.
-    const rows = report.truncated ? [] : report.freshness.flatMap(row => row.id === undefined ? [] : [{ ...row, id: telemetryId(sanitize(row.id)) }]);
+    const measured = this.engine().measured();
+    if (!measured) return ids.map(() => null);
+    const rows = measured.rows.flatMap(row => row.id === undefined ? [] : [{ ...row, id: telemetryId(sanitize(row.id)) }]);
     const found = ids.map(id => { const own = rows.filter(row => row.id === id); return own.length === 1 ? own[0]! : null; });
     // Compared after the measurement, so a change while it ran is seen as well.
     const untouched = this.engine().untouchedSince(new Set(found.flatMap(row => row ? [row.path] : [])), exposure.at);
-    const checkout = this.checkoutState();
+    const checkout = this.checkoutState(measured.untracked);
     if (!checkout || checkout.head !== exposure.head || checkout.index !== exposure.index || checkout.untracked !== exposure.untracked) return ids.map(() => null);
     return found.map(row => row && untouched.has(row.path) ? row.state : null);
   }

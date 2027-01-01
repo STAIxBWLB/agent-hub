@@ -135,7 +135,7 @@ export interface TasksDeps {
   /** #2143: ids of the open findings that have neither a rationale nor an earlier description in the ledger (the daemon wires `undescribedFindings`). */
   undescribedFindings?: (task: Task, input: Pick<HubReviewRecord, "head" | "pr" | "findings">) => string[];
   /** Current public coverage for a task's declared paths; absent when notices are disabled or no specs exist. */
-  specNotice?: (task: Task) => SpecsCoverReport & { exposure?: SpecExposure } | undefined;
+  specNotice?: (task: Task) => SpecsCoverReport & { exposure?: () => SpecExposure | undefined } | undefined;
   /** Inspect spec metadata at a verified task head; undefined is authoritative quiet (no specs/stamps or review off). */
   inspectSpecs?: (task: Task, head: string, changedFiles: readonly BriefFile[] | undefined, acks: readonly SpecAck[]) => Promise<SpecTaskReport | undefined>;
   /** Effective shared and machine-local specs policy. */

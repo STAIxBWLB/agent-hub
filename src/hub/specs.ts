@@ -550,7 +550,8 @@ export class SpecsEngine {
     const argv = ["-C", this.root, ...GIT_SAFE_OPTIONS, ...args];
     try {
       const result = hubGitSync(argv, { encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer });
-      return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr, error: result.error ? { code: (result.error as NodeJS.ErrnoException).code, message: result.error.message } : undefined };
+      // Output past maxBuffer can come back cut short with status 0, and a partial listing is not an answer.
+      return { status: result.error ? null : result.status, stdout: result.stdout ?? "", stderr: result.stderr, error: result.error ? { code: (result.error as NodeJS.ErrnoException).code, message: result.error.message } : undefined };
     } catch (error) { return { status: null, stdout: "", error: { message: errorText(error) } }; }
   }
 
@@ -862,18 +863,32 @@ export class SpecsEngine {
     return untouched;
   }
 
-  /** #2674: a digest of every untracked path Git does not ignore. A deletion or an ignore rule changes it, wherever the rule is. */
-  untrackedKey(): string | undefined {
+  /**
+   * #2674: a digest of every untracked path Git does not ignore. A deletion or an ignore rule changes it, wherever the rule is. Undefined when unreadable or
+   * when one of `seen` is no longer listed.
+   */
+  untrackedKey(seen: readonly string[] = []): string | undefined {
     const listed = this.git(["ls-files", "--others", "--exclude-standard", "-z"]);
-    return listed.status === 0 ? createHash("sha256").update(listed.stdout).digest("hex") : undefined;
+    if (listed.status !== 0) return undefined;
+    const paths = new Set(splitNul(listed.stdout));
+    return seen.every(path => paths.has(path)) ? createHash("sha256").update(listed.stdout).digest("hex") : undefined;
   }
 
-  private freshness(nodes: SpecNode[], items: SpecsDiagnostic[]): { rows: SpecsFreshness[]; truncated: boolean } {
+  /**
+   * #2674: the freshness rows of `check` without its diagnostics, and the untracked covered files that made any of them dirty. Undefined when the scan or the
+   * stamps file was not read whole: a second row for an id may be missing. A long diagnostic list hides no row.
+   */
+  measured(): { rows: SpecsFreshness[]; untracked: string[] } | undefined {
+    const scan = this.scan(), untracked: string[] = [], fresh = this.freshness(scan.nodes, [], untracked);
+    return scan.truncated || fresh.truncated ? undefined : { rows: fresh.rows, untracked };
+  }
+
+  private freshness(nodes: SpecNode[], items: SpecsDiagnostic[], untracked: string[] = []): { rows: SpecsFreshness[]; truncated: boolean } {
     const rows: SpecsFreshness[] = [];
     for (const node of nodes) {
       if (!node.paths.length) continue;
       if (!node.verifiedAgainst) { rows.push({ path: node.path, ...(node.id ? { id: node.id } : {}), state: "unverified", commitsSince: null, dirty: null }); continue; }
-      const result = this.measureFreshness(node.path, node.id, node.verifiedAgainst, node.paths, items);
+      const result = this.measureFreshness(node.path, node.id, node.verifiedAgainst, node.paths, items, untracked);
       rows.push(result);
     }
     const stampFile = this.config.stamps_file;
@@ -898,12 +913,12 @@ export class SpecsEngine {
     return "valid";
   }
 
-  private measureFreshness(path: string, id: string | undefined, stamp: string, paths: string[], items: SpecsDiagnostic[]): SpecsFreshness {
+  private measureFreshness(path: string, id: string | undefined, stamp: string, paths: string[], items: SpecsDiagnostic[], untracked: string[] = []): SpecsFreshness {
     const row: SpecsFreshness = { path, ...(id ? { id } : {}), state: "unknown", commitsSince: null, dirty: null };
     const stampState = this.validateStamp(path, id, stamp, items);
     if (stampState !== "valid") { row.state = stampState; return row; }
     const count = this.git(["rev-list", "--count", `${stamp}..${this.head()}`, "--", ...paths]);
-    const dirty = this.dirtiness(paths);
+    const dirty = this.dirtiness(paths, untracked);
     if (count.status !== 0 || dirty === undefined) {
       items.push(item("error", "freshness-unavailable", `${path}: cannot compute source freshness`, "Git history or the working tree could not be read safely", "check repository state and retry the specs check", { path, id }));
       return row;
@@ -919,14 +934,14 @@ export class SpecsEngine {
     return row;
   }
 
-  private dirtiness(paths: string[]): boolean | undefined {
+  private dirtiness(paths: string[], seen: string[] = []): boolean | undefined {
     if (this.commit) return false;
     const staged = this.git(["diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", ...paths]);
     if (staged.status === 1) return true;
     if (staged.status !== 0) return undefined;
     const untracked = this.git(["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]);
     if (untracked.status !== 0) return undefined;
-    if (untracked.stdout) return true;
+    if (untracked.stdout) { for (const path of splitNul(untracked.stdout)) seen.push(path); return true; }
     const tracked = this.git(["ls-files", "--stage", "-z", "--", ...paths]);
     if (tracked.status !== 0) return undefined;
     const entries = splitNul(tracked.stdout);

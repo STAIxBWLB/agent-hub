@@ -49,7 +49,7 @@ function release(gate: Int32Array): void {
 
 /** What a notice hands over, dated `at`. The default is ahead of the clock, so files the fixture has just written count as untouched. */
 function exposed(root: string, config: SpecsConfig, at = Date.now() + 60_000): SpecExposure {
-  return { ...new SpecTaskInspector(root, () => config).notice(["src/bus.ts"])!.exposure!, at };
+  return { ...new SpecTaskInspector(root, () => config).notice(["src/bus.ts"])!.exposure!()!, at };
 }
 
 test("one worker read matches the inspector it stands in for", async () => {
@@ -203,6 +203,41 @@ test("#2674 a scan that stopped early measures nothing", async () => {
   expect(await runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids: ["bus"] }, { current: () => true })).toEqual({ ok: true, reply: [null] });
 }, 20_000);
 
+test("#2674 a long diagnostic list hides no row, so the state is still measured", async () => {
+  const { root } = repo(), runner = startSpecsStatusWorker(), config = parseSpecsConfig({ enabled: true }); drops.push(() => runner.stop());
+  for (let file = 0; file < 251; file++) writeFileSync(join(root, "docs", "design", `loose-${file}.md`), `---\nid: loose-${file}\ntype: module\n---\n\nNo title and no parent.\n`);
+  expect(new SpecTaskInspector(root, () => config).read("check", [])).toMatchObject({ truncated: true, errors: 251, specCount: 252 });
+  expect(await runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids: ["bus"] }, { current: () => true })).toEqual({ ok: true, reply: ["unverified"] });
+}, 20_000);
+
+test("#2674 a file that only the measurement saw withholds the state it made stale", () => {
+  const { root, git } = repo(), file = join(root, "src", "ui", "temp.js");
+  mkdirSync(join(root, "src", "ui")); writeFileSync(join(root, "src", "ui", "page.css"), "a {}\n"); writeFileSync(join(root, "src", "main.js"), "\n");
+  git("add", "-A"); git("commit", "-qm", "sources");
+  writeFileSync(join(root, "docs", "design", "scripts.md"), ["---", "id: scripts", "type: module", "title: Scripts", "paths: ['src/**/*.js']", `verified-against: ${git("rev-parse", "HEAD")}`, "---", "", "Design.", ""].join("\n"));
+  git("add", "-A"); git("commit", "-qm", "stamp");
+  const config = parseSpecsConfig({ enabled: true }), exposure = exposed(root, config);
+  // The inspector reads its config once per step: the file is there for the measurement and gone for the comparison after it.
+  const measure = (steps: (() => void)[]) => new SpecTaskInspector(root, () => { steps.shift()?.(); return config; }).freshnessAt(exposure, ["scripts"]);
+  expect(measure([])).toEqual(["fresh"]);
+  expect(measure([() => writeFileSync(file, "\n"), () => rmSync(file)])).toEqual([null]);
+  expect(measure([])).toEqual(["fresh"]);
+  // One that stays is measured, in a directory Git does not know either.
+  mkdirSync(join(root, "src", "new dir")); writeFileSync(join(root, "src", "new dir", "한글.js"), "\n");
+  expect(new SpecTaskInspector(root, () => config).freshnessAt(exposed(root, config), ["scripts"])).toEqual(["stale"]);
+}, 20_000);
+
+test("#2674 a file list cut at the output bound measures nothing for its spec", () => {
+  const { root } = repo(), long = Array.from({ length: 3 }, () => "d".repeat(240)).join("/"), blob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+  // Just over the 16 MiB bound: Git has then written everything and exits with 0, and only the error says that the output was cut.
+  const name = (index: number) => `src/huge/${long}/${String(index).padStart(5, "0")}.ts`, count = Math.ceil(16 * 1024 * 1024 / (name(0).length + 1)) + 2;
+  const input = Array.from({ length: count }, (_, index) => `100644 ${blob} 0\t${name(index)}\n`).join("");
+  expect(hubGitSync(["-C", root, "update-index", "--index-info"], { input, encoding: "utf8", timeout: 20_000 }).status).toBe(0);
+  writeFileSync(join(root, "docs", "design", "huge.md"), ["---", "id: huge", "type: module", "title: Huge", "paths: ['src/huge/**']", "---", "", "Design.", ""].join("\n"));
+  const config = parseSpecsConfig({ enabled: true }), exposure = exposed(root, config);
+  expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus", "huge"])).toEqual(["unverified", null]);
+}, 30_000);
+
 test("#2674 a waiting freshness read gives its place to a status request and never displaces one", async () => {
   const { root } = repo(), { gate, runner } = gated(), current = { current: () => true };
   const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, exposure: exposed(root, request.config), ids: ["bus"] };
@@ -256,7 +291,7 @@ test("#2674 an answer that lands after the deadline is a timeout even when its m
 }, 20_000);
 
 test("#2674 a notice hands over the checkout it read, dated early enough to count an edit made just before it", () => {
-  const { root, git } = repo(), before = Date.now(), exposure = new SpecTaskInspector(root, () => parseSpecsConfig({ enabled: true })).notice(["src/bus.ts"])!.exposure!;
+  const { root, git } = repo(), before = Date.now(), exposure = new SpecTaskInspector(root, () => parseSpecsConfig({ enabled: true })).notice(["src/bus.ts"])!.exposure!()!;
   expect(exposure).toMatchObject({ root, head: git("rev-parse", "HEAD") });
   expect(exposure.at).toBeGreaterThanOrEqual(before - 2_000);
   expect(exposure.at).toBeLessThanOrEqual(Date.now() - 2_000);

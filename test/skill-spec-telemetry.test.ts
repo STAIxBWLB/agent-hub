@@ -332,10 +332,11 @@ function measured(held?: () => boolean) {
     specsStatus: { freshness: ({ exposure, ids }: { exposure: unknown; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
       asked.push({ exposure, ids, answer: async outcome => { resolve(outcome); await Bun.sleep(0); } });
     }) } });
-  Object.assign(f.report, { exposure });
+  const reads = { count: 0 };
+  Object.assign(f.report, { exposure: () => { reads.count++; return exposure; } });
   const accept = (review = false) => taskOpPart1(scope as never, "codex", "hub_task_accept", { id: f.task.id }, false, false, undefined, review);
   const covering = (...ids: string[]) => { f.report.specs = ids.map(id => ({ id, path: `${id}.md`, title: id, sha256: f.sha256 })); };
-  return Object.assign(scope, { accept, asked, logs, covering });
+  return Object.assign(scope, { accept, asked, logs, covering, reads });
 }
 
 test("#2674 a first notice logs its receipt at once and one more row when its specs are measured", async () => {
@@ -371,6 +372,24 @@ test("#2674 a spec is measured at its first notice only, whatever is named or re
   await f.asked[1]!.answer({ ok: true, reply: ["fresh"] });
   expect(f.events.at(-1)).toMatchObject({ specsCovering: ["bus", "routing"], specsFreshness: [{ id: "routing", state: "fresh" }] });
   expect(f.events.filter(event => "specsFreshness" in event)).toHaveLength(1);
+});
+
+test("#2674 the checkout is read only when a spec will be measured", async () => {
+  const named = measured(); named.covering();
+  await named.accept();
+  expect(named.reads.count).toBe(0);
+  named.covering("bus");
+  await named.accept(); await named.accept();
+  expect(named.reads.count).toBe(1);
+  const full = measured();
+  full.board.recordSpecsCovering(full.task.id, Array.from({ length: 64 }, (_, index) => `old-${index}`));
+  full.covering("bus");
+  expect(await full.accept()).toContain("bus (bus.md)");
+  for (const held of [measured(), measured(() => true)]) {
+    expect(await held.accept(true)).toContain("bus (bus.md)");
+    expect(held.reads.count).toBe(0);
+  }
+  expect([full.reads.count, full.events.length]).toEqual([0, 1]);
 });
 
 test("#2674 nothing measured logs no second row and at most one bounded reason", async () => {

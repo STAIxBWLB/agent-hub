@@ -94,7 +94,7 @@ A public `spec_read` row can also carry `specsFreshness` (#2674), an array of 1 
 - `state`: `fresh`, `stale`, `unverified`, `nonancestor` or `unknown`, as
   `ahub specs check` reports it.
 
-The state describes the working tree of the checkout that produced the notice,
+The state describes the working tree of the notice's checkout when the notice was answered,
 measured once for each task and spec, at the first public notice that names the
 spec. The notice's own row is written at once without it. When the measurement
 ends, one more row repeats that notice's coverage and adds the states, so a
@@ -102,7 +102,8 @@ collector must not count notices by counting rows. A spec with no entry was not
 measured: the check was busy, failed or ran out of its 15 seconds, it found no row
 or several rows for the id, or the checkout's HEAD, index, set of untracked files,
 the spec or a covered file changed before the measurement finished. A change up to two seconds before the
-notice counts too. Once a task has 64 recorded ids, no more are measured. A row never carries an empty list or `null`, and a
+notice counts too. A change that appears while the measurement runs and is completely undone before it ends may
+go unseen. Once a task has 64 recorded ids, no more are measured. A row never carries an empty list or `null`, and a
 later notice does not measure that spec again. `unknown` is different: the check
 ran and could not decide. No path, title, commit id or commit count is exported.
 An entry list that breaks these rules is left out and the row is still exported.

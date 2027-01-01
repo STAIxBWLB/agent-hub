@@ -310,7 +310,7 @@ export class SpecDomain {
   specNotice(task: Task, by?: PeerId, emit?: (event: HubEvent) => void | boolean, held = false, measure?: SpecFreshnessMeasure): string {
     const config = this.d.specsConfig?.() ?? DEFAULT_SPECS_CONFIG;
     if (!config.enabled || config.review === "off" || this.host.isPii(task) || by && this.d.privateTurn?.(by)) return "";
-    let report: SpecsCoverReport & { exposure?: SpecExposure } | undefined;
+    let report: ReturnType<NonNullable<TasksDeps["specNotice"]>>;
     try { report = this.d.specNotice?.(task); } catch { return ""; }
     const current = this.d.board.get(task.id);
     if (!current || this.host.isPii(current) || by && this.d.privateTurn?.(by)
@@ -327,7 +327,8 @@ export class SpecDomain {
         // ponytail: the ledger keeps 64 ids, so at 64 an earlier id may have been dropped and would look new; measure nothing
         // more for that task (contract in #2674). A stored first-notice mark is the upgrade path.
         const first = prior && prior.length < MAX_SPECS ? notice.specsCovering.filter(id => !prior.includes(id)) : [];
-        if (emit && logged && measure && report.exposure && first.length) void this.recordFreshness(task.id, by, notice, emit, first, measure(report.exposure, first));
+        const exposure = emit && logged && measure && first.length ? report.exposure?.() : undefined;
+        if (emit && measure && exposure) void this.recordFreshness(task.id, by, notice, emit, first, measure(exposure, first));
       }
     } catch { /* telemetry never refuses the spec notice */ }
     const lines = refs.length ? [`Specs covering these paths: ${refs.map(spec => `${spec.id} (${spec.path})`).join(", ")}`] : [];
