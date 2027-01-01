@@ -5,32 +5,39 @@ import type { ReviewReadiness, SdlcReceipt } from "./sdlc.ts";
 /** #2693: who filed which full head of which PR. Written once on the accepted `done`, never rewritten, never projected publicly. */
 export interface FilingFact { repo: string; pr: number; head: string; by: PeerId; kind: "change" | "evidence" }
 
-/** What `done()` knows of a filing's identity: the PR it was called for, and its head once named or read. */
-export interface FiledIdentity { link?: Pick<SdlcReceipt, "repo" | "pr">; head?: string }
+type PrLink = Pick<SdlcReceipt, "repo" | "pr">;
+/**
+ * One completion while it is under way. `link`: the PR it was called for, the card's own or the one the hub found for it. `named`: the
+ * commit it names, or the reviewed head a re-file was verified against. `gateHead`: the PR head `done()`'s gate read.
+ */
+export interface Filing { task?: number; link?: PrLink; named?: string; gateHead?: string; moved?: boolean; checking?: boolean }
 
-/** Drops the filing's link for good once a view of the card names another PR, so no read of that PR can reach the fact. */
-export function sameFiledPr(filed: FiledIdentity, task: Task): Task {
-  if (task.sdlc?.pr !== filed.link?.pr || task.sdlc?.repo?.toLowerCase() !== filed.link?.repo?.toLowerCase()) filed.link = undefined;
-  return task;
+const prKey = (link: PrLink | undefined): string => link?.pr ? `${link.repo?.toLowerCase()}#${link.pr}` : "";
+
+/** Called for every committed write of a card: a link that becomes another PR ends the filing's identity for good, even if it is changed back. */
+export function noteRelink(filing: Filing, task: Task, previous: Task | undefined): void {
+  const now = prKey(task.sdlc);
+  if (filing.task === task.id && now !== prKey(previous?.sdlc) && now !== prKey(filing.link)) filing.moved = true;
 }
 
 const fullSha = (value: string | undefined): value is string => !!value && /^[a-f0-9]{40}$/.test(value);
 
 /**
- * The head a filing names: `submitted`, its own full commit or the reviewed head a re-file was verified against, else the one
- * the admission, or `gate`, the lifecycle gate before it, read and matched with the card. A short commit or a head the read did
- * not match is no identity.
+ * The head a filing names: its own full commit, else the card's commit, if each PR head the admission and the lifecycle gate read
+ * for this completion is that commit. A short commit, or no read that matches, is no identity.
  */
-export function filedHead(task: Task, submitted: string | undefined, admission: ReviewReadiness | undefined, gate: string | undefined): string | undefined {
-  if (submitted) return fullSha(submitted) ? submitted : undefined;
-  if (admission?.blockers.some(blocker => blocker.startsWith("review head"))) return undefined;
-  const head = admission?.head ?? (gate === (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead) ? gate : undefined);
-  return fullSha(head) ? head : undefined;
+function filedHead(task: Task, named: string | undefined, admission: ReviewReadiness | undefined, gateHead: string | undefined): string | undefined {
+  const commit = named ?? task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;
+  if (!fullSha(commit)) return undefined;
+  if (named) return commit;
+  const read = [admission?.head, gateHead].filter(head => head !== undefined);
+  return read.length && read.every(head => head === commit) ? commit : undefined;
 }
 
-/** The caller keeps private cards out. */
-export function filingFact(task: Task, by: PeerId, { link, head }: FiledIdentity): FilingFact | undefined {
-  if (!link?.repo || !link.pr || !head) return undefined;
+/** Called right before the write, with the card as it is then and the reads the completion was admitted on. The caller keeps private cards out. */
+export function filingFact(task: Task, by: PeerId, { link, named, moved }: Filing, admission: ReviewReadiness | undefined, gateHead: string | undefined): FilingFact | undefined {
+  const head = filedHead(task, named, admission, gateHead);
+  if (moved || prKey(task.sdlc) !== prKey(link) || !link?.repo || !link.pr || !head) return undefined;
   // A check alone is evidence about a change; a test card that plans paths writes the change itself.
   const kind = task.class === "test" && !task.plan?.paths?.length ? "evidence" : "change";
   return { repo: link.repo, pr: link.pr, head, by: by === USER ? task.owner ?? USER : by, kind };

@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filedHead, filingFact, sameFiledPr, type FiledIdentity } from "./filing-fact.ts";
+import { filingFact, noteRelink, type Filing } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -970,6 +970,7 @@ export class Tasks {
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
     this.repositories = new TaskRepositories(d.cwd, d.repository);
     d.board.onTaskCommitted = (task, previous) => {
+      for (const filing of this.filings) noteRelink(filing, task, previous);
       this.backlog.observeReadiness(task, previous);
       if (task.history.at(-1)?.event !== "ready held") this.entries.observe(task, previous);
     };
@@ -6757,6 +6758,8 @@ export class Tasks {
 
   /** Tasks whose check is queued or running, and the owner it was started for. */
   private readonly checking = new Map<number, PeerId | null>();
+  /** #2693: the completions under way, from the call to the write, a completion check included. */
+  private readonly filings = new Set<Filing>();
   private checkQueue: Promise<void> = Promise.resolve();
   private pendingChecks = 0;
   /** Checks queued or running, until their result is on the board: a recovery commit waits for them. */
@@ -6818,7 +6821,9 @@ export class Tasks {
   }
 
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
-    try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
+    const filing: Filing = {};
+    this.filings.add(filing);
+    try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved, filing); }
     catch (error) {
       const handoff = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
       if (!handoff) throw error;
@@ -6843,12 +6848,14 @@ export class Tasks {
       }
       throw PostEffectFailure.completionRefused(error, true);
     }
+    finally { if (!filing.checking) this.filings.delete(filing); }
   }
 
-  private async doneWithHandoff(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
+  private async doneWithHandoff(by: PeerId, id: unknown, summary: string | undefined, refs: TaskRefs | undefined, deliverables: unknown, specAck: unknown, resolved: unknown, filing: Filing): Promise<Task> {
     const observerExcluded = this.observerExcluded(by);
     const requestCheck = this.requestCheck(by);
     const initial = this.need(id, false, true);
+    filing.task = initial.id;
     this.mine(initial, by, "owner", true);
     this.offeredReviewCheck(initial, initial.owner ?? by);
     const reviewObserverTurn = observerExcluded || this.reviewObserverTurn(by, initial.id);
@@ -6912,9 +6919,9 @@ export class Tasks {
       if (handoff) { managedRevision = row.history.length; if (link) link.managedRevision = managedRevision; }
       return row;
     };
-    // #2693: the PR this filing is for, the card's own or the one just found for it. A card seen with another PR before the write leaves no fact.
-    const filed: FiledIdentity = { link: this.withLink(initial, link, refs).sdlc };
-    const current = () => sameFiledPr(filed, stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry)));
+    // #2693: with the PR just found for the card, if it had none. `onTaskCommitted` sees any other link the card gets before the write.
+    Object.assign(filing, { link: this.withLink(initial, link, refs).sdlc, named: submittedCommit ?? refileHead?.recorded });
+    const current = () => stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry));
     task = current();
     const recordedReceipt = handoff ? this.d.board.get(task.id)?.sdlc : undefined;
     if (handoff?.repo && handoff.pr && task.sdlc &&
@@ -6927,8 +6934,8 @@ export class Tasks {
       this.watchCi(recorded);
       task = current();
     }
-    let reviewEvidence: PrEvidence | undefined, gateHead: string | undefined;
-    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { ({ evidence: reviewEvidence, head: gateHead } = await this.lifecycleGate(task, "review", undefined, undefined, refileHead)); task = current(); }
+    let reviewEvidence: PrEvidence | undefined;
+    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { ({ evidence: reviewEvidence, head: filing.gateHead } = await this.lifecycleGate(task, "review", undefined, undefined, refileHead)); task = current(); }
     const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead, "done") : undefined;
     task = current();
     if (refileHead && (this.d.sdlc?.config().mode ?? "off") === "off") {
@@ -6937,7 +6944,6 @@ export class Tasks {
       if (!refileHead.recorded || !currentHead) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded);
       if (currentHead !== refileHead.recorded) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded, currentHead);
     }
-    filed.head = filedHead(task, submittedCommit ?? refileHead?.recorded, reviewAdmission, gateHead); // a re-file's recorded head got past the reads above only as the PR's own head
     const currentSpecTask = () => { const fresh = current(); return { ...fresh, refs: { ...fresh.refs, ...cleanRefs(refs) } }; };
     const specInspection = await this.specs.inspectTaskSpecs(currentSpecTask(), by, specAck, currentSpecTask);
     task = current(); // the host head and task authority are revalidated after spec inspection
@@ -6972,7 +6978,7 @@ export class Tasks {
     }
     if (task.state === "proposed" || task.state === "changes_requested") task = this.withLink(ownWrite(task.id, by, "accepted", { state: "in_progress" }, WITH_DONE), link, refs); // done without a separate accept
     const command = this.d.runCheck ? this.d.check?.(task.class, task) : undefined;
-    if (!command) return this.complete(task, by, summary, refs, "", withheld, "review", reviewAdmission, link, records, requestCheck, refresh, specInspection, false, resolvedReviewComments, reviewObserverTurn, filed);
+    if (!command) return this.complete(task, by, summary, refs, "", withheld, "review", reviewAdmission, link, records, requestCheck, refresh, specInspection, false, resolvedReviewComments, reviewObserverTurn, filing);
     // The tool call returns now; a check can outlast an agent's tool timeout. The result decides what comes next.
     if (refresh?.state === "approved") { await this.unmergedForReopen(task, valid); task = current(); }
     this.checking.set(task.id, task.owner);
@@ -6988,8 +6994,9 @@ export class Tasks {
     this.releaseNotice(`task ${this.publicTitle(pending)} done by ${by}; its check is queued or running: ${command}`);
     const seen = { events: pending.history.length, owner: pending.owner };
     this.pendingChecks++;
+    filing.checking = true;
     this.checkQueue = this.checkQueue
-      .then(() => this.finishChecked(pending.id, by, summary, command, seen, withheld, specInspection, resolvedReviewComments, reviewObserverTurn, observerExcluded, filed))
+      .then(() => this.finishChecked(pending.id, by, summary, command, seen, withheld, specInspection, resolvedReviewComments, reviewObserverTurn, observerExcluded, filing))
       .catch((e: Error) => {
         this.releaseNotice(`task #${pending.id}: its check result could not be recorded: ${e.message}`);
         this.releaseNotice(`task #${pending.id}: its owner retry notice could not be published`, () => {
@@ -6997,7 +7004,7 @@ export class Tasks {
           if (current?.state === "in_progress" && current.owner === seen.owner) this.tell(current, `Task #${current.id}: its check completion was refused. Call hub_task_done again when it is ready.`, this.isPii(current));
         });
       })
-      .finally(() => this.pendingChecks--);
+      .finally(() => { this.pendingChecks--; this.filings.delete(filing); });
     return pending;
   }
 
@@ -7101,7 +7108,7 @@ export class Tasks {
     return { ...(key ? { checkKey: key } : {}), ...(match ? { missingKeys: Number(match[2]) } : {}) };
   }
 
-  private async finishChecked(id: number, by: PeerId, summary: string | undefined, command: string, seen: { events: number; owner: PeerId | null }, withheld: boolean, specInspection: PreparedSpecInspection, resolvedReviewComments?: string[], reviewObserverExcluded = false, evidenceObserverExcluded = false, filed?: FiledIdentity): Promise<void> {
+  private async finishChecked(id: number, by: PeerId, summary: string | undefined, command: string, seen: { events: number; owner: PeerId | null }, withheld: boolean, specInspection: PreparedSpecInspection, resolvedReviewComments?: string[], reviewObserverExcluded = false, evidenceObserverExcluded = false, filed?: Filing): Promise<void> {
     const result = await this.d.runCheck!(command).catch((e: Error) => ({ code: null, timedOut: false, interrupted: false, tail: e.message }));
     const checkOwner = this.checking.get(id);
     this.checking.delete(id);
@@ -7142,7 +7149,7 @@ export class Tasks {
   }
 
   /** `gated`: the transition `done()` already gated with no await since, so it is not read back twice (#382). */
-  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filed: FiledIdentity = {}): Promise<Task> {
+  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filed: Filing = {}): Promise<Task> {
     requestCheck();
     if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     // A check's completion carries the records its `done (checking)` bound: the same bytes the owner delivered, not a later read.
@@ -7151,7 +7158,7 @@ export class Tasks {
     const managed = !!(refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     task = this.completionDraft(task, draft);
-    let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined, gateHead: string | undefined;
+    let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined, gateHead = filed.gateHead;
     if (this.d.sdlc && this.d.sdlc.config().mode !== "off" && gated !== (reviewer ? "review" : "approval")) {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
       ({ evidence: reviewEvidence, head: gateHead } = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval"));
@@ -7194,10 +7201,7 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    // #2693: the last view of the card before the write. Every read above either refuses a card whose link moved or comes back with it here.
-    sameFiledPr(filed, task);
-    filed.head = filedHead(task, filed.head ?? submittedCommit, admission, gateHead);
-    const filing = this.isPii(task) ? undefined : filingFact(task, by, filed);
+    const filing = this.isPii(task) ? undefined : filingFact(task, by, filed, admission, gateHead); // #2693
     const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(filing ? { filing } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
     // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.
