@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filedHead, filingFact, headRead, type FiledIdentity } from "./filing-fact.ts";
+import { filedHead, filingFact, sameFiledPr, type FiledIdentity } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -6084,9 +6084,9 @@ export class Tasks {
     return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
   }
 
-  private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {
+  private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<{ evidence?: PrEvidence; head?: string }> {
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
-    if (config.mode === "off") return;
+    if (config.mode === "off") return {};
     const receipt = task.sdlc && { ...task.sdlc, ...(reviewedHead ? { reviewedHead } : {}) };
     const approvalHead = transition === "approval" ? reviewedHead ?? this.ownerReviewHead(task) ?? this.findingHead(task) : undefined;
     const guardedHead = !!refileHead || !!approvalHead && !!receipt?.repo && !!receipt.pr && !this.isPii(task);
@@ -6122,7 +6122,7 @@ export class Tasks {
     const current = this.need(task.id, false, true);
     if (config.mode === "enforce" && (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state)) throw new PreEffectToolRefusal(`task #${task.id}: changed during lifecycle readback; retry on current work`);
     // Advise may continue on the current task, but evidence from its previous link cannot admit that task's review.
-    if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state || this.isPii(current) !== this.isPii(task)) return;
+    if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || current.state !== task.state || this.isPii(current) !== this.isPii(task)) return {};
     if (!evidence) this.planReads.delete(current.id);
     // The first done stages its PR until admission. Bind this read to the same link the brief will use.
     this.capturePlanRead(!current.sdlc?.pr && task.sdlc?.pr ? { ...current, sdlc: task.sdlc } : current, evidence);
@@ -6146,7 +6146,7 @@ export class Tasks {
     else this.evalRecords.delete(task.id);
     const advice = [...new Set([...blockers, ...planConformanceBlockers(planReport), ...testIntegrityBlockers(integrity), ...evalAdvice(status.evalGate), ...securityPassBlockers(status.securityPass)])];
     if (config.mode === "advise" && advice.length) this.d.notify(`task ${this.publicTitle(task)}: SDLC ${transition} advice: ${this.isPii(task) ? "private lifecycle evidence unknown" : advice.join("; ")}`);
-    return evidence;
+    return { evidence, head: currentHead };
   }
 
   private need(id: unknown, open = false, preEffect = false, allowBacklog = false): Task {
@@ -6912,7 +6912,9 @@ export class Tasks {
       if (handoff) { managedRevision = row.history.length; if (link) link.managedRevision = managedRevision; }
       return row;
     };
-    const current = () => stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry));
+    // #2693: the PR this filing is for, the card's own or the one just found for it. A card seen with another PR before the write leaves no fact.
+    const filed: FiledIdentity = { link: this.withLink(initial, link, refs).sdlc };
+    const current = () => sameFiledPr(filed, stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry)));
     task = current();
     const recordedReceipt = handoff ? this.d.board.get(task.id)?.sdlc : undefined;
     if (handoff?.repo && handoff.pr && task.sdlc &&
@@ -6925,8 +6927,8 @@ export class Tasks {
       this.watchCi(recorded);
       task = current();
     }
-    let reviewEvidence: PrEvidence | undefined;
-    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { reviewEvidence = await this.lifecycleGate(task, "review", undefined, undefined, refileHead); task = current(); }
+    let reviewEvidence: PrEvidence | undefined, gateHead: string | undefined;
+    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { ({ evidence: reviewEvidence, head: gateHead } = await this.lifecycleGate(task, "review", undefined, undefined, refileHead)); task = current(); }
     const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead, "done") : undefined;
     task = current();
     if (refileHead && (this.d.sdlc?.config().mode ?? "off") === "off") {
@@ -6935,10 +6937,7 @@ export class Tasks {
       if (!refileHead.recorded || !currentHead) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded);
       if (currentHead !== refileHead.recorded) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded, currentHead);
     }
-    // #2693: bound here, before spec inspection or a check can see the card linked elsewhere. A named commit belongs to the PR that was read at it, else to the
-    // PR linked or found at it when the filing named it. A re-file's recorded head got past the reads above only as the PR's own head.
-    const filed: FiledIdentity = { link: !submittedCommit || submittedCommit === headRead(reviewAdmission, reviewEvidence) ? task.sdlc : initial.sdlc?.pr ? initial.sdlc : link,
-      head: filedHead(task, submittedCommit ?? refileHead?.recorded, reviewAdmission, reviewEvidence) };
+    filed.head = filedHead(task, submittedCommit ?? refileHead?.recorded, reviewAdmission, gateHead); // a re-file's recorded head got past the reads above only as the PR's own head
     const currentSpecTask = () => { const fresh = current(); return { ...fresh, refs: { ...fresh.refs, ...cleanRefs(refs) } }; };
     const specInspection = await this.specs.inspectTaskSpecs(currentSpecTask(), by, specAck, currentSpecTask);
     task = current(); // the host head and task authority are revalidated after spec inspection
@@ -7143,7 +7142,7 @@ export class Tasks {
   }
 
   /** `gated`: the transition `done()` already gated with no await since, so it is not read back twice (#382). */
-  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filed?: FiledIdentity): Promise<Task> {
+  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filed: FiledIdentity = {}): Promise<Task> {
     requestCheck();
     if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     // A check's completion carries the records its `done (checking)` bound: the same bytes the owner delivered, not a later read.
@@ -7152,14 +7151,12 @@ export class Tasks {
     const managed = !!(refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
     const draft = refresh ?? (submittedCommit && /^[a-f0-9]{40}$/.test(submittedCommit) ? { commit: submittedCommit } : undefined);
     task = this.completionDraft(task, draft);
-    let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined;
-    let readLink = filed?.link; // #2693: the PR a read made here is for
+    let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined, gateHead: string | undefined;
     if (this.d.sdlc && this.d.sdlc.config().mode !== "off" && gated !== (reviewer ? "review" : "approval")) {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
-      reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval");
+      ({ evidence: reviewEvidence, head: gateHead } = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval"));
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
-      readLink = task.sdlc;
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
       reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
     }
@@ -7168,7 +7165,6 @@ export class Tasks {
       admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
-      if (admission) readLink = task.sdlc;
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     }
     reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined);
@@ -7198,9 +7194,10 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    // #2693: the PR and head `done()` bound. What it could not bind comes from the reads made here, and a PR read at another head is not the filed commit's.
-    if (filed?.head && filed.head !== headRead(admission, reviewEvidence)) readLink = undefined;
-    const filing = this.isPii(task) ? undefined : filingFact(task, by, filed?.head && filed.link?.pr ? filed.link : readLink, filedHead(task, filed?.head ?? submittedCommit, admission, reviewEvidence));
+    // #2693: the last view of the card before the write. Every read above either refuses a card whose link moved or comes back with it here.
+    sameFiledPr(filed, task);
+    filed.head = filedHead(task, filed.head ?? submittedCommit, admission, gateHead);
+    const filing = this.isPii(task) ? undefined : filingFact(task, by, filed);
     const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(filing ? { filing } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
     // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.

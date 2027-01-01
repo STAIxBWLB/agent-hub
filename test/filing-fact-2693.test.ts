@@ -177,7 +177,9 @@ const inspecting = (head: string, during: () => void = () => {}): Overrides => (
   inspectSpecs: async () => { during(); return { head, complete: true, errors: 0, unchanged: [], changed: [] }; } });
 
 /** Links the card to `pr` behind the filing's back. */
-const relink = (r: Rig, id: number, pr: number) => { r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, pr } }); };
+const relink = (r: Rig, id: number, pr: number, repo = "o/r") => { r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, repo, pr } }); };
+/** A bug's red-first receipt, which the gate reads after it has verified the PR head with its first two reads. */
+const proof = { source: "local" as const, check: "bun test" }, redFirst = { red: { ...proof, head: B, result: "failed" as const }, green: { ...proof, head: A, result: "passed" as const } };
 
 // The PR of a filing is the one the card had, or the hub found, when it was called. Linked elsewhere before the write, it has no fact, at whatever head.
 for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]) for (const linked of [1, null]) {
@@ -201,6 +203,27 @@ for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]
     expect(facts(r, task.id)).toEqual([]);
   });
 }
+
+for (const [repo, expected] of [["o/other", []], ["O/R", [fact()]]] as const) test(`a card linked to PR 1 of ${repo} while the gate reads leaves ${expected.length ? "the" : "no"} fact (#2693 AC3)`, async () => {
+  const r = rig("advise"), task = card(r);
+  r.live.onRead = () => relink(r, task.id, 1, repo);
+  await r.tasks.done("codex", task.id, "ready", { commit: A });
+  expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { repo, pr: 1 } });
+  expect(facts(r, task.id)).toEqual([...expected]);
+});
+
+for (const check of [false, true]) test(`a PR linked while the approval gate reads leaves no fact (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
+  const r = rig("advise", check ? passing : {}), task = card(r, { class: "review", reviewer: null });
+  r.board.update(task.id, "hub", "lifecycle", { sdlc: { ...r.board.get(task.id)!.sdlc!, redFirst } });
+  r.live.labels = ["bug"];
+  // `done()` gates the filing first, with three reads of its own.
+  r.live.skip = 5;
+  r.live.onRead = () => relink(r, task.id, 2);
+  await r.tasks.done("codex", task.id, "ready", { commit: A });
+  await settled(r);
+  expect(r.board.get(task.id)).toMatchObject({ state: "approved", sdlc: { pr: 2 } });
+  expect(facts(r, task.id)).toEqual([]);
+});
 
 test("a PR linked while the completion check runs leaves the card uncompleted, without a fact (#2693 AC3)", async () => {
   let id = 0;
@@ -322,9 +345,7 @@ for (const check of [false, true]) for (const mode of ["off", "advise"] as const
 for (const check of [false, true]) test(`a PR linked while the reviewed head is filed again leaves no second fact (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
   const { r, id } = await filed("advise", { ...(check ? passing : {}), arevReview: true });
   // Without an assigned reviewer no admission reads the card again after the head was verified.
-  const proof = { source: "local" as const, check: "bun test" };
-  r.board.update(id, "hub", "reviewer released", { reviewer: null, sdlc: { ...r.board.get(id)!.sdlc!, redFirst: { red: { ...proof, head: B, result: "failed" }, green: { ...proof, head: A, result: "passed" } } } });
-  // The gate's first two reads verify PR 1 at the reviewed head, and its next one is for the bug's red-first receipt.
+  r.board.update(id, "hub", "reviewer released", { reviewer: null, sdlc: { ...r.board.get(id)!.sdlc!, redFirst } });
   r.live.labels = ["bug"];
   r.live.skip = 2;
   r.live.onRead = () => relink(r, id, 2);

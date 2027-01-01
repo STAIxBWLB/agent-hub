@@ -11,6 +11,7 @@ covers: [task-board]
 tags: [agent-hub, dogfood]
 paths:
   - src/hub/checkpoint-resume.ts
+  - src/hub/filing-fact.ts
   - src/hub/ci-check-runs.ts
   - src/hub/review-decision.ts
   - src/hub/arev-command.ts
@@ -461,8 +462,8 @@ The read signals are completed Codex commands with a typed read action, paired C
 An accepted `done` of a card with a linked PR carries one `filing` fact: repository, PR, full head, filer and kind. The accepted `done` entry is its only writer, and a history entry is never rewritten, so planning again, a new owner, another PR or a later refused or check-failed completion leaves it unchanged. `done (checking)` carries none.
 
 - The head is the full commit the completion names, else the reviewed head a repeated filing was verified against, else the head the review admission or the approval gate read and matched with the card.
-- A named commit belongs to the PR the hub read at that commit, else to the PR the card was linked to, or the hub found at that commit, when the filing named it.
-- The repository, the PR and the head are bound together once the admission passes and are kept in memory while the completion check runs. Linking the card to another PR before the write changes none of them. What the filing could not name comes from the completion's own fresh read, and a PR read at another head does not count for a named commit.
+- The PR is the one the card was linked to when `hub_task_done` was called, or the one the hub found for the card then.
+- A card linked to another PR, or to its first PR, before the `done` is written leaves no fact, even if the link is changed back after the hub read the card. The implementer is then unknown until the card is filed again. The repository name is compared without case.
 - The filer is the peer that called `hub_task_done`. When the console user completes a card it is the owner the card has then, or the console user without one.
 - The kind is `evidence` for a test card without planned paths, else `change`.
 - Without a full head, a repository or a PR there is no fact. A private card never writes one. The fact stays out of the public task view.
