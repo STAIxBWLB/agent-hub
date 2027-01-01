@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isolated, isolatedRoot, observeProject, offlineDaemon, type Replay } from "./loop-stalls-background.ts";
 import type { StallEvent } from "./loop-stalls-2287.ts";
+import type { SpecsCheckReport } from "../../src/hub/specs.ts";
 
 /** This repository has 13 specs. The larger cell shows how the same check scales and crosses the stall floor on a fast host. */
 export const SPEC_CELLS = { "specs-small": 13, "specs-large": 52 } as const;
@@ -11,30 +12,40 @@ const FILES_PER_SPEC = 24, FILE_BYTES = 4096, LEASED_TASKS = 8;
 const SETTLE_MS = 1_200;
 type SpecCell = keyof typeof SPEC_CELLS;
 type Phase = "spec-check" | "lease-renewal";
-export type Drive = { label: string; wallMs: number; calls: number; spanMs: number[] };
+/** `fresh` holds, for each spec check of the drive, how many specs it read as fresh. A check that threw, or returned errors, counts as none. */
+export type Drive = { label: string; wallMs: number; calls: number; spanMs: number[]; fresh: number[] };
 type Cell = { drives: Drive[]; events: StallEvent[]; lost: number };
 
-/** What each drive must have done. A daemon that quietly skipped the check would otherwise report a fast, empty result. */
-export function missingControls(specs: number, cell: Cell & { freshSpecs: number }): string[] {
-  const calls = (label: string) => cell.drives.filter(row => row.label === label).map(row => row.calls);
-  const exactly = (label: string, rows: number, n: number) => {
-    const got = calls(label);
-    return got.length === rows && got.every(value => value === n) ? [] : [`${label}: ${got.join(",") || "none"}`];
-  };
-  return [...(cell.freshSpecs === specs ? [] : [`fresh specs: ${cell.freshSpecs}`]),
-    ...exactly("other-view-poll", 1, 0), ...exactly("roadmap-poll", 3, 1), ...exactly("roadmap-edit", 1, 1),
-    ...exactly("sweep-after-commit", 1, 1), ...exactly("sweep-unchanged", 1, 0)];
+/** Each drive of a spec cell in order, with the spec checks it must run. */
+const SPEC_DRIVES: [label: string, checks: number][] = [["other-view-poll", 0], ["roadmap-poll", 1], ["roadmap-poll", 1], ["roadmap-poll", 1],
+  ["roadmap-edit", 1], ["sweep-first", 1], ["sweep-after-commit", 1], ["sweep-unchanged", 0]];
+
+/** What each drive must have done. A daemon that quietly skipped or failed a check would otherwise report a fast, empty result. `shown` is the fresh count each roadmap poll put on the page. */
+export function missingControls(specs: number, cell: { drives: Drive[]; shown: number[] }): string[] {
+  const row = (label: string, checks: number, fresh: number[]) => `${label} ${checks} checks, fresh ${fresh.join(",") || "none"}`;
+  const missing: string[] = [];
+  for (let i = 0; i < Math.max(SPEC_DRIVES.length, cell.drives.length); i++) {
+    const want = SPEC_DRIVES[i], got = cell.drives[i];
+    const wanted = want ? row(want[0], want[1], Array<number>(want[1]).fill(specs)) : "no drive", seen = got ? row(got.label, got.calls, got.fresh) : "no drive";
+    if (wanted !== seen) missing.push(`drive ${i + 1}: expected ${wanted}; got ${seen}`);
+  }
+  const wanted = Array<number>(3).fill(specs).join(","), shown = cell.shown.join(",");
+  return shown === wanted ? missing : [...missing, `fresh specs on the page: expected ${wanted}; got ${shown || "none"}`];
 }
 
-type LeaseState = { state: unknown; renewed: number };
+/** One renewal: the profile the daemon reported after it, and how many leases were long before and after it. */
+export type LeasePass = { state: string; before: number; after: number };
 
-/** Six renewals must have run, and only the ones with a ready profile may have moved a lease. */
-export function missingLeaseControls(cell: { drives: Drive[]; before: LeaseState; ready: LeaseState; unavailable: LeaseState }): string[] {
-  const check = (label: string, got: LeaseState, ready: boolean, renewed: number) =>
-    (got.state === "ready") === ready && got.renewed === renewed ? [] : [`${label}: ${String(got.state)}, ${got.renewed} renewed`];
-  const calls = cell.drives.map(row => row.calls);
-  return [...(calls.length === 6 && calls.every(n => n === 1) ? [] : [`renewals: ${calls.join(",") || "none"}`]),
-    ...check("before", cell.before, true, 0), ...check("ready", cell.ready, true, LEASED_TASKS), ...check("unavailable", cell.unavailable, false, 0)];
+/** Three passes with a ready profile must each have moved every shortened lease. Three with an unavailable profile must have run and moved none. */
+export function missingLeaseControls(cell: { drives: Drive[]; passes: LeasePass[] }): string[] {
+  const row = (calls: number, pass: LeasePass) => `${calls} renewal, profile ${pass.state}, long leases ${pass.before} to ${pass.after}`;
+  const missing: string[] = [];
+  for (let i = 0; i < Math.max(6, cell.drives.length, cell.passes.length); i++) {
+    const wanted = i < 3 ? row(1, { state: "ready", before: 0, after: LEASED_TASKS }) : i < 6 ? row(1, { state: "unavailable", before: 0, after: 0 }) : "no pass";
+    const drive = cell.drives[i], pass = cell.passes[i], seen = drive && pass ? row(drive.calls, pass) : "no pass";
+    if (wanted !== seen) missing.push(`pass ${i + 1}: expected ${wanted}; got ${seen}`);
+  }
+  return missing;
 }
 
 /** Starts one offline daemon and times every run of `phase` in it. */
@@ -44,7 +55,7 @@ async function fixtureDaemon(replay: Replay, phase: Phase, cwd: string, stateDir
   const { ADAPTERS } = await import("../../src/adapters/registry.ts");
   const { ControlClient } = await import("../../src/hub/control-client.ts");
   const { options, config } = offlineDaemon(DEFAULT_CONFIG, ADAPTERS.map(d => d.kind));
-  const spans: number[] = [];
+  const spans: { ms: number; fresh: number }[] = [];
   let read: ReturnType<typeof observeProject> | undefined, sweep: (() => void) | undefined;
   const start = ControlWriteTelemetry.prototype.start;
   ControlWriteTelemetry.prototype.start = function () {
@@ -52,8 +63,12 @@ async function fixtureDaemon(replay: Replay, phase: Phase, cwd: string, stateDir
     const observe = this.observe.bind(this);
     this.observe = (name, guard, work, visible) => {
       const from = performance.now();
-      try { return observe(name, guard, work, visible); }
-      finally { if (name === phase) spans.push(performance.now() - from); }
+      let fresh = 0;
+      try {
+        const value = observe(name, guard, work, visible), report = value as Partial<SpecsCheckReport> | undefined;
+        if (name === "spec-check" && report?.errors === 0 && !report.truncated) fresh = report.freshness?.filter(spec => spec.state === "fresh").length ?? 0;
+        return value;
+      } finally { if (name === phase) spans.push({ ms: performance.now() - from, fresh }); }
     };
     start.call(this);
   };
@@ -73,7 +88,7 @@ async function fixtureDaemon(replay: Replay, phase: Phase, cwd: string, stateDir
     const wallMs = replay.round(performance.now() - began);
     await Bun.sleep(SETTLE_MS);
     const seen = spans.slice(first);
-    drives.push({ label, wallMs, calls: seen.length, spanMs: seen.map(ms => replay.round(ms)) });
+    drives.push({ label, wallMs, calls: seen.length, spanMs: seen.map(span => replay.round(span.ms)), fresh: seen.map(span => span.fresh) });
     return value;
   };
   return { person, drive, spans, sweep: () => { if (!sweep) throw new Error("sweep was not bound"); sweep(); },
@@ -115,19 +130,25 @@ async function specsChild(root: string, replay: Replay, specs: number) {
   board.close();
   const hub = await fixtureDaemon(replay, "spec-check", cwd, stateDir, false);
   try {
-    const poll = (view: string) => hub.person.request({ t: "ui_snapshot", after: 0, view });
-    await hub.drive("other-view-poll", () => poll("tasks"));
-    let freshSpecs = 0;
+    const poll = async (view: string) => {
+      const page = await hub.person.request({ t: "ui_snapshot", after: 0, view });
+      if (page.ok !== true || (page.roadmap !== undefined) !== (view === "roadmap")) throw new Error(`${view} poll did not return its own page; check dashboardSnapshot and the fixture`);
+      return page;
+    };
+    await hub.drive("other-view-poll", () => poll("board"));
+    const shown: number[] = [];
     for (let i = 0; i < 3; i++) {
       const page = await hub.drive("roadmap-poll", () => poll("roadmap"));
-      freshSpecs = page.roadmap?.milestones?.[0]?.rollup?.specs?.fresh ?? 0;
+      shown.push(page.roadmap?.milestones?.[0]?.rollup?.specs?.fresh ?? 0);
     }
     const edited = await hub.drive("roadmap-edit", () => hub.person.request({ t: "task", op: "hub_roadmap_edit", args: { op: "edit", id: milestone.id, revision, fields: { title: "Edited milestone" } } }));
-    if (edited.ok !== true) throw new Error("roadmap edit refused");
+    if (edited.ok !== true) throw new Error("roadmap edit refused; check the fixture's milestone and its revision");
+    // The first sweep fills the hub's cached answer, so the one after the commit shows that the repository key dropped it.
+    await hub.drive("sweep-first", () => hub.sweep());
     commit();
     await hub.drive("sweep-after-commit", () => hub.sweep());
     await hub.drive("sweep-unchanged", () => hub.sweep());
-    return { ...hub.result(), specs, filesPerSpec: FILES_PER_SPEC, freshSpecs };
+    return { ...hub.result(), specs, filesPerSpec: FILES_PER_SPEC, shown };
   } finally { await hub.stop(); }
 }
 
@@ -156,22 +177,30 @@ async function leaseChild(root: string, replay: Replay) {
   let hub: Awaited<ReturnType<typeof fixtureDaemon>>;
   try { hub = await fixtureDaemon(replay, "lease-renewal", cwd, stateDir, true); } finally { globalThis.setInterval = every; }
   try {
-    const startup = hub.spans.map(ms => replay.round(ms));
+    const startup = hub.spans.map(span => replay.round(span.ms));
     const renew = () => { for (const work of timers) work(); };
     const shorten = () => { for (const id of goals) store.take(id, "user", { ms: 60_000 }); };
-    const renewed = () => store.goals(key).filter(goal => goal.lease.until && Date.parse(goal.lease.until) - Date.now() > 3_600_000).length;
-    const state = async () => (await hub.person.request({ t: "status" })).status?.memoryProfile?.state as unknown;
-    shorten();
-    const before = { state: await state(), renewed: renewed() };
-    for (let i = 0; i < 3; i++) { shorten(); await hub.drive("renew-ready", renew); }
-    const ready = { state: await state(), renewed: renewed() };
-    shorten();
+    const long = () => store.goals(key).filter(goal => goal.lease.until && Date.parse(goal.lease.until) - Date.now() > 3_600_000).length;
+    const state = async () => {
+      const reply = await hub.person.request({ t: "status" });
+      return reply.ok === false || !reply.status ? "no status reply" : String(reply.status.memoryProfile?.state);
+    };
+    const passes: LeasePass[] = [];
+    const pass = async (label: string) => {
+      shorten();
+      const before = long();
+      await hub.drive(label, renew);
+      passes.push({ state: await state(), before, after: long() });
+    };
+    for (let i = 0; i < 3; i++) await pass("renew-ready");
     process.env.AMEM_HOME = join(root, "moved-memory");
-    for (let i = 0; i < 3; i++) await hub.drive("renew-unavailable", renew);
-    const unavailable = { state: await state(), renewed: renewed() };
-    return { ...hub.result(), tasks: LEASED_TASKS, startup, before, ready, unavailable };
+    for (let i = 0; i < 3; i++) await pass("renew-unavailable");
+    return { ...hub.result(), tasks: LEASED_TASKS, startup, passes };
   } finally { delete process.env.AMEM_HOME; await hub.stop(); store.close(); }
 }
+
+const missed = (label: string, missing: string[]) =>
+  `${label} missed a control, so its times are not reported: ${missing.join("; ")}. Inspect that caller in src/hub and the fixture in scripts/benchmarks/loop-stalls-roadmap.ts, then run --roadmap again.`;
 
 export async function runRoadmapCells(replay: Replay): Promise<number> {
   const cells: Record<string, unknown> = {}, events: StallEvent[] = [];
@@ -185,12 +214,12 @@ export async function runRoadmapCells(replay: Replay): Promise<number> {
   for (const [label, specs] of Object.entries(SPEC_CELLS)) {
     const cell = await isolated<Awaited<ReturnType<typeof specsChild>>>(replay, label, import.meta.path);
     const missing = missingControls(specs, cell);
-    if (missing.length) throw new Error(`${label} missed a control: ${missing.join("; ")}`);
+    if (missing.length) throw new Error(missed(label, missing));
     keep(label, cell);
   }
   const lease = await isolated<Awaited<ReturnType<typeof leaseChild>>>(replay, "leases", import.meta.path);
   const missingLease = missingLeaseControls(lease);
-  if (missingLease.length) throw new Error(`leases missed a control: ${missingLease.join("; ")}`);
+  if (missingLease.length) throw new Error(missed("leases", missingLease));
   keep("leases", lease);
   const coverage = { schema: replay.REPORT_SCHEMA, case: "roadmap", events, lostEvents };
   const check = replay.checkReport(coverage);
