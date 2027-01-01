@@ -7618,7 +7618,12 @@ export class Tasks {
     const recipients = headNotice ? [task.owner, conductor]
       : watch.phase === "approved" ? [task.reviewer, conductor] : watch.phase === "draft" ? [task.owner] : [task.owner, task.reviewer];
     const safeChecks = snapshot?.failedChecks?.filter(name => /^[a-z0-9 _().:/-]+$/i.test(name) && this.publicMetadataText(name));
-    const details = outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
+    // #2420: the owner of a hub-managed branch cannot use git, and the hub refuses a rebase of more than one commit; name the move it accepts for any branch. The base is
+    // origin's default branch whatever its name, and the merge is made in the local worktree because the hub reads that branch, not the remote one.
+    const managed = outcome === "conflicting" && task.owner ? this.d.taskWorktree?.describe(task.owner, task.id) : undefined;
+    const details = outcome === "conflicting" ? managed
+      ? `PR #${watch.pr} conflicts with its base branch; GitHub runs no CI on it; the hub manages ${managed.branch}, so the conductor or the person fetches origin and, in that branch's local worktree at ${watch.head.slice(0, 12)}, merges origin's default branch in one merge commit that changes only the conflicted files; then ${task.owner} calls hub_task_done again and the hub publishes it.`
+      : `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
       : outcome === "missing-run" ? `PR #${watch.pr} has no observed CI run for this head; check Actions and trigger CI for the current head.`
       : watch.phase === "approved" && outcome === "passed" ? `PR #${watch.pr} is merge ready; required checks passed and no review thread is unresolved.`
       : outcome === "failed" ? `PR #${watch.pr} failed ${safeChecks?.length ? safeChecks.join(", ") : "a required check"}.` : "";

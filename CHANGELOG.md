@@ -16,6 +16,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 
 - Choose **Read evidence** in the Guidance panel to see which task criteria still lack a current execution pass. The view shows review and execution results separately and hides private details (Refs #2509).
 
+- A hub-managed task branch that conflicts with main can now be unblocked by one merge commit of main on top of the recorded head. The hub accepts it only when nothing outside the conflicted files changed, and the conflict notice names that merge instead of a rebase. The check needs git 2.43 or newer (Refs #2420).
 - The daemon log names two more sources of loop delay, `background:spec-check` and `background:lease-renewal`. A synthetic replay shows that each time a person or peer opens the roadmap, edits it or reads its unplaced list, a full spec check runs on the daemon's loop. Renewing eight leases in a fresh memory store takes about 45 ms at most (Refs #2287).
 
 ## 0.75.0

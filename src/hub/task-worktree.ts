@@ -27,6 +27,15 @@ const PROBE_TIMEOUT_MS = 20_000;
 /** Repository configuration that would make a hub git call run a program, read through a helper or reach another remote. The #845 host path refuses the same keys. */
 const CONFIG_REFUSED = "^(include\\.path|includeif\\..*\\.path|extensions\\.partialclone|remote\\..*\\.promisor|filter\\..*\\.(clean|smudge|process)|diff\\..*\\.(command|textconv)|core\\.(sshcommand|gitproxy)|remote\\.origin\\.(vcs|proxy|receivepack|push|mirror)|push\\.pushoption|credential\\..*|core\\.askpass|url\\..*\\.(insteadof|pushinsteadof)|remote\\..*\\.uploadpack|remote\\..*\\.pushurl)$";
 
+interface RawChange { mode: string; path: string }
+const RAW_DIFF = ["-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"];
+/** The new mode and path of every entry in a `diff-tree --raw -z` answer; undefined when one cannot be read. */
+function rawChanges(stdout: string): RawChange[] | undefined {
+  const parts = stdout.split("\0").filter(Boolean), changed: RawChange[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) { const meta = /^:(\d{6}) (\d{6}) /.exec(parts[i]!); if (!meta) return undefined; changed.push({ mode: meta[2]!, path: parts[i + 1]! }); }
+  return changed;
+}
+
 // used-by: test/task-worktree.test.ts
 export const taskWorktreePath = (root: string, peer: PeerId, task: number): string => join(root, ".worktrees", `${peer}-${task}`);
 // used-by: test/task-worktree.test.ts
@@ -308,14 +317,78 @@ export class TaskWorktrees implements TaskWorktreePort {
   private async rebasedOntoDefault(tip: string, ids: TaskLogIds): Promise<boolean> {
     const parent = this.git(["rev-parse", "--verify", "--quiet", `${tip}^`]).stdout.trim();
     if (!SHA.test(parent)) return false;
+    const defaultTip = await this.originDefaultTip(ids);
+    return defaultTip !== undefined && this.git(["merge-base", "--is-ancestor", parent, defaultTip]).status === 0;
+  }
+
+  /** The commit origin's default branch is at, read from origin itself. Undefined when the read fails or the remote names no default branch. */
+  private async originDefaultTip(ids: TaskLogIds): Promise<string | undefined> {
     const run = await this.gitAsync(["ls-remote", "--symref", "origin", "HEAD"], this.root, this.probeBound(), {}, true);
-    if (run.status !== 0) { this.logged("probe", run, ids); return false; }
+    if (run.status !== 0) { this.logged("probe", run, ids); return undefined; }
     const lines = run.stdout.split("\n").map(line => line.trim()).filter(Boolean);
     // `git ls-remote --symref origin HEAD` answers `ref: refs/heads/<default> HEAD` and then that branch's commit; a remote that names no default branch answers neither.
     const named = lines.some(line => /^ref:\s+refs\/heads\/\S+\s+HEAD$/.test(line));
     const defaultTip = lines.find(line => /^[0-9a-f]{40}\s+HEAD$/.test(line))?.split(/\s+/)[0] ?? "";
-    if (!named || !SHA.test(defaultTip)) return false;
-    return this.git(["merge-base", "--is-ancestor", parent, defaultTip]).status === 0;
+    return named && SHA.test(defaultTip) ? defaultTip : undefined;
+  }
+
+  /**
+   * #2420: undefined when `tip` was read and is not a two-parent merge on top of the recorded commit, so the caller's other rules decide it. Otherwise whether it
+   * is the merge of origin's default branch that only resolved conflicts: `problem` names the check that failed (one that cannot be made has failed), `next` what to do about it.
+   * Git repeats the merge in an empty repository under the hub's state dir that only borrows the project's objects, with the attributes the default branch
+   * published: a merge driver, `info/attributes`, grafts or an uncommitted `.gitattributes` a peer could have left in the project never apply.
+   * ponytail: the limit is per file, not per hunk, so a conflicted file may carry any content; comparing hunks with the merge's own is the upgrade path.
+   */
+  private async conflictMerge(tip: string, recorded: string, path: string, ids: TaskLogIds): Promise<{ problem?: string; next?: string } | undefined> {
+    const retry = "Call hub_task_done again, and tell the conductor if it repeats";
+    const unread = { problem: "the hub could not read that commit's parents", next: retry };
+    const common = this.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (common.status !== 0 || !common.stdout.trim()) return unread;
+    const objects = join(common.stdout.trim(), "objects");
+    const scratch = join(dirname(this.o.stateFile), `task-merge-${randomUUID()}`);
+    const own: Record<string, string> = { GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(objects), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1" };
+    const run = (args: string[]) => this.gitAsync(["-c", "core.attributesFile=/dev/null", ...args], scratch, GIT_TIMEOUT_MS, own);
+    try {
+      mkdirSync(scratch, { mode: 0o700 });
+      if ((await run(["init", "-q", "--bare", "--template="])).status !== 0) return unread;
+      const parents = await run(["rev-list", "--parents", "-n", "1", tip]), [self, first, second, ...more] = parents.stdout.trim().split(" ");
+      if (parents.status !== 0 || self !== tip) return unread;
+      if (first !== recorded || !second || more.length) return undefined;
+      const config = this.configProblem(path);
+      if (config) return { problem: config };
+      // Before the move is recorded, never only at the push: a tip accepted against another repository's default branch would be pushed once the URL is corrected.
+      if (this.originAllowed(this.root) !== true) return { problem: "origin could not be confirmed as this project's GitHub repository", next: "Ask the person to check the origin URL, then call hub_task_done again" };
+      const defaultTip = await this.originDefaultTip(ids);
+      if (!defaultTip) return { problem: "origin's default branch could not be read", next: retry };
+      const ancestry = (await run(["merge-base", "--is-ancestor", second, defaultTip])).status;
+      if (ancestry === 1) return { problem: "its second parent is not on origin's default branch" };
+      if (ancestry !== 0) return { problem: "its second parent could not be compared with origin's default branch", next: "Ask the conductor to run git fetch origin in the project, then call hub_task_done again" };
+      // --attr-source came with 2.41, but until 2.43 a merge that reads attributes through it crashes (git commit e95bafc52f).
+      const [, major, minor] = (/^git version (\d+)\.(\d+)/.exec((await run(["version"])).stdout) ?? []).map(Number);
+      if (!(major! > 2 || major === 2 && minor! >= 43)) return { problem: "repeating the merge needs git 2.43 or newer, and the hub's git is older or did not name its version", next: "Ask the person to install git 2.43 or newer for the hub, then call hub_task_done again" };
+      const merged = await run([`--attr-source=${second}`, "merge-tree", "--write-tree", "-z", "--no-messages", first, second]);
+      // `<mode> <object> <stage>\t<path>`, one entry per side of each conflict.
+      const [tree, ...entries] = merged.stdout.split("\0").filter(Boolean), sides = entries.map(entry => /^(\d{6}) [0-9a-f]+ [123]\t([^]+)$/.exec(entry)).map(side => side && { mode: side[1]!, path: side[2]! });
+      if (merged.status !== 0 && merged.status !== 1 || !tree || !SHA.test(tree) || !sides.every(side => side !== null)) return { problem: "git merge-tree could not repeat the merge", next: retry };
+      const conflicted = new Set(sides.map(side => side.path));
+      const raw = await run(["diff-tree", ...RAW_DIFF, tree, `${tip}^{tree}`]), changed = raw.status === 0 ? rawChanges(raw.stdout) : undefined;
+      if (!changed) return { problem: "what it changes beyond git's own merge could not be listed", next: retry };
+      const named = (list: { path: string }[]) => list.slice(0, 3).map(c => shown(c.path, 60)).join(", ");
+      const extra = changed.filter(c => !conflicted.has(c.path));
+      if (extra.length) return { problem: `it changes ${extra.length} path${extra.length === 1 ? "" : "s"} that did not conflict (${named(extra)})` };
+      // Every conflicted file counts, not only the changed ones: git's own tree already holds one side of a binary conflict, so choosing that side changes nothing.
+      if (conflicted.size > MAX_PATHS) return { problem: `it resolves ${conflicted.size} conflicted files, more than the ${MAX_PATHS} the hub accepts for a sandboxed peer`, next: "Split the work into smaller tasks, or ask the conductor to reassign it" };
+      const refused = [...new Map(this.refusedPaths(path, [...changed, ...sides]).map(c => [c.path, c])).values()];
+      if (refused.length) return { problem: `it resolves ${refused.length} path${refused.length === 1 ? "" : "s"} the hub will not commit (${named(refused)})`, next: "Ask the conductor to reassign the task to a peer that commits its own work" };
+      return {};
+    } catch { return { problem: "the hub could not inspect that commit", next: retry }; }
+    finally { rmSync(scratch, { recursive: true, force: true }); }
+  }
+
+  /** The same path policy a person's grant uses: the denylist, the agent and hub write names, and (when the policy is on) the instruction files. Submodules too. */
+  private refusedPaths(path: string, changed: RawChange[]): RawChange[] {
+    const deny = this.o.deny(), protect = this.o.protectInstructions();
+    return changed.filter(c => c.mode === "160000" || isDenied(c.path, deny) || !grantablePath(path, join(path, c.path), c.path, protect));
   }
 
   /** One log line per failed step: the peer and task ids, the step, the exit status and that step's fixed category. Never the command's stderr, never a peer's text. */
@@ -419,11 +492,15 @@ export class TaskWorktrees implements TaskWorktreePort {
       // recorded (`git patch-id --stable`, each against its own parent) and its base must already be on origin's default branch, which is the
       // rebase-onto-main that resolved a conflict outside the change; the patch-id reads one commit, so the ancestry check is what refuses a
       // commit a peer inserted below the tip. Anything else is refused with both checks named, exactly as every move was before this change.
-      const same = tip !== undefined && entry.head !== undefined && await this.samePatch(entry.head, tip);
+      // #2420: the other move is one merge of that default branch on top of the recorded commit which changed only the files git reports as conflicted.
+      const merge = tip !== undefined && entry.head !== undefined ? await this.conflictMerge(tip, entry.head, path, { peer, task }) : undefined;
+      if (merge?.problem) return fail(`${branch} is at ${tip?.slice(0, 12)}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}), and the hub did not accept the move: ${merge.problem}. Nothing was committed or pushed. ${merge.next ?? "Only a merge of origin's default branch that changes nothing but the files git reports as conflicted is accepted; have the merge redone that way, then call hub_task_done again"}`);
+      const same = merge !== undefined || tip !== undefined && entry.head !== undefined && await this.samePatch(entry.head, tip);
       if (!same || tip === undefined) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}), and the git patch-id comparison of the two commits' ranges does not match; the peer must not move the branch with a different patch. The hub will not commit or push it. Decline the task so the hub clears it`);
-      if (!await this.rebasedOntoDefault(tip, { peer, task })) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}): its patch matches the hub's commit, but the rebased base must be on the default branch, and its parent is not on origin's default branch. Rebase ${branch} onto that branch and call hub_task_done again; any other move is refused`);
+      if (!merge && !await this.rebasedOntoDefault(tip, { peer, task })) return fail(`${branch} is at ${tip?.slice(0, 12) ?? "nothing"}, not at the commit the hub recorded (${expectedTip.slice(0, 12)}): its patch matches the hub's commit, but the rebased base must be on the default branch, and its parent is not on origin's default branch. Rebase ${branch} onto that branch and call hub_task_done again; any other move is refused`);
+      if (!current()) return fail("task authority changed before the worktree commit");
       try { this.mutate(current => { current[this.key(peer, task)] = { ...(current[this.key(peer, task)] ?? entry), head: tip! }; }); }
-      catch { return fail("the branch moved with the same patch, but the hub could not record the new tip; call hub_task_done again"); }
+      catch { return fail("the move of the branch was accepted, but the hub could not record the new tip; call hub_task_done again"); }
       expected = tip!;
     }
     const problem = this.configProblem(path);
@@ -441,18 +518,17 @@ export class TaskWorktrees implements TaskWorktreePort {
       }
       const written = this.git(["write-tree"], path, GIT_TIMEOUT_MS, own), tree = written.stdout.trim();
       if (written.status !== 0 || !SHA.test(tree)) return fail("the staged tree could not be written");
-      const raw = this.git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", expected, tree], path);
+      const raw = this.git(["diff-tree", ...RAW_DIFF, expected, tree], path);
       if (raw.status !== 0) return fail("the staged change could not be listed");
-      const parts = raw.stdout.split("\0").filter(Boolean), changed: { mode: string; path: string }[] = [];
-      for (let i = 0; i + 1 < parts.length; i += 2) { const meta = /^:(\d{6}) (\d{6}) /.exec(parts[i]!); if (!meta) return fail("the staged change has an unreadable entry"); changed.push({ mode: meta[2]!, path: parts[i + 1]! }); }
+      const changed = rawChanges(raw.stdout);
+      if (!changed) return fail("the staged change has an unreadable entry");
       if (!current()) return fail("task authority changed before the worktree commit");
       // Nothing new since the hub's own commit: this is a retry after a failed push, so push the commit it already made.
       if (!changed.length && entry.head) return this.push(path, branch, expected, { peer, task }, current);
       if (!changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
       if (changed.length > MAX_PATHS) return fail(`${changed.length} paths changed, more than the ${MAX_PATHS} the hub commits for a sandboxed peer; split the work into smaller tasks`);
-      // 3. The same path policy a person's grant uses: the denylist, the agent and hub write names, and (when the policy is on) the instruction files.
-      const deny = this.o.deny(), protect = this.o.protectInstructions();
-      const refused = changed.filter(c => c.mode === "160000" || isDenied(c.path, deny) || !grantablePath(path, join(path, c.path), c.path, protect));
+      // 3. The path policy.
+      const refused = this.refusedPaths(path, changed);
       if (refused.length) return fail(`the hub will not commit ${refused.length} changed path${refused.length === 1 ? "" : "s"} (${refused.slice(0, 3).map(c => shown(c.path, 60)).join(", ")}): a secret, a git or hub or agent configuration name, a protected instruction file or a submodule. Revert ${refused.length === 1 ? "it" : "them"} in the worktree and call hub_task_done again`);
       this.o.beforeCommit?.();
       if (!current()) return fail("task authority changed before the worktree commit");
@@ -474,13 +550,17 @@ export class TaskWorktrees implements TaskWorktreePort {
     } finally { rmSync(index, { force: true }); }
   }
 
+  /** Whether every URL origin reads from and pushes to is this project's repository; undefined when the hub knows no GitHub repository for it. */
+  private originAllowed(path: string): boolean | undefined {
+    return this.o.pushAllowed?.([["--push"], []].flatMap(kind => this.git(["remote", "get-url", ...kind, "--all", "origin"], path).stdout.trim().split("\n")).filter(Boolean));
+  }
+
   /** 5. One explicit refspec for this branch, only to an origin that is this project's repository. */
   private async push(path: string, branch: string, commit: string, ids: TaskLogIds, current: () => boolean): Promise<TaskWorktreeCommit> {
     const fail = (reason: string, sha?: string): TaskWorktreeCommit => ({ ok: false, reason, ...(sha ? { commit: sha } : {}), uncertain: true });
     if (!current()) return fail("task authority changed after the worktree commit; the commit was kept", commit);
     if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`);
-    const urls = [...this.git(["remote", "get-url", "--push", "--all", "origin"], path).stdout.trim().split("\n"), ...this.git(["remote", "get-url", "--all", "origin"], path).stdout.trim().split("\n")].filter(Boolean);
-    const verdict = this.o.pushAllowed?.(urls);
+    const verdict = this.originAllowed(path);
     // No GitHub origin was configured when the hub started (a local repository, or another host): the commit is the result, and `hub_task_done` carries it without a push.
     // An origin that is not this project's repository (changed since startup, or two URLs that disagree) is refused with the commit kept.
     if (verdict === undefined) return { ok: true, commit, branch, pushed: false, note: "the project has no GitHub origin the hub trusts, so the branch was committed but not pushed" };

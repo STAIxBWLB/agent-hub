@@ -133,6 +133,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   a passing gate and an approving record. With `github_review = "arev"`, that
   record satisfies the GitHub approval requirement for the same PR, head and
   merge base. Check `ahub sdlc status <id>` before the hub verdict.
+  When a hub-managed branch conflicts with the default branch, follow the
+  [conflict procedure](docs/operations.md#a-conflict-on-a-hub-managed-branch-2420).
   If the gate names only verified
   blockers carried from earlier heads of the same PR, the approved record
   stays in review without another rejection. Once those findings are

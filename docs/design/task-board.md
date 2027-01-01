@@ -185,6 +185,19 @@ head is reused. Owner, session, capability, privacy and recovery authority are
 rechecked across the awaited work, and a lost authority never starts a check.
 Peers without a hub-managed worktree retain their existing check path.
 
+When a hub-managed branch conflicts with the default branch, the hub accepts one
+merge commit that someone with git access adds (#2420). It has exactly two
+parents: the head the hub recorded and a commit on origin's default branch, where
+origin is confirmed as the project's GitHub repository before the move is recorded.
+It may differ from git's own merge of those two only in files that merge reports as
+conflicted, and every conflicted file passes the path policy of a hub commit, even
+when its resolution equals one side. Git repeats the
+merge outside the project's repository settings and with the default branch's
+published attributes, so task content cannot widen the conflicted set; a git older
+than 2.43 cannot, and the move is refused. The limit is per file, not per hunk. A
+check the hub cannot make refuses the move and says what to do. The conflict
+notice for such a branch names this merge instead of a rebase.
+
 On a public managed-worktree completion pushed to the trusted GitHub origin
 (#1549 T2), the hub finds one open same-repository PR at the exact pushed head,
 or creates it as a draft and makes it ready. It rechecks owner, session, task

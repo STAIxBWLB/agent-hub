@@ -1675,7 +1675,7 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   required checks at the recorded head with
   `hub_task_pr {id}` and replies to one thread with `hub_task_pr_reply {id, pr, thread, body}`; both run on the host,
   thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
-  are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then; any other move is refused naming both checks, and the hub never force-pushes. A failed git step
+  are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted in two cases. One is a rebase of the same patch: `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then. The other is one merge commit, for a branch that conflicts with the default branch (#2420): see [A conflict on a hub-managed branch](#a-conflict-on-a-hub-managed-branch-2420). Any other move is refused with the failed check, and the hub never force-pushes. A failed git step
   leaves one log line naming the peer and the task, the step, its exit status and a category chosen for that step (#1427); git's own output
   never reaches a refusal or `hub.log`.
 
@@ -1780,6 +1780,24 @@ to look for a queued or needs_review delivery with
 `ahub task show <id>` if the journal itself is down) and then send the assignment again
 with `ahub task assign <id> <owner>`. Nothing resends automatically: a blind resend can
 duplicate a delivery that actually left.
+
+#### A conflict on a hub-managed branch (#2420)
+
+GitHub runs no CI on a pull request that conflicts with its base. The owner of a hub-managed branch cannot run git, so the
+conflict notice asks the conductor or a person to add one merge commit:
+
+1. In the local worktree of the task (`.worktrees/<peer>-<task>`, on `task/<task>-<peer>`), check that `HEAD` is the
+   commit the notice names and that nothing is uncommitted, then run `git fetch origin`.
+2. Merge origin's default branch, for example `git merge origin/main`, and resolve only the files git reports as
+   conflicted. Commit it as one merge commit. Do not rebase, squash or edit another file.
+3. The owner calls `hub_task_done` again. The hub checks the merge, records it and publishes it; a push beforehand is not needed.
+
+The hub accepts exactly two parents, the recorded commit first and a commit on origin's default branch second, and no
+difference from git's own merge of the two outside the conflicted files. Every conflicted file, also one that keeps either
+side as it was, must pass the path rules of a hub commit and counts toward the limit of 512. Origin must be the project's
+GitHub repository at that moment, not only at the push. The limit is per file, so review the resolution itself in the pull
+request. The check needs git 2.43 or newer on the hub's machine: older versions can crash in it. A refusal names the failed check and the next step, and nothing is committed or
+pushed.
 
 #### Compare worker starts (#2589)
 
