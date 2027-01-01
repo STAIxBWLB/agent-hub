@@ -24,6 +24,8 @@ export interface SpecsStatusRunner {
   status(request: SpecStatusRequest, bind: SpecStatusBinding): Promise<Outcome<SpecStatusReply>>;
   /** #2674: the state each named spec had at the exposure (ids in the recorded form of specs-telemetry). Waiting and measuring share one timeout. */
   freshness(request: Omit<SpecStatusRequest, "root"> & { exposure: SpecExposure; ids: readonly string[] }, bind: SpecStatusBinding): Promise<Outcome<SpecFreshnessStates>>;
+  /** False while a freshness request would be answered `busy` or `stopping`, so its caller need not read the exposure. */
+  acceptsFreshness(): boolean;
   stop(): Promise<void>;
 }
 
@@ -168,7 +170,8 @@ export function startSpecsStatusWorker(options: SpecsStatusWorkerOptions = {}): 
 
   return {
     status: (request, bind) => enqueue({ request, bind, read: readStatusReply }),
-    freshness: ({ ids, exposure, ...request }, bind) => enqueue({ request: { ...request, root: exposure.root }, bind, freshness: { ids: [...ids], exposure }, read: reply => readFreshnessReply(reply, ids.length) }),
+    freshness: ({ ids, exposure, ...request }, bind) => enqueue({ request: { ...request, root: exposure.root }, bind, freshness: { ids: [...ids], exposure: { ...exposure, specs: exposure.specs.filter(spec => ids.includes(spec.id)) } }, read: reply => readFreshnessReply(reply, ids.length) }),
+    acceptsFreshness: () => !stopping && !(running && queued),
     stop() {
       if (stopWork) return stopWork;
       stopping = true;
@@ -227,7 +230,9 @@ function readFreshnessReply(reply: Record<string, unknown>, count: number): Spec
 function isFreshnessRequest(value: SpecsStatusWorkerData["freshness"], root: string): boolean {
   const ids = value?.ids, exposure = value?.exposure;
   return Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_SPECS && ids.every(id => typeof id === "string" && id)
-    && exposure?.root === root && Number.isFinite(exposure.at) && [exposure.head, exposure.index, exposure.untracked].every(part => typeof part === "string" && part);
+    && exposure?.root === root && Number.isFinite(exposure.at) && [exposure.head, exposure.index, exposure.shallow, exposure.untracked].every(part => typeof part === "string" && part)
+    && Array.isArray(exposure.specs) && new Set(exposure.specs.map(spec => spec?.id)).size === exposure.specs.length
+    && exposure.specs.every(spec => ids.includes(spec?.id) && typeof spec.path === "string" && spec.path);
 }
 
 function isCount(value: unknown): value is number { return typeof value === "number" && Number.isSafeInteger(value) && value >= 0; }

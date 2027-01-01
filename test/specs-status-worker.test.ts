@@ -47,9 +47,15 @@ function release(gate: Int32Array): void {
   Atomics.store(gate, 1, 1); Atomics.notify(gate, 1);
 }
 
-/** What a notice hands over, dated `at`. The default is ahead of the clock, so files the fixture has just written count as untouched. */
-function exposed(root: string, config: SpecsConfig, at = Date.now() + 60_000): SpecExposure {
-  return { ...new SpecTaskInspector(root, () => config).notice(["src/bus.ts"])!.exposure!()!, at };
+/** What a notice of `paths` hands over, dated `at`. The default is ahead of the clock, so files the fixture has just written count as untouched. */
+function exposed(root: string, config: SpecsConfig, at = Date.now() + 60_000, paths = ["src/bus.ts"]): SpecExposure {
+  return { ...new SpecTaskInspector(root, () => config).notice(paths)!.exposure!()!, at };
+}
+
+/** A design spec named `file` that covers `path`. */
+function design(root: string, file: string, id: string, path: string, stamp?: string): void {
+  writeFileSync(join(root, "docs", "design", `${file}.md`),
+    ["---", `id: ${id}`, "type: module", `title: ${file}`, `paths: ['${path}']`, ...(stamp ? [`verified-against: ${stamp}`] : []), "---", "", "Design.", ""].join("\n"));
 }
 
 test("one worker read matches the inspector it stands in for", async () => {
@@ -216,7 +222,7 @@ test("#2674 a file that only the measurement saw withholds the state it made sta
   git("add", "-A"); git("commit", "-qm", "sources");
   writeFileSync(join(root, "docs", "design", "scripts.md"), ["---", "id: scripts", "type: module", "title: Scripts", "paths: ['src/**/*.js']", `verified-against: ${git("rev-parse", "HEAD")}`, "---", "", "Design.", ""].join("\n"));
   git("add", "-A"); git("commit", "-qm", "stamp");
-  const config = parseSpecsConfig({ enabled: true }), exposure = exposed(root, config);
+  const config = parseSpecsConfig({ enabled: true }), scripts = () => exposed(root, config, undefined, ["src/ui/temp.js"]), exposure = scripts();
   // The inspector reads its config once per step: the file is there for the measurement and gone for the comparison after it.
   const measure = (steps: (() => void)[]) => new SpecTaskInspector(root, () => { steps.shift()?.(); return config; }).freshnessAt(exposure, ["scripts"]);
   expect(measure([])).toEqual(["fresh"]);
@@ -224,7 +230,7 @@ test("#2674 a file that only the measurement saw withholds the state it made sta
   expect(measure([])).toEqual(["fresh"]);
   // One that stays is measured, in a directory Git does not know either.
   mkdirSync(join(root, "src", "new dir")); writeFileSync(join(root, "src", "new dir", "한글.js"), "\n");
-  expect(new SpecTaskInspector(root, () => config).freshnessAt(exposed(root, config), ["scripts"])).toEqual(["stale"]);
+  expect(new SpecTaskInspector(root, () => config).freshnessAt(scripts(), ["scripts"])).toEqual(["stale"]);
 }, 20_000);
 
 test("#2674 a file list cut at the output bound measures nothing for its spec", () => {
@@ -234,16 +240,20 @@ test("#2674 a file list cut at the output bound measures nothing for its spec", 
   const input = Array.from({ length: count }, (_, index) => `100644 ${blob} 0\t${name(index)}\n`).join("");
   expect(hubGitSync(["-C", root, "update-index", "--index-info"], { input, encoding: "utf8", timeout: 20_000 }).status).toBe(0);
   writeFileSync(join(root, "docs", "design", "huge.md"), ["---", "id: huge", "type: module", "title: Huge", "paths: ['src/huge/**']", "---", "", "Design.", ""].join("\n"));
-  const config = parseSpecsConfig({ enabled: true }), exposure = exposed(root, config);
+  const config = parseSpecsConfig({ enabled: true }), exposure = exposed(root, config, undefined, ["src/bus.ts", "src/huge/one.ts"]);
+  expect(exposure.specs.map(spec => spec.id)).toEqual(["bus", "huge"]);
   expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus", "huge"])).toEqual(["unverified", null]);
 }, 30_000);
 
 test("#2674 a waiting freshness read gives its place to a status request and never displaces one", async () => {
   const { root } = repo(), { gate, runner } = gated(), current = { current: () => true };
   const request = { root, config: parseSpecsConfig({ enabled: true }), generation: 1 }, measure = { ...request, exposure: exposed(root, request.config), ids: ["bus"] };
+  expect(runner.acceptsFreshness()).toBe(true);
   const first = runner.freshness(measure, current);
   await entered(gate, 1);
+  expect(runner.acceptsFreshness()).toBe(true);
   const waiting = runner.freshness(measure, current);
+  expect(runner.acceptsFreshness()).toBe(false);
   expect(await runner.freshness(measure, current)).toEqual({ ok: false, reason: "busy" });
   const status = runner.status(request, current);
   expect(await waiting).toEqual({ ok: false, reason: "busy" });
@@ -275,6 +285,7 @@ test("#2674 stopping answers a running and a waiting freshness read, and a chang
   await entered(gate, 1);
   const waiting = runner.freshness(measure, { current: () => true });
   await runner.stop();
+  expect(runner.acceptsFreshness()).toBe(false);
   expect(await Promise.all([running, waiting])).toEqual([{ ok: false, reason: "stopping" }, { ok: false, reason: "stopping" }]);
   expect(gate[0]).toBe(1);
 }, 20_000);
@@ -297,6 +308,43 @@ test("#2674 a notice hands over the checkout it read, dated early enough to coun
   expect(exposure.at).toBeLessThanOrEqual(Date.now() - 2_000);
 });
 
+test("#2674 a linked worktree reads the shallow boundary of the repository it shares", () => {
+  const { root, git } = repo(), linked = join(root, ".worktrees", "linked"), config = parseSpecsConfig({ enabled: true });
+  git("worktree", "add", "-q", "--detach", linked);
+  expect(exposed(linked, config).shallow).toBe("absent");
+  writeFileSync(join(root, ".git", "shallow"), `${git("rev-parse", "HEAD")}\n`);
+  expect(exposed(linked, config).shallow).toBe(exposed(root, config).shallow);
+  expect(exposed(linked, config).shallow).not.toBe("absent");
+});
+
+for (const [change, before, after, bound, expected] of [
+  ["nothing moved", "other", "other", ["bus"], ["unverified"]],
+  ["the id moved to another spec's file", "other", "swap", ["bus"], [null]],
+  ["another spec took the id as well", "other", "bus", ["bus"], [null]],
+  ["another spec had the id and gave it up", "bus", "other", [], [null]],
+] as [string, string, string, string[], (string | null)[]][])
+  // `at` is ahead of the clock here, so the file times withhold nothing and only the file behind the id is tested.
+  test(`#2674 a state belongs to the file its id named at the notice: ${change}`, () => {
+    const { root, git } = repo(), config = parseSpecsConfig({ enabled: true });
+    design(root, "bus", "bus", "src/bus.ts"); design(root, "other", before, "src/elsewhere.ts", git("rev-parse", "HEAD"));
+    git("add", "-A"); git("commit", "-qm", "two specs");
+    const exposure = exposed(root, config);
+    expect(exposure.specs).toEqual(bound.map(id => ({ id, path: "docs/design/bus.md" })));
+    if (after === "swap") design(root, "bus", "moved", "src/bus.ts");
+    design(root, "other", after === "swap" ? "bus" : after, "src/elsewhere.ts", git("rev-parse", "HEAD~1"));
+    expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus"]) as unknown[]).toEqual(expected);
+  });
+
+test("#2674 a notice that could not read every spec names no file for an id", () => {
+  const { root } = repo(), config = parseSpecsConfig({ enabled: true }), long = join(root, "docs", "design", "long.md");
+  writeFileSync(long, `---\nid: long\ntype: module\ntitle: ${"x".repeat(9 * 1024)}\n---\n`);
+  const exposure = exposed(root, config);
+  expect(exposure.specs).toEqual([]);
+  expect(new SpecTaskInspector(root, () => config).freshnessAt(exposure, ["bus"])).toEqual([null]);
+  rmSync(long);
+  expect(exposed(root, config).specs).toEqual([{ id: "bus", path: "docs/design/bus.md" }]);
+});
+
 type Fixture = ReturnType<typeof repo> & { path: (...parts: string[]) => string };
 for (const [change, apply, expected] of [
   ["nothing", () => {}, ["stale", "unverified"]],
@@ -317,6 +365,7 @@ for (const [change, apply, expected] of [
     writeFileSync(file, readFileSync(file, "utf8").replace("title: Bus", `title: Bus\nverified-against: ${git("rev-parse", "HEAD")}`));
   }, ["stale", null]],
   ["the index", ({ git }) => { git("rm", "-q", "--cached", "src/lib/one.ts"); }, [null, null]],
+  ["the shallow boundary", ({ git, path }) => writeFileSync(path(".git", "shallow"), `${git("rev-parse", "HEAD")}\n`), [null, null]],
   ["the commit", ({ git }) => { git("commit", "-q", "--allow-empty", "-m", "next"); }, [null, null]],
 ] as [string, (f: Fixture) => void, (string | null)[]][])
   test(`#2674 a state is kept only while its inputs are those of the notice: ${change}`, async () => {
@@ -345,8 +394,20 @@ test("#2674 a spec over the engine's bound on covered files is unknown, not unme
   const head = git("rev-parse", "HEAD");
   writeFileSync(join(root, "docs", "design", "many.md"), ["---", "id: many", "type: module", "title: Many", "paths: ['src/many/**']", `verified-against: ${head}`, "---", "", "Design.", ""].join("\n"));
   git("add", "-A"); git("commit", "-qm", "stamp");
-  const measure = async () => runner.freshness({ exposure: exposed(root, config), config, generation: 1, ids: ["many"] }, { current: () => true });
+  const measure = async () => runner.freshness({ exposure: exposed(root, config, undefined, ["src/many/0.ts"]), config, generation: 1, ids: ["many"] }, { current: () => true });
   expect(await measure()).toEqual({ ok: true, reply: ["fresh"] });
   writeFileSync(join(root, "src", "many", "4096.ts"), ""); git("add", "-A"); git("commit", "-qm", "one more");
   expect(await measure()).toEqual({ ok: true, reply: ["unknown"] });
+}, 60_000);
+
+test("#2674 one check keeps a bounded number of untracked covered files, each counted once over all specs", async () => {
+  const { root, git } = repo(), config = parseSpecsConfig({ enabled: true }), stamp = git("rev-parse", "HEAD");
+  design(root, "many", "many", "src/many/**", stamp); design(root, "most", "most", "src/many/**", stamp);
+  git("add", "-A"); git("commit", "-qm", "two specs over one directory");
+  mkdirSync(join(root, "src", "many"));
+  for (let index = 0; index < 4_096; index++) writeFileSync(join(root, "src", "many", `${index}.ts`), "");
+  const measure = () => new SpecTaskInspector(root, () => config).freshnessAt(exposed(root, config, undefined, ["src/bus.ts", "src/many/0.ts"]), ["bus", "many", "most"]);
+  expect(measure()).toEqual(["unverified", "stale", "stale"]);
+  writeFileSync(join(root, "src", "many", "4096.ts"), "");
+  expect(measure()).toEqual([null, null, null]);
 }, 60_000);

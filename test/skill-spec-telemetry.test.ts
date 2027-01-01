@@ -326,17 +326,17 @@ type Freshness = Awaited<ReturnType<import("../src/hub/specs-status-worker.ts").
 
 /** The accept dispatcher with a runner the test answers by hand. */
 function measured(held?: () => boolean) {
-  const f = observation(held), exposure = { root: f.dir, at: 1, head: "head", index: "index", untracked: "untracked" };
+  const f = observation(held), exposure = { root: f.dir, at: 1, head: "head", index: "index", shallow: "absent", untracked: "untracked", specs: [] };
   const asked: { exposure: unknown; ids: readonly string[]; answer: (outcome: Freshness) => Promise<void> }[] = [], logs: string[] = [];
   const scope = Object.assign(f, { stopping: false, configRevision: 1, config: { specs: DEFAULT_SPECS_CONFIG }, log: (line: string) => { logs.push(line); },
-    specsStatus: { freshness: ({ exposure, ids }: { exposure: unknown; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
+    specsStatus: { acceptsFreshness: () => room.free, freshness: ({ exposure, ids }: { exposure: unknown; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
       asked.push({ exposure, ids, answer: async outcome => { resolve(outcome); await Bun.sleep(0); } });
     }) } });
-  const reads = { count: 0 };
+  const reads = { count: 0 }, room = { free: true };
   Object.assign(f.report, { exposure: () => { reads.count++; return exposure; } });
   const accept = (review = false) => taskOpPart1(scope as never, "codex", "hub_task_accept", { id: f.task.id }, false, false, undefined, review);
   const covering = (...ids: string[]) => { f.report.specs = ids.map(id => ({ id, path: `${id}.md`, title: id, sha256: f.sha256 })); };
-  return Object.assign(scope, { accept, asked, logs, covering, reads });
+  return Object.assign(scope, { accept, asked, logs, covering, reads, room });
 }
 
 test("#2674 a first notice logs its receipt at once and one more row when its specs are measured", async () => {
@@ -345,7 +345,7 @@ test("#2674 a first notice logs its receipt at once and one more row when its sp
   expect(await f.accept()).toContain("bus (bus.md)");
   expect(f.events).toHaveLength(1);
   expect(f.events[0]).not.toHaveProperty("specsFreshness");
-  expect(f.asked).toMatchObject([{ exposure: { root: f.dir, at: 1, head: "head", index: "index", untracked: "untracked" }, ids: ["bus", "routing", "gone"] }]);
+  expect(f.asked).toMatchObject([{ exposure: { root: f.dir, at: 1, head: "head", index: "index", shallow: "absent", untracked: "untracked", specs: [] }, ids: ["bus", "routing", "gone"] }]);
   const ledger = f.board.specTelemetry(f.task.id), before = folded(f.events);
   await f.asked[0]!.answer({ ok: true, reply: ["stale", "unknown", null] });
   expect(f.events).toHaveLength(2);
@@ -390,6 +390,10 @@ test("#2674 the checkout is read only when a spec will be measured", async () =>
     expect(held.reads.count).toBe(0);
   }
   expect([full.reads.count, full.events.length]).toEqual([0, 1]);
+  // A runner that would answer busy costs no Git call either, and the receipt stays.
+  const crowded = measured(); crowded.room.free = false;
+  await crowded.accept();
+  expect([crowded.reads.count, crowded.asked.length, crowded.events.length, crowded.logs.length]).toEqual([0, 0, 1, 0]);
 });
 
 test("#2674 nothing measured logs no second row and at most one bounded reason", async () => {
@@ -434,10 +438,16 @@ test("#2674 held notices, an unreadable ledger, a full ledger and an unnamed che
   const unnamed = measured();
   Object.assign(unnamed.report, { exposure: undefined });
   await unnamed.accept();
+  const unread = measured();
+  Object.assign(unread.report, { exposure: () => undefined });
+  await unread.accept();
   const full = measured();
   full.board.recordSpecsCovering(full.task.id, Array.from({ length: 64 }, (_, index) => `spec-${index}`));
   await full.accept();
-  for (const f of [unreadable, unnamed, full]) { expect(f.asked).toHaveLength(0); expect(f.events).toHaveLength(1); }
+  const thrown = measured();
+  Object.assign(thrown.report, { exposure: () => { throw new Error("unavailable"); } });
+  expect(await thrown.accept()).toContain("bus (bus.md)");
+  for (const f of [unreadable, unnamed, unread, thrown, full]) { expect(f.asked).toHaveLength(0); expect(f.events).toHaveLength(1); }
   const nearly = measured();
   nearly.board.recordSpecsCovering(nearly.task.id, Array.from({ length: 63 }, (_, index) => `spec-${index}`));
   await nearly.accept();

@@ -3269,6 +3269,7 @@
   "src/hub/specs-tracked.ts:trackedLiteralHits:inline:batch.size >= 128=128#0": "operational",
   "src/hub/specs-tracked.ts:trackedLiteralHits:inline:bytes + size > 16 * 1024=16 * 1024#0": "operational",
   "src/hub/specs.ts:GIT_TIMEOUT_MS:constant:GIT_TIMEOUT_MS=2000#0": "operational",
+  "src/hub/specs.ts:MAX_UNTRACKED_PATHS:constant:MAX_UNTRACKED_PATHS=4096#0": "operational",
   "src/hub/specs.ts:analyze:inline:id=0#0": "operational",
   "src/hub/specs.ts:baseDrift:inline:touching.length > 20=20#0": "operational",
   "src/hub/specs.ts:dirtiness:inline:info.size > 4 * 1024 * 1024=4 * 1024 * 1024#0": "safety floor",

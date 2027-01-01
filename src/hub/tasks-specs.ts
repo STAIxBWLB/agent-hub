@@ -32,7 +32,7 @@ export interface PreparedSpecInspection {
 }
 
 /** #2674: the state of each id in one checkout, in id order; undefined when nothing was measured. It never holds the caller. */
-export type SpecFreshnessMeasure = (exposure: SpecExposure, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
+export type SpecFreshnessMeasure = (exposure: () => SpecExposure | undefined, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
 
 interface SpecHost {
   cleanRefs: (input: unknown) => TaskRefs;
@@ -327,8 +327,7 @@ export class SpecDomain {
         // ponytail: the ledger keeps 64 ids, so at 64 an earlier id may have been dropped and would look new; measure nothing
         // more for that task (contract in #2674). A stored first-notice mark is the upgrade path.
         const first = prior && prior.length < MAX_SPECS ? notice.specsCovering.filter(id => !prior.includes(id)) : [];
-        const exposure = emit && logged && measure && first.length ? report.exposure?.() : undefined;
-        if (emit && measure && exposure) void this.recordFreshness(task.id, by, notice, emit, first, measure(exposure, first));
+        if (emit && logged && measure && first.length && report.exposure) void this.recordFreshness(task.id, by, notice, emit, first, measure(report.exposure, first));
       }
     } catch { /* telemetry never refuses the spec notice */ }
     const lines = refs.length ? [`Specs covering these paths: ${refs.map(spec => `${spec.id} (${spec.path})`).join(", ")}`] : [];

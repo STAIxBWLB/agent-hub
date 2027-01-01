@@ -98,15 +98,32 @@ The state describes the working tree of the notice's checkout when the notice wa
 measured once for each task and spec, at the first public notice that names the
 spec. The notice's own row is written at once without it. When the measurement
 ends, one more row repeats that notice's coverage and adds the states, so a
-collector must not count notices by counting rows. A spec with no entry was not
-measured: the check was busy, failed or ran out of its 15 seconds, it found no row
-or several rows for the id, or the checkout's HEAD, index, set of untracked files,
-the spec or a covered file changed before the measurement finished. A change up to two seconds before the
-notice counts too. A change that appears while the measurement runs and is completely undone before it ends may
-go unseen. Once a task has 64 recorded ids, no more are measured. A row never carries an empty list or `null`, and a
-later notice does not measure that spec again. `unknown` is different: the check
-ran and could not decide. No path, title, commit id or commit count is exported.
-An entry list that breaks these rules is left out and the row is still exported.
+collector must not count notices by counting rows.
+
+Look up a state by task and id across all rows of the task. A later notice does not
+measure the spec again, so a row without the field, or without an entry for the id,
+says nothing about a state recorded on another row. The row with the states can come
+after a later notice or a read row of the same task. If a log holds several states
+for one task and id, the one at the lowest offset counts.
+
+A spec without an entry on any row of the task was not measured, for one of these reasons:
+
+- The check was busy, failed or ran out of its 15 seconds.
+- The check found no row or several rows for the id, or the specs could not be read
+  whole then or at the notice.
+- Two specs shared the id at the notice, or the id belonged to another file afterwards.
+- The checkout's HEAD, index, shallow boundary or set of untracked files, the spec or a
+  covered file changed before the measurement finished. A change up to two seconds
+  before the notice counts too.
+- More than 4096 untracked files were covered by specs.
+- The task already had 64 recorded ids.
+
+A change that appears while the measurement runs and is completely undone before it ends
+may go unseen. A commit object that arrives in that time can turn `unknown` into
+`nonancestor`. A row never carries an empty list or `null`. `unknown` is different from a
+missing entry: the check ran and could not decide. No path, title, commit id or commit
+count is exported. An entry list that breaks these rules is left out and the row is still
+exported.
 
 The optional `skill_read` kind (#1732 T2b) also keeps the export at v1.
 A task-bound turn starts with a snapshot, followed by cumulative updates
