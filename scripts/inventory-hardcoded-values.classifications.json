@@ -186,6 +186,7 @@
   "scripts/benchmarks/loop-stalls-roadmap.ts:SETTLE_MS:constant:SETTLE_MS=1200#0": "test seam",
   "scripts/benchmarks/loop-stalls-roadmap.ts:ms:inline:ms=60_000#0": "test seam",
   "scripts/benchmarks/loop-stalls-roadmap.ts:sync_interval_min:inline:sync_interval_min=0#0": "test seam",
+  "scripts/benchmarks/loop-stalls-roadmap.ts:timeout:inline:timeout=30_000#0": "test seam",
   "scripts/benchmarks/loop-stalls-walk.ts:callsPerMinute:inline:replay.round=60_000#0": "test seam",
   "scripts/benchmarks/loop-stalls-walk.ts:measureSnapshotWalk:inline:Bun.sleep=100#0": "test seam",
   "scripts/benchmarks/loop-stalls-walk.ts:processCpuShare:inline:replay.round=1000#0": "test seam",
