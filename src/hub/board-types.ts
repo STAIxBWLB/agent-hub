@@ -312,6 +312,9 @@ export interface DeclineRecord {
 }
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
+/** #2380: `build` and `change` owe a PR, `no_change` has none to show. */
+export type Filing = "build" | "change" | "no_change";
+
 export interface HistoryEntry extends ReviewHistory {
   /** Reviewer-less submission that also completed the task. */
   approvedOnDone?: true;
@@ -366,6 +369,8 @@ export interface HistoryEntry extends ReviewHistory {
   specRefBinding?: string;
   /** Host evidence at done, never inferred from the owner's summary. */
   noWrites?: true;
+  /** #2380: what the hub read this filing as when it was made. Host-recorded on `done` only; an absent value (an older hub) reads as build work. */
+  filing?: Filing;
   /** Host-recorded expected cost and exact review head, never narrative. */
   reviewCost?: ReviewCost;
   /** Full commit submitted for review; independent of cost planning. */

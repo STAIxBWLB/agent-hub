@@ -36,6 +36,7 @@ paths:
   - test/evidence-view.test.ts
   - src/hub/check-receipt-identity.ts
   - src/hub/attempt-plan.ts
+  - src/hub/no-change.ts
   - src/hub/cohorts.ts
   - verification/cohort/Cohort.cfg
   - verification/cohort/Cohort.tla
@@ -455,6 +456,10 @@ SQLite and `events.jsonl` keep simple ids of at most 160 characters (ASCII lette
 Skill telemetry (#1732 T2b) shares the SQLite ledger. At the start of an attributed turn the hub snapshots up to 128 direct skill directories under a known root. A scan visits at most 256 entries. Linked directories and linked manifests are excluded. An id outside the simple ASCII identifier grammar makes the inventory unobserved. A missing root, an over-limit inventory or a peer with no usable signal produces `unobserved`. A verified empty root gives a known zero. A review observer hold suppresses recording.
 
 The read signals are completed Codex commands with a typed read action, paired Claude and agy tool hooks, and successful local reads where the bundled skill source is in the worker's project. Only an exact `<root>/<id>/SKILL.md` from the snapshot qualifies. The hub hashes at most 4 MiB per manifest. It checks that the digest agrees across hook phases or with the bytes read locally. Command text and agent prose supply no evidence. Private observations store counts only. [Events](../events.md) and [research](../research.md) explain the public projections.
+
+### Completion without a change (#2380)
+
+In `enforce` with the built-in stages the completion gate asks for PR evidence only when a task names a change: build work, or a commit, a branch, a recorded PR or head (one kept only in the review history included), a criteria checklist or plan paths on any other task. In every other mode, and where a project defines its own stages, each task owes its PR evidence as before, because a custom stage gate may ask for it anywhere. The decision reads facts recorded on the card and never its dependencies, so a split changes nothing: a divided build task still owes its PR (#2692). Missing and private evidence counts as a change. The filing stores its answer on the card, and approval, resends and displays read that answer with any change recorded since, so entering the review stage, a restart or a switch to `enforce` cannot turn a build filing into one without a change. A build filing, and one an older hub stored without an answer, stays build work when it is filed again. An approval on such a filing covers no code, so the one place that writes receipts refuses PR evidence on that card, filing it again is refused, and the approval binding never takes a head from its receipt; a later change gets a new card or follows a request for changes. Where the gate decides by the filing, the display does too. A review of a task without a change takes no head, because a recorded head would make the next filing owe a PR, and its status applies the same filter as the gate. Important findings such a task already carries are settled without a head; a new one still needs a head. The filter removes PR blockers alone, so issue and reviewer rules still hold, and tasks that change files keep every gate. The exact conditions are in the [lifecycle guide](../sdlc.md#completion-without-a-change-2380).
 
 ### Cohort confirmation (#2506)
 

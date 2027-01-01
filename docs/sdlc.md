@@ -884,6 +884,24 @@ that an accepted spec or reviewed issue is still current. Unavailable, private o
 closed plan evidence retains its original diagnostic lead and planner action. Private task projections
 withhold these issue-specific diagnostics.
 
+## Completion without a change (#2380)
+
+In `enforce` with the built-in stages, `hub_task_done` reads one fact before it asks for a PR: whether the task names a file change. A task that names none completes without `PR identity missing` and reaches its reviewer. With no reviewer it is approved at once, except where AREV reviews: AREV reads a PR, so a public card then goes to the person and stays `in_review` until they give the verdict. A `review` task with no reviewer is approved at once there too. Every other review-entry requirement, including the linked issue, still applies; a refusal for a missing issue says to link one with `hub_sdlc_record`. An owner without that tool asks the task's reviewer or a person with `hub_send` to record it.
+
+Everywhere else every task owes its PR evidence as before: in `off` and `advise`, where nothing is refused for it, and in a project whose `.agenthub/sdlc.toml` has its own `definitions` or the retired `workflow`, because its stage gates may ask for that evidence at any stage.
+
+The hub stores what it read on the card: build work, a change or no change. Approval, resends and status use that stored kind, so a later stage or a restart does not read the filing again, while a commit, PR, head or criteria checklist recorded before the approval still counts as a change.
+
+An approval without a change judged the outcome, not code, so nothing may turn it into a review of a PR head. While the card is approved, the hub refuses to record a PR, a head (local, reviewed or red-first), a check result or a criteria checklist on it, and refuses another filing of it, in every mode and through the issue sync too; the card stays as it is. Repeating what is stored and recording the issue stay possible. A change that turns out to be needed later has two routes: propose a new card for it, or have the reviewer (a person for a card with no reviewer) request changes, after which the owner opens the PR, has it recorded and files again with its head, and the PR keeps every gate.
+
+- **Names a change:** `refs.commit`, `refs.branch`, a recorded PR, a recorded head (local, reviewed or red-first, including a reviewed head that only the history keeps) or a criteria checklist, which counts only at a PR head, stored on the task or given with the completion. These keep every PR, CI, review and risk gate.
+- **`plan`, `review`, `summarize`, `triage` and `test` tasks** name no change when none of these is present and the plan has no `paths`. An untouched worktree that the hub made for a sandboxed owner is not a change; an edited one is. When the hub cannot read its record of task worktrees it refuses the completion instead of guessing. `refs.paths` and deliverables only say what the work concerns, so they do not count; `plan.paths` says what it will change, so it does. Elsewhere the hub does not look for writes, so the reviewer judges whether the outcome needed a change.
+- **Build work** always owes a PR: `implement` and `bulk_edit` tasks, a task at a build stage or at one the project no longer defines, and a task once filed as build work, in any mode. So does a task whose last filing an older hub stored without a kind. A split changes nothing. If the work landed in other tasks, the conductor or a person cancels the task with the reason (#2692 covers completing it).
+- **A filing stored as a change outside these conditions**, for example in `advise`, is not approved in `enforce` as one without a change. The reviewer requests changes and the owner files it again.
+- **Private tasks** keep the PR requirement. The hub reads no PR for them, so the refusal says to ask for a cancellation.
+
+A refusal names which of these facts applied and the next step: for the owner, to open the PR, have it recorded and call `hub_task_done` again with `refs.commit` set to its head; for a reviewer, to request changes so the owner can. The review request says the task names no change and asks the reviewer to compare the recorded outcome with the plan or the title (a review-only reviewer, who is not shown the outcome, checks what it can read and asks for evidence), because no CI evidence and no security pass apply. `hub_review` takes no `head` for such a task: new feedback goes in `note` and `unmet`, and `findings` may only settle ids the task already carries. Without a head its approval reads as approved without a head, and its lifecycle status lists no PR blocker. A project with `specs.review = "require"` asks no spec acknowledgement from such a task.
+
 ## Advisor surveys and considered findings (#1403 T7)
 
 `ahub sdlc survey start [--focus bugs|tests|debt|deps|dx|docs]` is an on-request

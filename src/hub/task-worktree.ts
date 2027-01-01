@@ -42,7 +42,7 @@ interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: 
 type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
 type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
 // used-by: test/task-worktree-moved-branch-2002.test.ts
-export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
+export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true; /** #2380: the tree is the one the hub made; nothing to commit. */ unchanged?: true };
 interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
 
 export interface TaskWorktreePort {
@@ -448,7 +448,7 @@ export class TaskWorktrees implements TaskWorktreePort {
       if (!current()) return fail("task authority changed before the worktree commit");
       // Nothing new since the hub's own commit: this is a retry after a failed push, so push the commit it already made.
       if (!changed.length && entry.head) return this.push(path, branch, expected, { peer, task }, current);
-      if (!changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
+      if (!changed.length) return { ok: false, reason: `no changes under ${path}: edit files there, then call hub_task_done again`, unchanged: true };
       if (changed.length > MAX_PATHS) return fail(`${changed.length} paths changed, more than the ${MAX_PATHS} the hub commits for a sandboxed peer; split the work into smaller tasks`);
       // 3. The same path policy a person's grant uses: the denylist, the agent and hub write names, and (when the policy is on) the instruction files.
       const deny = this.o.deny(), protect = this.o.protectInstructions();

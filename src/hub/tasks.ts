@@ -57,6 +57,7 @@ import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, t
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
+import { CHECKLIST_CODE_LINE, CHECKLIST_EVIDENCE_LINE, CHECKLIST_OUTCOME_LINE, HEADLESS_APPROVAL, HEADLESS_CODE_SCOPE, HEADLESS_NEXT, HEADLESS_WITHDRAWN, ISSUE_NEXT, UNREADABLE_WORKTREE, approvedWithoutChange, filingKind, headlessFilings, lastFiling, recordsChange, withoutPrBlockers, withoutPrStatus, type FilingKind } from "./no-change.ts";
 import { completePlanInventory, planDrift, planConformance, planConformanceBlockers, planFingerprint, type PlanConformance } from "./plan-conformance.ts";
 import { countsAsAccepted, declineIncarnation, declineOrderIdentity, declinePlanIdentity, isDeclineClass } from "./decline.ts";
 import { cleanCostPlan, costMetrics, CostScopeError, type CostPlan, type ReviewCost } from "./cost-governance.ts";
@@ -115,7 +116,7 @@ import type { MemoryClient } from "../memory/client.ts";
 import { captureSessionKey, candidateTargetRevision, type CandidateInput, type CandidateStore, extractNodes, looksSecret, PROMOTED_KINDS, taskKey, type GoalView, type Kind, type MemoryStore, type NoteInput, type Scope, type Tier } from "@staix/agent-mem";
 import { driftCardOf, driftCardUntouched, driftCards, withdrawUntouchedDriftCards, type AgentOwnership, type DriftedAgent } from "./agent-drift.ts";
 import { cancellationRemainder, personCancellation, plannerCancellationHint, requireCancellationRevision, requirePersonOwnerDecision } from "./tasks-cancel.ts";
-import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
+import { HOST_MERGE_ADOPTION, HOST_ROADMAP_DRAFT, parseClaimVerdict, taskClaimIdentity, CLASSES, OUTCOMES_KEPT_MS, ALL_PLAN_KEYS, TASK_MOVE_REASONS, type TaskReason, taskCanPlan, taskHasWorkEvidence, taskHasStarted, planningUndoEntry, isClosedTaskState, type TaskStall, type Filing, type HistoryEntry, type ReviewerHistory, type Board, type Task, type TaskClass, type TaskMoveReason, type TaskPlan, type TaskRefs, type PlannerBinding, type SpecAck, type SpecTaskReport } from "./board.ts";
 import type { Bus } from "./bus.ts";
 import { HUB, newEnvelope, NOTE_KINDS, noteLine, sanitize, USER, type Envelope, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem, ScreenRecord } from "./inference.ts";
@@ -933,6 +934,7 @@ export class Tasks {
       cleanRefs,
       configuredManualConductor: by => host.configuredManualConductor(by),
       get isPii() { return host.isPii; },
+      namesNoChange: task => host.filingKind(task, {}).noChange,
       need: (...args) => host.need(...args),
       get publicMetadataText() { return host.publicMetadataText; },
       readbackAdmit: (...args) => host.readbackAdmit(...args),
@@ -1805,7 +1807,7 @@ export class Tasks {
     const publicSymbols = codeSymbols && symbolRepository ? publicTaskCodeSymbols(codeSymbols, this.reviewHead(task), symbolRepository.key, this.publicMetadataText) : undefined;
     const handedOff = this.d.board.handoffOrigin(task.id);   // #604: where another project's handoff came from; two ids, never text
     const wait = taskWait(task), waitEntry = wait ? history.findLast(h => h.wait) : undefined;
-    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: this.displayLifecycle(task, sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit)) } : {}), title, detail, history: publicHistory };
+    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) && !(task.state === "approved" && this.filingKind(task).noChange) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: this.displayLifecycle(task, sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit)) } : {}), title, detail, history: publicHistory };
   }
 
   /** Console results expose direct approval and delivery holds, not just the chosen peer ids. */
@@ -5245,6 +5247,7 @@ export class Tasks {
     const suppliedHead = !!input && typeof input === "object" && (input as { reviewedHead?: unknown }).reviewedHead !== undefined;
     const artifactChanged = next.repo !== task.sdlc?.repo || next.pr !== task.sdlc?.pr;
     if (next.reviewedHead !== undefined && (next.reviewedHead !== task.sdlc?.reviewedHead || (suppliedHead && artifactChanged))) this.mine(task, by, "reviewer", true);
+    if (recordsChange(next, task.sdlc)) this.refuseApprovedWithoutChange(task);
     const departure = task.history.findLast((_, index) => this.departures.valid(task, index))?.planDeparture;
     const invalidatesDeparture = !!departure && (artifactChanged || next.localHead !== task.sdlc?.localHead && next.localHead !== undefined && next.localHead !== departure.head || next.reviewedHead !== task.sdlc?.reviewedHead && next.reviewedHead !== undefined && next.reviewedHead !== departure.head);
     const conductorRun = by !== USER && this.isPerson(by);
@@ -6014,17 +6017,18 @@ export class Tasks {
     return task.history.findLast(h => h.event === "approved" || h.event === "merged outside the hub" || h.event === "done");
   }
 
-  private displayLifecycle(task: Task, status: SdlcStatus, attempted = false, live?: PrEvidence): SdlcStatus {
+  private displayLifecycle(task: Task, status: SdlcStatus, noChange = this.filingKind(task).noChange, attempted = false, live?: PrEvidence): SdlcStatus {
     if (this.isPii(task)) return status;
     const decision = this.lastLifecycleDecision(task);
     const direct = decision?.event === "done" && !task.reviewer;
     // Adoption is a host-observed settlement, and can follow a withdrawn approval for a different head.
     const adopted = decision?.event === "merged outside the hub";
-    const evidenceOnly = !this.isBuildTask(task) && !task.refs.branch && !task.sdlc?.pr && !task.sdlc?.localHead
+    // #2380: where the gate decides by the filing, so does the display.
+    const evidenceOnly = headlessFilings(this.d.sdlc?.config()) ? noChange : !this.isBuildTask(task) && !task.refs.branch && !task.sdlc?.pr && !task.sdlc?.localHead
       && !task.plan?.paths?.length && ["test", "review", "summarize", "triage", "plan"].includes(task.class);
     return lifecycleDisplay({ state: task.state, adopted, reviewRequired: !direct,
       approvedHead: adopted ? task.sdlc?.head : direct ? decision.requestHead : decision?.reviewedHead ?? task.sdlc?.reviewedHead,
-      latestHead: direct ? this.reviewHead(task) : task.refs.commit, evidenceOnly }, task.sdlc, status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
+      latestHead: direct ? this.reviewHead(task) : task.refs.commit, evidenceOnly }, task.sdlc, noChange ? withoutPrStatus(status) : status, live ? "observed" : attempted ? "unavailable" : "not_read", live);
   }
 
   async lifecycleStatus(id: unknown, refresh = true): Promise<SdlcStatus> {
@@ -6046,10 +6050,12 @@ export class Tasks {
     if (this.planIdentity(current) !== this.planIdentity(task) || current.history.length !== task.history.length) throw new PreEffectToolRefusal("task changed during lifecycle readback");
     if (refresh && !evidence) this.planReads.delete(current.id);
     this.capturePlanRead(current, evidence);
-    return this.displayLifecycle(current, sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
-      config.mode !== "off" ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, integrity, evalResult, this.securityView(current, evidence), this.readbackView(current, edit),
+    const noChange = this.filingKind(current).noChange;
+    const status = sdlcStatus(config, current.sdlc, evidence, this.workflowView(current), edit, this.isPii(current) ? [] : this.reviewFindingSets(current), current.refs.commit,
+      config.mode !== "off" && !noChange ? this.planReport(this.d.board.get(current.id)!, evidence) : undefined, noChange ? undefined : integrity, evalResult, noChange ? undefined : this.securityView(current, evidence), this.readbackView(current, edit),
       // #2391: judge the AREV substitution at the observed head so status shows it before a hub verdict; the stored receipt still yields "current head has not been reviewed".
-      this.arevApproved(current, config, current.sdlc && evidence ? { ...current.sdlc, reviewedHead: evidence.head } : current.sdlc, evidence)), !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
+      this.arevApproved(current, config, current.sdlc && evidence ? { ...current.sdlc, reviewedHead: evidence.head } : current.sdlc, evidence));
+    return this.displayLifecycle(current, status, noChange, !!task.sdlc?.pr && !!task.sdlc.repo && refresh && config.mode !== "off", evidence);
   }
 
   /** #481 S1: only build work starts from an accepted spec. */
@@ -6083,7 +6089,7 @@ export class Tasks {
     return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
   }
 
-  private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {
+  private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord, submitted?: TaskRefs): Promise<PrEvidence | undefined> {
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (config.mode === "off") return;
     const receipt = task.sdlc && { ...task.sdlc, ...(reviewedHead ? { reviewedHead } : {}) };
@@ -6125,25 +6131,31 @@ export class Tasks {
     if (!evidence) this.planReads.delete(current.id);
     // The first done stages its PR until admission. Bind this read to the same link the brief will use.
     this.capturePlanRead(!current.sdlc?.pr && task.sdlc?.pr ? { ...current, sdlc: task.sdlc } : current, evidence);
-    const planReport = this.planReport(current, evidence);
-    const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, integrity, evalResult, this.securityView(current, evidence, transition === "approval" ? securityPass : undefined),
+    // #2380: a task that names no change has no PR to read, so the PR's own evidence is absent rather than missing. `submitted` marks a filing.
+    const filing = this.filingKind({ ...current, sdlc: receipt }, submitted);
+    const planReport = filing.noChange ? undefined : this.planReport(current, evidence);
+    const status = sdlcStatus(config, receipt, evidence, this.workflowView(current), undefined, this.isPii(current) ? [] : findings ?? this.reviewFindingSets(current), current.refs.commit, planReport, filing.noChange ? undefined : integrity, evalResult, filing.noChange ? undefined : this.securityView(current, evidence, transition === "approval" ? securityPass : undefined),
       undefined, transition === "approval" && this.arevApproved(current, config, receipt, evidence));
     // #481 S5: review entry keeps the eval gate's own blockers (its check, and in enforce its evidence gaps), like the premature-review rule does for the ordinary required checks.
     const evalNames = evalRequiredChecks(config, evidence).filter(name => !config.requiredChecks.includes(name));
     const evalBlocker = (blocker: string) => evalNames.some(name => blocker.startsWith(`required check ${name}:`)) || evalGapBlockers(status.evalGate).includes(blocker);
     const approvalDeferral = draftApproval?.ready === true && draftApproval.draftApprovalEligible === true && evidence?.unresolved === 0;
-    const blockers = transition === "review" ? [...new Set([...status.blockers.filter(blocker => ["lifecycle stage definition unknown", "issue identity missing", "PR identity missing", "current PR evidence unknown", "PR is not open", "local gate on current head missing or failed"].includes(blocker) || blocker.startsWith("test integrity:") || evalBlocker(blocker)), ...(status.entry ?? []), ...(status.exit ?? [])])] : status.blockers.filter(blocker => !approvalDeferral || !(
+    const gateBlockers = transition === "review" ? [...new Set([...status.blockers.filter(blocker => ["lifecycle stage definition unknown", "issue identity missing", "PR identity missing", "current PR evidence unknown", "PR is not open", "local gate on current head missing or failed"].includes(blocker) || blocker.startsWith("test integrity:") || evalBlocker(blocker)), ...(status.entry ?? []), ...(status.exit ?? [])])] : status.blockers.filter(blocker => !approvalDeferral || !(
       blocker === "required check check (macos-latest): not successful on current head"
       // #2391: the proven-draft deferral holds under either github_review policy, so an authorized override on a draft keeps working under "arev".
       || blocker.startsWith("GitHub review ") && evidence?.review !== "changes_requested"
       || blocker === "review requests pending or unknown" && evidence?.pendingReviews !== null
     ));
-    if (config.mode === "enforce" && blockers.length) throw new PreEffectToolRefusal(`task #${task.id}: SDLC ${transition} blocked: ${blockers.join("; ")}`);
+    const blockers = filing.noChange ? withoutPrBlockers(gateBlockers) : gateBlockers;
+    const secret = this.isPii(current), prStep = secret || blockers.includes("PR identity missing") ? filing.reason : undefined;
+    const issueStep = !secret && blockers.includes("issue identity missing") ? ISSUE_NEXT : undefined;
+    const next = [issueStep, prStep].filter(step => step && this.publicMetadataText(step)).map(step => `. ${step}`).join("");
+    if (config.mode === "enforce" && blockers.length) throw new PreEffectToolRefusal(`task #${task.id}: SDLC ${transition} blocked: ${blockers.join("; ") + next}`);
     // #481 S5: the recorded pass rate and suite version ride the approval note; a code-only PR, an unconfigured gate or an unreported value records nothing.
     const gate = status.evalGate;
     if (transition === "approval" && gate?.state === "passed" && gate.passRate !== undefined && gate.suite !== undefined && !this.isPii(task)) this.evalRecords.set(task.id, `Eval gate: ${gate.check} passed at ${evidence!.head.slice(0, 12)}, pass rate ${gate.passRate}, suite ${gate.suite}`);
     else this.evalRecords.delete(task.id);
-    const advice = [...new Set([...blockers, ...planConformanceBlockers(planReport), ...testIntegrityBlockers(integrity), ...evalAdvice(status.evalGate), ...securityPassBlockers(status.securityPass)])];
+    const advice = [...new Set([...blockers, ...planConformanceBlockers(planReport), ...(filing.noChange ? [] : testIntegrityBlockers(integrity)), ...evalAdvice(status.evalGate), ...securityPassBlockers(status.securityPass)])];
     if (config.mode === "advise" && advice.length) this.d.notify(`task ${this.publicTitle(task)}: SDLC ${transition} advice: ${this.isPii(task) ? "private lifecycle evidence unknown" : advice.join("; ")}`);
     return evidence;
   }
@@ -6162,6 +6174,28 @@ export class Tasks {
 
   private readonly pendingClaims = new Map<PeerId, number>();
   private readonly reviewedAdmissions = new Map<number, { flow: number; owner: string | null }>();
+  /** #2380: every writer of PR evidence and every new filing stops here, before any effect. */
+  private refuseApprovedWithoutChange(task: Task): void {
+    if (approvedWithoutChange(task)) throw new PreEffectToolRefusal(`task #${task.id} was approved as a task that names no change, and that approval covers no PR, head, check result or checklist. Propose a new card for the change with hub_task_propose, or ask the reviewer or a person to request changes here, which returns the card to its owner for a PR`);
+  }
+  /**
+   * #2380. With `submitted` (a completion that is not stored yet) this reads the facts of the filing being made. Without it, a filed task answers with the
+   * kind its filing stored, so no later stage, restart or mode change reads it again; a change recorded since then still counts.
+   */
+  private filingKind(task: Task, submitted?: TaskRefs): FilingKind {
+    const filed = !submitted && (task.state === "in_review" || task.state === "approved") ? lastFiling(task)?.filing ?? "build" : undefined;
+    return filingKind({ task, submitted: cleanRefs(submitted), build: filed ? filed === "build" : this.filesAsBuild(task), filed, reviewedHead: this.recordedReviewHead(task),
+      supported: headlessFilings(this.d.sdlc?.config()), isPii: row => this.isPii(row) });
+  }
+  /** Build by class or stage, by a stage the project no longer defines, or by an earlier filing that was build work or that an older hub stored without a kind. */
+  private filesAsBuild(task: Task): boolean {
+    const last = lastFiling(task);
+    return this.isBuildTask(task) || !!task.sdlc?.stage && !stageDefinition(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc.stage) || !!last && (last.filing ?? "build") === "build";
+  }
+  /** What `done` stores, in every mode. */
+  private filed(task: Task, refs: TaskRefs): Filing {
+    return this.filesAsBuild(task) ? "build" : this.filingKind(task, refs).noChange ? "no_change" : "change";
+  }
   private isBuildTask(task: Task): boolean {
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (["implement", "bulk_edit"].includes(task.class)) return true;
@@ -6460,7 +6494,13 @@ export class Tasks {
     if (!port || by === USER || by === HUB || !port.applies(by)) return undefined;
     const task = this.need(id, false, true);
     this.mine(task, by, "owner", true);
-    if (this.isPii(task) || !port.describe(by, task.id)) return undefined;
+    this.refuseApprovedWithoutChange(task);
+    const submitted = refs && typeof refs === "object" ? refs as TaskRefs : {};
+    if (this.isPii(task)) return undefined;
+    if (!port.describe(by, task.id)) {
+      if (port.registration?.(task.id) === "unknown" && this.filingKind(task, submitted).noChange) throw new PreEffectToolRefusal(`task #${task.id}: ${UNREADABLE_WORKTREE}`);
+      return undefined;
+    }
     this.offeredReviewCheck(task, by); // #2004: before the commit and push, which cannot be taken back
     const requestCheck = this.requestCheck(by), revision = task.history.length;
     const current = () => {
@@ -6474,7 +6514,10 @@ export class Tasks {
     if (!current()) throw new PreEffectToolRefusal("managed handoff authority unavailable; inspect the task and retry hub_task_done");
     const result = await port.commitAndPush({ peer: by, task: task.id, title: task.title, current });
     if (!result.ok) {
-      const message = `hub_task_done for task #${task.id}: ${result.reason}`;
+      // #2380: an untouched worktree is what a task without a change leaves. The refs it files still decide at the gate.
+      const filing = result.unchanged && this.d.sdlc?.config().mode === "enforce" ? this.filingKind(task, submitted) : undefined;
+      if (filing?.noChange) return undefined;
+      const message = `hub_task_done for task #${task.id}: ${result.reason}${filing?.reason && this.publicMetadataText(filing.reason) ? `. ${filing.reason}` : ""}`;
       if (result.uncertain) throw new PostEffectFailure("commit-push-failed");
       throw new PreEffectToolRefusal(message);
     }
@@ -6853,6 +6896,7 @@ export class Tasks {
     const reviewObserverTurn = observerExcluded || this.reviewObserverTurn(by, initial.id);
     const resolvedReviewComments = this.reviewCommentResolve(by, initial, resolved);
     let refresh: CompletionRefresh | undefined;
+    this.refuseApprovedWithoutChange(initial);
     if (initial.state === "in_review" || initial.state === "approved") {
       const commit = cleanRefs(refs).commit;
       const recorded = this.ownerReviewHead(initial) ?? this.findingHead(initial);
@@ -6925,8 +6969,8 @@ export class Tasks {
       task = current();
     }
     let reviewEvidence: PrEvidence | undefined;
-    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { reviewEvidence = await this.lifecycleGate(task, "review", undefined, undefined, refileHead); task = current(); }
-    const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead, "done") : undefined;
+    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { reviewEvidence = await this.lifecycleGate(task, "review", undefined, undefined, refileHead, undefined, refs ?? {}); task = current(); }
+    const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs ?? {}, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead, "done") : undefined;
     task = current();
     if (refileHead && (this.d.sdlc?.config().mode ?? "off") === "off") {
       const currentHead = await this.currentPrHeadForReview(task, current);
@@ -7150,7 +7194,7 @@ export class Tasks {
     let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined;
     if (this.d.sdlc && this.d.sdlc.config().mode !== "off" && gated !== (reviewer ? "review" : "approval")) {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
-      reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval");
+      reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval", undefined, undefined, undefined, undefined, refs ?? {});
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
@@ -7158,7 +7202,7 @@ export class Tasks {
     }
     // A delayed local check needs a new readback. Prepare optional code facts in off mode too.
     if (!admission && ((reviewer && (this.d.sdlc?.config().mode ?? "off") !== "off") || this.d.prepareReviewBrief)) {
-      admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
+      admission = await this.reviewRequestAdmission(task, refs ?? {}, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
@@ -7190,7 +7234,7 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
+    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), filing: this.filed(task, completedRefs), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
     // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.
     if (next.state === "approved") {
@@ -7199,7 +7243,7 @@ export class Tasks {
     }
     this.writePlannerNotices(next, capacity, next.state === "approved");
     this.heldReviews.delete(next.id);
-    this.watchCi(next, !!reviewer && admission?.ready === true && admission.head === this.reviewHead(next));
+    this.watchCi(next, !!reviewer && admission?.ready === true && !admission.noChange && admission.head === this.reviewHead(next));
     this.cohorts.closed(next.id); // its owner's next native turn end settles it in its cohort (issue #107)
     const memorySymbols = this.completionMemorySymbols(next);
     this.note(next, by, "finding", `Task #${next.id} done by ${by}: ${next.title}\nChanged-symbol memory anchors: ${memorySymbols.state === "known" ? memorySymbols.nodes.length : "unknown (no complete code facts)"}\n${summary ?? ""}`, withheld || reviewObserverExcluded, memorySymbols);
@@ -7378,6 +7422,7 @@ export class Tasks {
     };
     const evidence: ReviewReadiness = this.isPii(task)
       ? { ready: false, blockers: ["private review readiness unavailable"] }
+      : this.filingKind(task, refs).noChange ? { ready: true, blockers: [], noChange: true }
       : task.sdlc ? reviewReadinessFromEvidence(previous, expected, this.d.sdlc ? requiredChecksFor(this.d.sdlc.config(), task.sdlc.repo) : [], task.sdlc.repo) ?? await readReviewReadiness(task.sdlc, expected, read, this.d.sdlc ? requiredChecksFor(this.d.sdlc.config(), task.sdlc.repo) : []) : { ready: false, blockers: ["review PR identity missing"] };
     const currentHead = refileHead && !evidence.head && task.sdlc ? await readSdlcPrHead(task.sdlc, read) : evidence.head;
     const current = guard();
@@ -7407,6 +7452,7 @@ export class Tasks {
    */
   private hubVerifiedBlock(task: Task, admission?: ReviewReadiness): string {
     if (!admission || this.isPii(task) || this.findingPlacements.get(admission)?.placementOnly) return "";
+    if (admission.noChange) return "Hub-verified: this task names no commit, branch or PR. No CI evidence applies, so review its outcome.\n";
     const head = admission.head ?? this.reviewHead(task) ?? "unknown head";
     if (admission.ready) {
       const names = admission.checks?.length ? admission.checks.join(", ") : "the required checks";
@@ -7433,9 +7479,9 @@ export class Tasks {
     const check = [...task.history].reverse().find((h) => h.event === "check passed");
     const cachedPlanRead = this.planReads.get(task.id);
     const planRead = this.planReport(task, cachedPlanRead?.identity === this.planReadIdentity(task) && cachedPlanRead.evidence.head === this.findingHead(task) ? cachedPlanRead.evidence : undefined);
-    const conformanceText = mode !== "off" ? this.screen(task, `Plan conformance: ${JSON.stringify(planRead)}`, "plan conformance", reviewer) + "\n" : "";
+    const conformanceText = mode !== "off" && !admission?.noChange ? this.screen(task, `Plan conformance: ${JSON.stringify(planRead)}`, "plan conformance", reviewer) + "\n" : "";
     // #1403 A2: from the same cached PR read as plan conformance. No cached read is `unknown`, never "not required", so a missing readback still points the reviewer at the checklist.
-    const securityLine = mode !== "off" ? securityRequestLine(this.securityView(task, cachedPlanRead?.identity === this.planReadIdentity(task) && cachedPlanRead.evidence.head === this.findingHead(task) ? cachedPlanRead.evidence : undefined)) : undefined;
+    const securityLine = mode !== "off" && !admission?.noChange ? securityRequestLine(this.securityView(task, cachedPlanRead?.identity === this.planReadIdentity(task) && cachedPlanRead.evidence.head === this.findingHead(task) ? cachedPlanRead.evidence : undefined)) : undefined;
     const securityText = securityLine ? this.screen(task, securityLine, "security pass", reviewer) + "\n" : "";
     const profile = (task.profile ?? "dev") === (this.d.profile ?? "dev") ? profileData(this.d.profileData ?? task.profile ?? "dev") : profileData(task.profile);
     const target = plan ? `the plan (${plan})` : task.detail ? "the task detail above" : "the task title";
@@ -7446,20 +7492,22 @@ export class Tasks {
         : "No check ran for this class: run the affected tests yourself.";
     // #824: the hub's own exact-head CI evidence, from the admission this request already carries (no new gh call). Nothing here comes from the builder's summary or a recorded claim.
     const codeScoped = this.d.reviewScope?.(reviewer) === "code";
-    const verified = codeScoped ? "" : this.hubVerifiedBlock(task, admission);
-    const ciPassed = admission?.ready === true && !admission.deferred?.length && !this.isPii(task);
+    // #2380: a task without a change has no CI evidence to withhold.
+    const verified = codeScoped && !admission?.noChange ? "" : this.hubVerifiedBlock(task, admission);
+    const ciPassed = admission?.ready === true && !admission.noChange && !admission.deferred?.length && !this.isPii(task);
     // #852 AC2: a code-scope reviewer's sandbox cannot run tests or read CI, so its Hub-verified and check lines are replaced by one fixed line.
-    const checkResult = codeScoped ? CODE_SCOPE_LINE
+    const checkResult = codeScoped ? admission?.noChange ? HEADLESS_CODE_SCOPE : CODE_SCOPE_LINE
       : check ? `Check result: ${(check.note ?? "").split("\n")[0]}`
       : ciPassed ? "CI passed at this exact head (see the Hub-verified line above); do not list test execution or CI evidence as unmet: name the specific missing test or behaviour instead."
+      : admission?.noChange ? "No check ran for this class: this task names no change, so verify its outcome yourself."
       : noCheckWording;
     const checklistTemplates = profile.review_checklist ?? [
-      "Map the changed signatures and call sites to {target}, and name each one that does not match.",
+      CHECKLIST_CODE_LINE,
       "{check}",
       "List what is unmet in hub_review's unmet, one item each.",
     ];
     const checklistLines = checklistTemplates.map(template =>
-      template.replaceAll("{target}", target).replaceAll("{check}", checkResult)
+      (admission?.noChange && template === CHECKLIST_CODE_LINE ? this.d.reviewOnly?.(reviewer) ? CHECKLIST_EVIDENCE_LINE : CHECKLIST_OUTCOME_LINE : template).replaceAll("{target}", target).replaceAll("{check}", checkResult)
     );
     // #507b: the task's recorded acceptance criteria (the #481 S8 checklist, ids and all). A PII task shows none: its checklist is private.
     const recorded = this.isPii(task) ? undefined : checklistOf(task.sdlc);
@@ -7506,7 +7554,7 @@ export class Tasks {
     const brief = this.briefText(task);
     // #572 AC3: advisory only, from git state never from task text, so it is safe for a PII task too.
     const checkout = mainCheckoutWarning(this.d.cwd, this.publicMetadataText);
-    const body = `Review task #${task.id} [${profileTaskLabel(task)}] ${task.title}\nDone by ${last?.by ?? task.owner}: ${summary}\n${where ? `Where: ${where}\n` : ""}${last?.noWrites ? "no writes recorded since acceptance\n" : ""}${spec}${why ? `${why}\n` : ""}${!plan && task.detail ? `Task detail:\n${task.detail}\n` : ""}${guidance ? guidance + "\n" : ""}${projection ? projection + "\n" : ""}${brief ? brief + "\n" : ""}${checkout ? `Note: ${checkout}.\n` : ""}${findings.length ? `Earlier findings (set a disposition for each):\n${findings.join("\n")}\n` : ""}${carriedText}${conformanceText}${securityText}${rulingsBlock}${verified}${checklist}\nGive your verdict with hub_review {id: ${task.id}, verdict: "approved" | "changes_requested", note, unmet, findings: [{id, pass: "bugs" | "security" | "compliance", severity: "important" | "nit", path?, disposition: "open" | "fixed" | "false_positive"}]}. Reuse finding ids when updating their disposition; only the person may accept a finding with a rationale.`;
+    const body = `Review task #${task.id} [${profileTaskLabel(task)}] ${task.title}\nDone by ${last?.by ?? task.owner}: ${summary}\n${where ? `Where: ${where}\n` : ""}${last?.noWrites ? "no writes recorded since acceptance\n" : ""}${spec}${why ? `${why}\n` : ""}${!plan && task.detail ? `Task detail:\n${task.detail}\n` : ""}${guidance ? guidance + "\n" : ""}${projection ? projection + "\n" : ""}${brief ? brief + "\n" : ""}${checkout ? `Note: ${checkout}.\n` : ""}${findings.length ? `Earlier findings (set a disposition for each):\n${findings.join("\n")}\n` : ""}${carriedText}${conformanceText}${securityText}${rulingsBlock}${verified}${checklist}\n${admission?.noChange ? `Give your verdict with hub_review {id: ${task.id}, verdict: "approved" | "changes_requested", note, unmet${carried.length ? `, findings: [{id, pass, severity, disposition: "open" | "fixed" | "false_positive"}]` : ""}}. Say what is missing in note and unmet and leave ${carried.length ? "head out: this task has none. In findings, give only the carried ids above, each with its disposition; a new finding needs a head." : "findings and head out: they name a PR head, and this task has none."}` : `Give your verdict with hub_review {id: ${task.id}, verdict: "approved" | "changes_requested", note, unmet, findings: [{id, pass: "bugs" | "security" | "compliance", severity: "important" | "nit", path?, disposition: "open" | "fixed" | "false_positive"}]}. Reuse finding ids when updating their disposition; only the person may accept a finding with a rationale.`}`;
     const comments = this.d.board.reviewCommentCounts(task.id, task.created);
     const quoteMaterial = task.history.some(entry => entry.reviewFindings?.items.some(item => item.anchor !== undefined))
       || comments.sent + comments.resolved + comments.dismissed > 0;
@@ -7790,7 +7838,7 @@ export class Tasks {
   /** #520: the rendered review brief of a non-PII task's commit, or why there is none; empty without a commit. */
   briefText(task: Task): string {
     if (this.isPii(task)) return "";
-    const approval = approvalText(approvalBinding(task));
+    const approval = approvedWithoutChange(task) ? HEADLESS_APPROVAL : approvalText(approvalBinding(task));
     const spec = this.currentSpecReport(task);
     // #1645 T4: the tier belongs in the brief the reviewer reads, and it survives a brief that cannot be built, because it comes from the receipt
     // rather than from the worktree. It is derived at the head the tier itself names, so the line never describes a head the filing did not classify.
@@ -7899,6 +7947,8 @@ export class Tasks {
     const resolvedHead = this.ownerReviewHead(initial) ?? this.findingHead(initial);
     let findingHead = resolvedHead;
     if (head !== undefined) {
+      // #2380: a head recorded on a task without a change would make the next filing owe the PR of that head.
+      if (this.d.sdlc?.config().mode === "enforce" && this.filingKind(initial).noChange) throw new PreEffectToolRefusal(`task #${initial.id}: ${HEADLESS_NEXT}`);
       try { findingHead = sdlcReceipt({ reviewedHead: head }, initial.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined)).reviewedHead; }
       catch (error) { throw new PreEffectToolRefusal(error instanceof Error ? error.message : "invalid finding head"); }
     }
@@ -7920,7 +7970,12 @@ export class Tasks {
         if (identity(task) !== original) throw new PreEffectToolRefusal("task review identity, privacy or findings changed during the verdict; review current work again");
         if (by !== USER && suppliedFindings && this.d.privateTurn?.(by) && !this.isPii(task)) throw new PreEffectToolRefusal("structured review of ordinary work is unavailable during a private turn");
         if (parsed.filter(item => item.severity === "nit").length > (this.d.sdlc?.config().maxNits ?? DEFAULT_MAX_NITS)) throw new PreEffectToolRefusal("review nit cap exceeded");
-        if (report?.items.length && !report.head && this.d.sdlc?.config().mode === "enforce") throw new PreEffectToolRefusal("a finding report requires a resolvable full reviewed head in enforce");
+        if (report?.items.length && !report.head && this.d.sdlc?.config().mode === "enforce") {
+          // #2380: a task without a change has no head, so an id it already carries is settled without one. A new finding still needs a head.
+          const noChange = this.filingKind(task).noChange, known = new Set(this.reviewFindingSets(task).flatMap(set => set.items.map(item => item.id)));
+          if (!noChange) throw new PreEffectToolRefusal("a finding report requires a resolvable full reviewed head in enforce");
+          if (report.items.some(item => !known.has(item.id))) throw new PreEffectToolRefusal(`task #${task.id}: a new finding needs a head, so drop it from findings and call hub_review again: ${HEADLESS_NEXT}`);
+        }
         if (this.d.sdlc?.config().mode === "enforce" && missingReopenReason.length) {
           const settled = missingReopenReason.map(({ item, disposition, by, reported }) =>
             item.id + " (" + disposition + " by " + (reported ? "the person, recorded by " + by : by === USER ? "the person" : by) + ")").join(", ");
@@ -8160,7 +8215,7 @@ export class Tasks {
     if (evidenceOnly) this.tellConductorEvidenceOnly(rejected, by);
     if (withdrawing) {
       this.releaseNotice(`task ${this.publicTitle(rejected)}: could not tell its owner the approval was withdrawn`, () =>
-        this.tell(rejected, `Task #${rejected.id}: ${by} withdrew approval and requests changes. Review the findings, then call hub_task_done with the updated head.`, pii));
+        this.tell(rejected, `Task #${rejected.id}: ${by} withdrew approval and requests changes. ${approvedWithoutChange(before) ? HEADLESS_WITHDRAWN : "Review the findings, then call hub_task_done with the updated head."}`, pii));
       return result(rejected);
     }
     // #1983: arev's stop signal (stop_after changes_requested heads, the last two each naming a new blocking id) replaces moving the task to another peer:

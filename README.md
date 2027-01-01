@@ -137,7 +137,10 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   stays in review without another rejection. Once those findings are
   settled, the hub checks the record again without a new run or submission.
   A `changes_requested` record returns
-  the task with its open Important IDs even when the gate passes. A review request lists
+  the task with its open Important IDs even when the gate passes.
+  With the built-in stages, a planning, review or test task that names no file change
+  [completes without a PR](docs/sdlc.md#completion-without-a-change-2380).
+  A review request lists
   the task's acceptance criteria by id, and a done report can name deliverable
   files that the hub hashes itself, so an approval binds the bytes reviewed, and
   `ahub deliverables` lists them. Extra

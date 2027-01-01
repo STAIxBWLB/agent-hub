@@ -38,6 +38,8 @@ interface SpecHost {
   cleanRefs: (input: unknown) => TaskRefs;
   configuredManualConductor: (by: PeerId) => boolean;
   readonly isPii: Tasks["isPii"];
+  /** #2380: with the lifecycle on, the task names no change, so no head exists to inspect. */
+  namesNoChange: (task: Task) => boolean;
   need: (id: unknown, open?: boolean, preEffect?: boolean, allowBacklog?: boolean) => Task;
   readonly publicMetadataText: Tasks["publicMetadataText"];
   readbackAdmit: (by: PeerId, check: () => void) => void;
@@ -238,6 +240,10 @@ export class SpecDomain {
     if (ackInput !== undefined && (pii || initialPrivate)) throw new PreEffectToolRefusal("spec_ack is unavailable for private work");
     if (ackInput !== undefined && (!config.enabled || config.review === "off")) throw new PreEffectToolRefusal("spec_ack is unavailable while specs review is disabled");
     if (!config.enabled || config.review === "off" || pii || initialPrivate) return inspection;
+    if (!declaredHead && this.host.namesNoChange(task)) {
+      if (ackInput !== undefined) throw new PreEffectToolRefusal(`task #${task.id} names no change, so no spec needs an acknowledgement; call hub_task_done again without spec_ack`);
+      return inspection;
+    }
     if (!this.d.inspectSpecs) {
       if (config.review === "require" && declaredHead) throw new PreEffectToolRefusal(`task #${task.id}: spec coverage is unknown because the spec inspector is unavailable at the submitted head; restore specs support or explicitly change specs.review`);
       if (ackInput !== undefined) throw new PreEffectToolRefusal("spec inspection is unavailable; cannot accept spec_ack");

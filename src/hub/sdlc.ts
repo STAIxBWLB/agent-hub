@@ -517,9 +517,12 @@ export function sdlcStatus(config: SdlcConfig, receipt: SdlcReceipt | undefined,
   const spec = config.mode !== "off" && receipt?.issue ? { spec: { issue: receipt.issue, state: specState(receipt, specEdit) } } : {};
   return { ...spec, ...(readback ? { readback } : {}), ...(security ? { securityPass: security } : {}), ...(evalGate ? { evalGate } : {}), ...(config.mode !== "off" && integrity ? { testIntegrity: integrity } : {}), ...(config.mode !== "off" && plan ? { planConformance: plan } : {}), ...(findings ? { findings } : {}), ...(config.mode !== "off" && definition && playbookStage(definition.base) ? { playbook: playbookStage(definition.base) } : {}), ...(shown ? { criteria } : {}), ...(custom ? { definition, ...custom } : {}), mode: config.mode, stage, blockers, ready: blockers.length === 0,
     actor: !definition ? "person" : shown && criteria.blockers.length ? "reviewer/person" : config.definitions ? definition.actor : baseActor(definition.base),
-    // #694: the identity blocker keeps its exact text for gate matching; the next step says how to supply it.
-    next: blockers[0] === "issue identity missing" ? "issue identity missing: name one issue (title #N, refs or hub_sdlc_record)" : blockers[0] ?? "person may inspect merge readiness; no automatic merge" };
+    next: nextStep(blockers) ?? "person may inspect merge readiness; no automatic merge" };
 }
+
+/** #694: the identity blocker keeps its exact text for gate matching; the next step says how to supply it. */
+export const nextStep = (blockers: readonly string[]): string | undefined =>
+  blockers[0] === "issue identity missing" ? "issue identity missing: name one issue (title #N, refs or hub_sdlc_record)" : blockers[0];
 
 function stageGates(def: StageDefinition, blockers: string[], checklist: string[]): { entry: string[]; exit: string[] } {
   const select = (gates: StageGate[]) => [...new Set(gates.flatMap(gate => {
@@ -704,7 +707,9 @@ export function reviewReadinessFromEvidence(evidence: PrEvidence | undefined, ex
 }
 
 /** `checks` (#824) names the required checks that were judged, so a fresh reviewer can be told which ones passed at this head; absent when the read was unknown. */
-export interface ReviewReadiness { head?: string; ready: boolean; blockers: string[]; reusedRun?: number; checks?: string[]; deferred?: string[]; draftApprovalEligible?: boolean }
+export interface ReviewReadiness { head?: string; ready: boolean; blockers: string[]; reusedRun?: number; checks?: string[]; deferred?: string[]; draftApprovalEligible?: boolean;
+  /** #2380: the task names no change, so no PR, head or CI evidence exists for it. */
+  noChange?: true }
 
 /** Only this repository's actual draft-deferral step can explain its failed macOS aggregate. */
 async function draftMacosDeferred(repository: string, head: string, node: any, run: SdlcGh): Promise<boolean> {
