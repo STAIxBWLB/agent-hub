@@ -2216,7 +2216,9 @@ var init_control_write_trace = __esm(() => {
     "record-capture",
     "drift-tick",
     "memory-sync",
-    "startup-recovery"
+    "startup-recovery",
+    "spec-check",
+    "lease-renewal"
   ];
   CONTROL_WRITE_REQUEST_MAX_AGE_MS = 5 * 60000;
   currentTrace = new AsyncLocalStorage;

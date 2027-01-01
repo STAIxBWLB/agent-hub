@@ -412,7 +412,7 @@ describe("control write telemetry: async span accounting (#1545)", () => {
   });
 });
 
-for (const phase of ["drift-tick", "memory-sync", "startup-recovery"] as const) {
+for (const phase of ["drift-tick", "memory-sync", "startup-recovery", "spec-check", "lease-renewal"] as const) {
   test("#2287 names a blocked " + phase + " outside a control request without exposing private work", () => {
     for (const visible of [true, false]) {
       let clock = 0;

@@ -1474,9 +1474,13 @@ export async function startDaemon(opts: DaemonOptions) {
   /** Every in-progress board task's long-term tasks: leases are held while work goes on, not only when the board changes. */
   function renewAllLeases(): void {
     if (!memoryStore) return;
-    for (const t of board.list("in_progress")) if (!tasks.isPii(t)) renewLeases(t);
+    observeBlocking("lease-renewal", () => { for (const t of board.list("in_progress")) if (!tasks.isPii(t)) renewLeases(t); });
   }
   let controlWriteTelemetry: ControlWriteTelemetry | undefined;
+  /** #2287: name a synchronous section in the loop-delay log. Fixed labels only; the work, its result and its errors are unchanged. */
+  function observeBlocking<T>(phase: "spec-check" | "lease-renewal", work: () => T): T {
+    return controlWriteTelemetry ? controlWriteTelemetry.observe(phase, () => !stopping, work) : work();
+  }
 
   /** Session-start cross-platform recall. Awaited before the peer can receive anything, so it rides on the first delivery. Fail-open. */
   const prefaceRuntime = createDaemonPreface({
@@ -2168,9 +2172,10 @@ export async function startDaemon(opts: DaemonOptions) {
       if (config.specs.enabled !== true || config.specs.review === "off") return undefined;
       return report;
     },
-    specsRead: (action, paths) => projectSpecs.read(action, paths),
+    // #2287: the one port behind each synchronous spec check (roadmap poll and edit, hub sweep, explicit hub_specs check or covers) and, below it, the one behind the spec list of the roadmap's unplaced and decompose reads, so a blocked loop can name it.
+    specsRead: (action, paths) => observeBlocking("spec-check", () => projectSpecs.read(action, paths)),
     specsState: () => projectSpecs.stateKey(),
-    specsList: () => { const list = projectSpecs.list(); if (!list) throw new Error("specs are off"); return list; },
+    specsList: () => observeBlocking("spec-check", () => { const list = projectSpecs.list(); if (!list) throw new Error("specs are off"); return list; }),
     ...(opts.roadmapGh ? { roadmapGh: opts.roadmapGh } : {}),
     roadmapConfig: () => config.roadmap ?? roadmapConfig(undefined),
     // R3 (#1481): the hub's own model, public text only (the caller screened it), never PII and never trusted: Tasks parses and checks the answer.
