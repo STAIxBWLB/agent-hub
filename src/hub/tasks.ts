@@ -50,7 +50,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiedChange, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -4380,6 +4380,12 @@ export class Tasks {
     return peer && this.d.bus.isRostered(peer) ? ` Ask the configured conductor ${peer} to inspect task #${task.id} and use hub_task_cancel if obsolete.` : "";
   }
 
+  /** #2380 AC4: the public change this verifier card answers to, or undefined. */
+  private verifiedSubject(task: Task): Task | undefined {
+    if (this.isPii(task) || !task.refs.commit) return undefined;
+    return verifiedChange(task, this.d.board.riskSubjects(task.refs.commit).filter(row => !this.isPii(row)));
+  }
+
   cancellationView(task: Task): Record<string, unknown> {
     const view = this.publicView(task);
     if (this.isPii(task)) return view;
@@ -4433,7 +4439,15 @@ export class Tasks {
           throw new PreEffectToolRefusal(`${error.message}. Check hub_task_show${next}`);
         }
         // #812 AC5: back in proposed or backlog with no execution evidence (the `hub_backlog_return_untouched` test: no branch, commit, PR, local check, done, verdict or reopen), an accepted-then-declined task is cancellable; any such evidence keeps today's refusal.
-        if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) {
+        // #2380 AC4: a verifier card has nothing left to do once its change is approved, whoever proposed it.
+        const change = personCancellation(task) ? undefined : this.verifiedSubject(task);
+        if (change?.state === "approved") requireCancellationRevision(task, input.expectedFlowRevision);
+        else if (change) {
+          const hint = this.cancellationHint(task);
+          const next = plannerCancellationHint(task, hint && `.${hint}`, proposer);
+          throw new PreEffectToolRefusal(`task #${task.id} verifies task #${change.id}, which is ${change.state}; the planner may cancel it once task #${change.id} is approved. Check hub_task_show ${change.id}${next}`);
+        }
+        else if (proposer !== by || !["backlog", "proposed"].includes(task.state) || taskHasWorkEvidence(task)) {
           const next = plannerCancellationHint(task, this.cancellationHint(task), proposer);
           throw new PreEffectToolRefusal(`planner may cancel only its own historically unaccepted backlog or proposed work${next}`);
         }
@@ -4448,10 +4462,11 @@ export class Tasks {
     if (task.history.length !== revision) throw new PreEffectToolRefusal("task flow revision changed");
     const cancelled = { reason: input.reason.trim(), ...(input.supersededBy ? { supersededBy: input.supersededBy.trim() } : {}), flowRevision: revision + 1, ...(withheld ? { withheld: true as const } : {}) };
     const capacity = this.capacityBefore(task);
-    const next = this.d.board.update(task.id, by, "cancelled", { state: "cancelled", reserved: null, cancelled }, cancelled.reason, { ...(withheld ? { withheld: true as const } : {}) }, revision);
+    const verified = this.verifiedSubject(task);
+    const next = this.d.board.update(task.id, by, "cancelled", { state: "cancelled", reserved: null, cancelled }, verified?.state === "approved" ? `${cancelled.reason} (verified task #${verified.id} is approved)` : cancelled.reason, { ...(withheld ? { withheld: true as const } : {}) }, revision);
     this.ciWatchers.cancel(task.id); this.heldReviews.delete(task.id);
     this.d.triage?.adec?.drop(task.id); // #2187: a closed task keeps no triage decision
-    if (!direct) this.releaseHubWorktree(task, task.owner);
+    if (!direct && !verified) this.releaseHubWorktree(task, task.owner); // #2380: a verifier's owner may still be in its checkout
     this.writePlannerNotices(next, capacity);
     this.releaseNotice(`task #${task.id}: cancellation cohort cleanup unavailable`, () => this.cohorts.leave(task.id));
     this.offered.delete(task.id);

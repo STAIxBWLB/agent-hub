@@ -386,6 +386,9 @@ export interface HistoryEntry extends ReviewHistory {
   reviewFindings?: ReviewFindingSet;
   /** Immutable artifact head of this verdict, including when lifecycle gates are off. */
   reviewedHead?: string;
+  /** #2380 AC4: the PR and head a filing, an approval or an adopted merge was made for. The board writes it with the event, so a later relink
+   * of the receipt does not change it. Absent on private work, without a PR or full head, and on entries from older hubs. */
+  settledFor?: { repo: string; pr: number; head: string };
   /** Host-only, id-only explanation for an approved record held by blockers from earlier PR heads. */
   arevCarried?: { record: string; head: string; ids: string[] };
   /**

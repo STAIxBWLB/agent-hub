@@ -1,4 +1,4 @@
-import type { Task } from "./board-types.ts";
+import type { HistoryEntry, Task } from "./board-types.ts";
 import { configPathList, matchConfigPath } from "./eval-gate.ts";
 import { completePlanInventory } from "./plan-conformance.ts";
 
@@ -96,9 +96,8 @@ export function isVerifierFiling(card: Task): boolean {
     && riskMinimum(card.sdlc.risk.tier).verifier;
 }
 
-/** #2322: infer a verification from two actual filings. Evidence paths in refs are fine,
- * but a separate change plan, a different base or another empty verifier cannot qualify. */
-export function verifiesHighChange(card: Task, subject: Task, head: string): boolean {
+/** What a verifier card and its change share, before any approval of the change is weighed. */
+function filedAgainst(card: Task, subject: Task, head: string): boolean {
   if (!isVerifierFiling(card) || card.id === subject.id || (card.state !== "approved" && card.state !== "in_review")
     || !card.reviewer || !card.owner || card.owner === card.reviewer
     || card.plan?.out_of_scope?.length || card.plan?.base && card.plan.base !== head
@@ -108,16 +107,23 @@ export function verifiesHighChange(card: Task, subject: Task, head: string): boo
     || !subject.owner || !subject.sdlc?.repo || !subject.sdlc.pr
     || subject.refs.commit !== head || subject.sdlc.risk?.head !== head || !riskMinimum(subject.sdlc.risk.tier).verifier
     || subject.class === "test" && !subject.plan?.paths?.length) return false;
+  return matchesChange({ id: card.id, class: card.class, owner: card.owner, state: card.state,
+    repo: card.sdlc.repo, pr: card.sdlc.pr, branch: card.refs.branch, commit: card.refs.commit },
+    { repo: subject.sdlc.repo, pr: subject.sdlc.pr, branch: subject.refs.branch, head, implementer: subject.owner });
+}
+
+/** #2322: infer a verification from two actual filings. Evidence paths in refs are fine,
+ * but a separate change plan, a different base or another empty verifier cannot qualify. */
+export function verifiesHighChange(card: Task, subject: Task, head: string): boolean {
+  if (!filedAgainst(card, subject, head)) return false;
   // Approval of the change may race a second verifier already filed against it.
   // An unrelated test filed after approval cannot claim the earlier review window.
   if (subject.state === "approved") {
     const approval = subject.history.findLast(h => h.event === "approved");
     const filing = card.history.findLast(h => h.event === "done");
-    if (!approval || !filing || filing.at > approval.at || (approval.reviewedHead ?? subject.sdlc.reviewedHead) !== head) return false;
+    if (!approval || !filing || filing.at > approval.at || (approval.reviewedHead ?? subject.sdlc?.reviewedHead) !== head) return false;
   }
-  return matchesChange({ id: card.id, class: card.class, owner: card.owner, state: card.state,
-    repo: card.sdlc.repo, pr: card.sdlc.pr, branch: card.refs.branch, commit: card.refs.commit },
-    { repo: subject.sdlc.repo, pr: subject.sdlc.pr, branch: subject.refs.branch, head, implementer: subject.owner });
+  return true;
 }
 
 /**
@@ -162,4 +168,36 @@ export function riskPlanFloor(review: { scope?: string; reviewers?: number } | u
   if (asked === undefined || asked >= minimum.reviewers) return undefined;
   const owes = `${minimum.reviewers} reviewer${minimum.reviewers === 1 ? "" : "s"}${minimum.verifier ? " plus a verifier card" : ""}`;
   return `plan review asked for ${asked} reviewer${asked === 1 ? "" : "s"}, below the minimum of ${owes}`;
+}
+
+/** #2380 AC4: what a filing, an approval or an adopted merge was made for, read from the row the event writes. */
+export function settlementOf(event: string, task: Task, reviewedHead?: string): HistoryEntry["settledFor"] {
+  const head = event === "done" ? task.refs.commit : event === "approved" ? reviewedHead : event === "merged outside the hub" ? task.sdlc?.mergeReadback?.head : undefined;
+  const { repo, pr } = task.sdlc ?? {};
+  if (!head || !/^[a-f0-9]{40}$/.test(head) || !repo || !pr || task.signals.includes("pii") || task.signals.includes("pii_path")) return undefined;
+  return { repo, pr, head };
+}
+
+/** #2380 AC4: the card was filed before the change was settled, and both were recorded for the PR and head the two name now. The receipt alone
+ * proves neither, because a relink changes it in place. A verdict or filing after the approval replaces it. Times have millisecond precision: a tie proves no order. */
+function settledAfter(card: Task, subject: Task, head: string): boolean {
+  const settled = subject.history.findLast(h => ["approved", "merged outside the hub", "changes_requested", "reopened", "done", "done (checking)"].includes(h.event));
+  const filing = card.history.findLast(h => h.event === "done");
+  const current = (entry: HistoryEntry, task: Task): boolean => entry.settledFor?.head === head && entry.settledFor.pr === task.sdlc?.pr
+    && entry.settledFor.repo.toLowerCase() === task.sdlc.repo?.toLowerCase();
+  return !!settled && (settled.event === "approved" || settled.event === "merged outside the hub") && !!filing && filing.at < settled.at && current(settled, subject) && current(filing, card);
+}
+
+/**
+ * #2380 AC4: the change a filed verifier card answers to. It starts from the rule that lets the card be approved (#2322) and asks for more,
+ * because the card closes without a verdict: both risk tiers are for the card's own commit, and each task's repository is its receipt's.
+ * A change still in review comes first: the card is not finished with while one of them needs it.
+ */
+export function verifiedChange(card: Task, subjects: Task[]): Task | undefined {
+  const head = card.refs.commit;
+  if (card.state !== "in_review" || !head || card.sdlc?.risk?.head !== head) return undefined;
+  const changes = subjects.filter(subject => filedAgainst(card, subject, head)
+    && (!subject.refs.repo || subject.refs.repo.toLowerCase() === subject.sdlc?.repo?.toLowerCase())
+    && (subject.state !== "approved" || settledAfter(card, subject, head)));
+  return changes.find(change => change.state !== "approved") ?? changes[0];
 }

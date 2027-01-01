@@ -124,7 +124,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   owners by task class (among adjacent same-kind peers of one preference rank that
   tie on workload and quota, and all report a quota pace, the account burning its
   window slowest goes first), and owners of overlapping work are told what changed. A
-  peer that accepted or finished a task never reviews it. When AREV stops after two
+  peer that accepted or finished a task never reviews it. A planner can cancel a
+  leftover verifier card once its change is approved, whoever proposed the card. When AREV stops after two
   failed runs of a head, the person (`ahub task assign <id> arev --role reviewer`) or
   the conductor (`hub_task_assign`) can ask for one more run. Before retrying,
   [inspect the retained output](docs/sdlc.md#inspect-a-failed-arev-run-2299)
