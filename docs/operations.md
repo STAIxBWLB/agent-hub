@@ -1916,8 +1916,9 @@ From 0.74.0 the phases `drift-tick`, `memory-sync` and `startup-recovery` name t
 sweep and notice check, one whole memory sync and one startup repair batch (#2287). A
 long `memory-sync` span is mostly waiting and does not show that the sync blocked the loop.
 The phase `spec-check` names one synchronous read of the design specs (#2287): a roadmap read
-or edit, the hub's five-minute sweep, or an explicit `hub_specs` check or covers request. The
-log does not say which, so look for what ran at that time. `lease-renewal` names one pass that
+or edit, the spec list behind the roadmap's unplaced and decompose reads, the hub's five-minute
+sweep, or an explicit `hub_specs` check or covers request. The log does not say which, so look
+for what ran at that time. `lease-renewal` names one pass that
 renews the memory leases of the tasks in progress.
 The probe is unref'd and stopped at daemon shutdown or failed startup. The
 [historical window correlation](verification/2026-11-03-control-write-stall-windows.md)

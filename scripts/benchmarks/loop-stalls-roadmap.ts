@@ -1,6 +1,8 @@
 // #2287. Replay cells for two callers the field logs left unnamed: the roadmap's spec check and the lease renewal.
+import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { isolated, isolatedRoot, observeProject, offlineDaemon, type Replay } from "./loop-stalls-background.ts";
 import type { StallEvent } from "./loop-stalls-2287.ts";
 import type { SpecsCheckReport } from "../../src/hub/specs.ts";
@@ -12,17 +14,17 @@ const FILES_PER_SPEC = 24, FILE_BYTES = 4096, LEASED_TASKS = 8;
 const SETTLE_MS = 1_200;
 type SpecCell = keyof typeof SPEC_CELLS;
 type Phase = "spec-check" | "lease-renewal";
-/** `fresh` holds, for each spec check of the drive, how many specs it read as fresh. A check that threw, or returned errors, counts as none. */
+/** `spanMs` is the interval the daemon recorded for its log. `fresh` holds, for each spec read of the drive, how many specs a check read as fresh or a list returned. A read that threw, or returned errors, counts as none. */
 export type Drive = { label: string; wallMs: number; calls: number; spanMs: number[]; fresh: number[] };
 type Cell = { drives: Drive[]; events: StallEvent[]; lost: number };
 
-/** Each drive of a spec cell in order, with the spec checks it must run. */
+/** Each drive of a spec cell in order, with the spec reads it must run. The unplaced list reads the specs once to list them and once to check them. */
 const SPEC_DRIVES: [label: string, checks: number][] = [["other-view-poll", 0], ["roadmap-poll", 1], ["roadmap-poll", 1], ["roadmap-poll", 1],
-  ["roadmap-edit", 1], ["sweep-first", 1], ["sweep-after-commit", 1], ["sweep-unchanged", 0]];
+  ["roadmap-edit", 1], ["sweep-first", 1], ["sweep-after-commit", 1], ["sweep-unchanged", 0], ["roadmap-unplaced", 2]];
 
 /** What each drive must have done. A daemon that quietly skipped or failed a check would otherwise report a fast, empty result. `shown` is the fresh count each roadmap poll put on the page. */
 export function missingControls(specs: number, cell: { drives: Drive[]; shown: number[] }): string[] {
-  const row = (label: string, checks: number, fresh: number[]) => `${label} ${checks} checks, fresh ${fresh.join(",") || "none"}`;
+  const row = (label: string, checks: number, fresh: number[]) => `${label} ${checks} reads, fresh ${fresh.join(",") || "none"}`;
   const missing: string[] = [];
   for (let i = 0; i < Math.max(SPEC_DRIVES.length, cell.drives.length); i++) {
     const want = SPEC_DRIVES[i], got = cell.drives[i];
@@ -48,6 +50,24 @@ export function missingLeaseControls(cell: { drives: Drive[]; passes: LeasePass[
   return missing;
 }
 
+/** A control that fails inside a child. `isolated` drops the child's stderr, so the child prints this fixed text instead of its cell. */
+export class MissedControl extends Error {}
+type Outcome<T> = T | { missed: string };
+export async function outcome<T>(run: () => Promise<T>): Promise<Outcome<T>> {
+  try { return await run(); } catch (error) { if (error instanceof MissedControl) return { missed: error.message }; throw error; }
+}
+
+/** The cell, or an error that names the control it missed and where to look. */
+export function accepted<T extends object>(label: string, got: Outcome<T>, missing: (cell: T) => string[]): T {
+  const missed = "missed" in got ? [got.missed] : missing(got);
+  if (missed.length) throw new Error(`${label} missed a control, so its times are not reported: ${missed.join("; ")}. Inspect that caller in src/hub and the fixture in scripts/benchmarks/loop-stalls-roadmap.ts, then run --roadmap again.`);
+  return got as T;
+}
+
+/** Every delay the probe logged, startup included: one that no span covers must fail the report, not leave it. */
+export const loggedStalls = ({ delays, lost }: ReturnType<ReturnType<typeof observeProject>>): Pick<Cell, "events" | "lost"> =>
+  ({ events: delays.map(row => row.event), lost });
+
 /** Starts one offline daemon and times every run of `phase` in it. */
 async function fixtureDaemon(replay: Replay, phase: Phase, cwd: string, stateDir: string, memory: boolean) {
   const { ControlWriteTelemetry } = await import("../../src/hub/control-write-trace.ts");
@@ -61,27 +81,32 @@ async function fixtureDaemon(replay: Replay, phase: Phase, cwd: string, stateDir
   ControlWriteTelemetry.prototype.start = function () {
     read = observeProject(this, "A", replay);
     const observe = this.observe.bind(this);
+    const { recent } = this as unknown as { recent: { phase: string; startedAt: number; endedAt: number }[] };
     this.observe = (name, guard, work, visible) => {
-      const from = performance.now();
+      const last = recent.at(-1);
       let fresh = 0;
       try {
-        const value = observe(name, guard, work, visible), report = value as Partial<SpecsCheckReport> | undefined;
-        if (name === "spec-check" && report?.errors === 0 && !report.truncated) fresh = report.freshness?.filter(spec => spec.state === "fresh").length ?? 0;
+        const value = observe(name, guard, work, visible), report = value as Partial<SpecsCheckReport & { specs: unknown[] }> | undefined;
+        if (name === "spec-check" && report?.errors === 0 && !report.truncated) fresh = (report.freshness?.filter(spec => spec.state === "fresh") ?? report.specs)?.length ?? 0;
         return value;
-      } finally { if (name === phase) spans.push({ ms: performance.now() - from, fresh }); }
+      } finally {
+        // The interval ends before the daemon writes its log line. A read the daemon did not record is not counted, so its drive misses the control.
+        const span = recent.at(-1);
+        if (name === phase && span !== last && span?.phase === phase) spans.push({ ms: span.endedAt - span.startedAt, fresh });
+      }
     };
     start.call(this);
   };
   let daemon: Awaited<ReturnType<typeof startDaemon>>;
   try {
     daemon = await startDaemon({ ...options, cwd, stateDir, projectId: "synthetic-2287", agentDrift: false,
-      mergeReadbackTrigger: tick => { sweep = tick; return () => {}; },
+      roadmapGh: async () => ({ code: 0, stdout: "[]" }), mergeReadbackTrigger: tick => { sweep = tick; return () => {}; },
       config: { ...config, roles: {}, specs: { ...DEFAULT_CONFIG.specs, enabled: !memory },
         memory: { ...DEFAULT_CONFIG.memory, native: memory, enabled: false, sync_interval_min: 0 } } });
   } finally { ControlWriteTelemetry.prototype.start = start; }
   const person = await ControlClient.connect(stateDir, { role: "console", projectRoot: cwd });
   await Bun.sleep(SETTLE_MS);
-  const from = performance.now(), drives: Drive[] = [];
+  const drives: Drive[] = [];
   const drive = async <T>(label: string, work: () => T | Promise<T>): Promise<T> => {
     const first = spans.length, began = performance.now();
     const value = await work();
@@ -91,11 +116,8 @@ async function fixtureDaemon(replay: Replay, phase: Phase, cwd: string, stateDir
     drives.push({ label, wallMs, calls: seen.length, spanMs: seen.map(span => replay.round(span.ms)), fresh: seen.map(span => span.fresh) });
     return value;
   };
-  return { person, drive, spans, sweep: () => { if (!sweep) throw new Error("sweep was not bound"); sweep(); },
-    result: (): Cell => {
-      const { delays, lost } = read!();
-      return { drives, events: delays.map(row => row.event).filter(event => event.expected >= from), lost };
-    },
+  return { person, drive, spans, sweep: () => { if (!sweep) throw new MissedControl("the hub did not bind its sweep"); sweep(); },
+    result: (): Cell => ({ drives, ...loggedStalls(read!()) }),
     stop: async () => { person.close(); await daemon.stop(); } };
 }
 
@@ -103,9 +125,11 @@ function project(root: string, replay: Replay) {
   const cwd = join(root, "project"), stateDir = join(root, "project-state");
   mkdirSync(cwd); mkdirSync(stateDir);
   replay.git(cwd, "init", "--quiet", "--initial-branch=main");
-  const commit = () => {
-    replay.git(cwd, "add", "-A");
-    replay.git(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "--allow-empty", "-m", "fixture");
+  // Asynchronous, so a commit between two drives does not block the daemon that shares this thread.
+  const git = (...args: string[]) => promisify(execFile)("/usr/bin/git", ["-C", cwd, ...args], { env: replay.GIT_ENV, timeout: 30_000 });
+  const commit = async () => {
+    await git("add", "-A");
+    await git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--quiet", "--allow-empty", "-m", "fixture");
     return readFileSync(join(cwd, ".git/refs/heads/main"), "utf8").trim();
   };
   return { cwd, stateDir, commit };
@@ -118,11 +142,11 @@ async function specsChild(root: string, replay: Replay, specs: number) {
     mkdirSync(join(cwd, `src/area-${i}`), { recursive: true });
     for (let n = 0; n < FILES_PER_SPEC; n++) writeFileSync(join(cwd, `src/area-${i}/file-${n}.ts`), `${i}/${n}\n`.padEnd(FILE_BYTES, "x"));
   }
-  const verified = commit();
+  const verified = await commit();
   mkdirSync(join(cwd, "docs/specs"), { recursive: true });
   for (let i = 0; i < specs; i++) writeFileSync(join(cwd, `docs/specs/area-${i}.md`),
     ["---", `id: area-${i}`, "type: module", `title: Area ${i}`, "status: active", `paths: [src/area-${i}]`, `verified-against: ${verified}`, "---", "", "Synthetic.", ""].join("\n"));
-  commit();
+  await commit();
   const board = new Board(join(stateDir, "hub.db"));
   const milestone = board.newMilestone({ title: "Synthetic milestone", outcome: "Synthetic outcome" }, "user");
   for (let i = 0; i < specs; i++) board.linkMilestone(milestone.id, "spec", `area-${i}`, "user", board.milestone(milestone.id)!.revision);
@@ -132,7 +156,7 @@ async function specsChild(root: string, replay: Replay, specs: number) {
   try {
     const poll = async (view: string) => {
       const page = await hub.person.request({ t: "ui_snapshot", after: 0, view });
-      if (page.ok !== true || (page.roadmap !== undefined) !== (view === "roadmap")) throw new Error(`${view} poll did not return its own page; check dashboardSnapshot and the fixture`);
+      if (page.ok !== true || (page.roadmap !== undefined) !== (view === "roadmap")) throw new MissedControl(`the ${view} poll did not return its own page`);
       return page;
     };
     await hub.drive("other-view-poll", () => poll("board"));
@@ -142,12 +166,15 @@ async function specsChild(root: string, replay: Replay, specs: number) {
       shown.push(page.roadmap?.milestones?.[0]?.rollup?.specs?.fresh ?? 0);
     }
     const edited = await hub.drive("roadmap-edit", () => hub.person.request({ t: "task", op: "hub_roadmap_edit", args: { op: "edit", id: milestone.id, revision, fields: { title: "Edited milestone" } } }));
-    if (edited.ok !== true) throw new Error("roadmap edit refused; check the fixture's milestone and its revision");
+    if (edited.ok !== true) throw new MissedControl("the hub refused the roadmap edit");
     // The first sweep fills the hub's cached answer, so the one after the commit shows that the repository key dropped it.
     await hub.drive("sweep-first", () => hub.sweep());
-    commit();
+    await commit();
+    await Bun.sleep(SETTLE_MS);
     await hub.drive("sweep-after-commit", () => hub.sweep());
     await hub.drive("sweep-unchanged", () => hub.sweep());
+    const unplaced = await hub.drive("roadmap-unplaced", () => hub.person.request({ t: "task", op: "hub_roadmap_unplaced", args: { repo: "example/repo" } }));
+    if (unplaced.ok !== true) throw new MissedControl("the hub refused the unplaced list");
     return { ...hub.result(), specs, filesPerSpec: FILES_PER_SPEC, shown };
   } finally { await hub.stop(); }
 }
@@ -156,7 +183,7 @@ async function leaseChild(root: string, replay: Replay) {
   const { Board } = await import("../../src/hub/board.ts");
   const { MemoryStore, memoryProjectKey, taskKey } = await import("@staix/agent-mem");
   const { cwd, stateDir, commit } = project(root, replay);
-  commit();
+  await commit();
   const key = memoryProjectKey(cwd), board = new Board(join(stateDir, "hub.db")), store = new MemoryStore();
   if (!store.dir.startsWith(root + "/")) throw new Error("fixture memory escaped");
   const goals: string[] = [];
@@ -199,9 +226,6 @@ async function leaseChild(root: string, replay: Replay) {
   } finally { delete process.env.AMEM_HOME; await hub.stop(); store.close(); }
 }
 
-const missed = (label: string, missing: string[]) =>
-  `${label} missed a control, so its times are not reported: ${missing.join("; ")}. Inspect that caller in src/hub and the fixture in scripts/benchmarks/loop-stalls-roadmap.ts, then run --roadmap again.`;
-
 export async function runRoadmapCells(replay: Replay): Promise<number> {
   const cells: Record<string, unknown> = {}, events: StallEvent[] = [];
   let lostEvents = 0;
@@ -212,15 +236,9 @@ export async function runRoadmapCells(replay: Replay): Promise<number> {
     cells[label] = rest;
   };
   for (const [label, specs] of Object.entries(SPEC_CELLS)) {
-    const cell = await isolated<Awaited<ReturnType<typeof specsChild>>>(replay, label, import.meta.path);
-    const missing = missingControls(specs, cell);
-    if (missing.length) throw new Error(missed(label, missing));
-    keep(label, cell);
+    keep(label, accepted(label, await isolated<Outcome<Awaited<ReturnType<typeof specsChild>>>>(replay, label, import.meta.path), cell => missingControls(specs, cell)));
   }
-  const lease = await isolated<Awaited<ReturnType<typeof leaseChild>>>(replay, "leases", import.meta.path);
-  const missingLease = missingLeaseControls(lease);
-  if (missingLease.length) throw new Error(missed("leases", missingLease));
-  keep("leases", lease);
+  keep("leases", accepted("leases", await isolated<Outcome<Awaited<ReturnType<typeof leaseChild>>>>(replay, "leases", import.meta.path), missingLeaseControls));
   const coverage = { schema: replay.REPORT_SCHEMA, case: "roadmap", events, lostEvents };
   const check = replay.checkReport(coverage);
   const text = JSON.stringify({ ...coverage, check, observed: cells });
@@ -233,5 +251,5 @@ if (import.meta.main) {
   const root = isolatedRoot(), cell = process.env.AHUB_LS_BACKGROUND ?? "";
   if (cell !== "leases" && !(cell in SPEC_CELLS)) throw new Error("child isolation");
   const replay = await import("./loop-stalls-2287.ts");
-  console.log(JSON.stringify(cell === "leases" ? await leaseChild(root, replay) : await specsChild(root, replay, SPEC_CELLS[cell as SpecCell])));
+  console.log(JSON.stringify(await outcome<object>(() => cell === "leases" ? leaseChild(root, replay) : specsChild(root, replay, SPEC_CELLS[cell as SpecCell]))));
 }

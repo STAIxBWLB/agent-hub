@@ -238,8 +238,9 @@ export function seedCaseA(file: string, projectRoot: string, size: "large" | "sm
   return { deliveries: deliveryCount, tasks: taskCount, payloadBytes };
 }
 
+export const GIT_ENV = { PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 export function git(cwd: string, ...args: string[]): void {
-  const r = spawnSync("/usr/bin/git", ["-C", cwd, ...args], { env: { PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }, timeout: 30_000, encoding: "utf8" });
+  const r = spawnSync("/usr/bin/git", ["-C", cwd, ...args], { env: GIT_ENV, timeout: 30_000, encoding: "utf8" });
   if (r.status !== 0) throw new Error("fixture git failed");
 }
 
@@ -700,7 +701,7 @@ function writeOutput(file: string, value: unknown): void {
 
 async function main(argv: string[]): Promise<number> {
   if (argv.length === 1 && (argv[0] === "--background" || argv[0] === "--roadmap")) {
-    const replay: import("./loop-stalls-background.ts").Replay = { git, seedCaseA, GAP_MS, STALL_FLOOR_MS, lostStallCount, spawnReplay, CleanupFailed, privacyFindings, REPORT_SCHEMA, checkReport, round };
+    const replay: import("./loop-stalls-background.ts").Replay = { git, GIT_ENV, seedCaseA, GAP_MS, STALL_FLOOR_MS, lostStallCount, spawnReplay, CleanupFailed, privacyFindings, REPORT_SCHEMA, checkReport, round };
     if (argv[0] === "--roadmap") return (await import("./loop-stalls-roadmap.ts")).runRoadmapCells(replay);
     return (await import("./loop-stalls-background.ts")).runBackgroundCells(replay);
   }

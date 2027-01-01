@@ -2172,10 +2172,10 @@ export async function startDaemon(opts: DaemonOptions) {
       if (config.specs.enabled !== true || config.specs.review === "off") return undefined;
       return report;
     },
-    // #2287: the one port behind each synchronous spec read (roadmap poll and edit, hub sweep, explicit hub_specs check or covers), so a blocked loop can name it.
+    // #2287: the one port behind each synchronous spec check (roadmap poll and edit, hub sweep, explicit hub_specs check or covers) and, below it, the one behind the spec list of the roadmap's unplaced and decompose reads, so a blocked loop can name it.
     specsRead: (action, paths) => observeBlocking("spec-check", () => projectSpecs.read(action, paths)),
     specsState: () => projectSpecs.stateKey(),
-    specsList: () => { const list = projectSpecs.list(); if (!list) throw new Error("specs are off"); return list; },
+    specsList: () => observeBlocking("spec-check", () => { const list = projectSpecs.list(); if (!list) throw new Error("specs are off"); return list; }),
     ...(opts.roadmapGh ? { roadmapGh: opts.roadmapGh } : {}),
     roadmapConfig: () => config.roadmap ?? roadmapConfig(undefined),
     // R3 (#1481): the hub's own model, public text only (the caller screened it), never PII and never trusted: Tasks parses and checks the answer.

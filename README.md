@@ -67,7 +67,8 @@ ahub ui                                      # the web dashboard
 If a verified daemon child is still starting after 12 seconds, `ahub up` reports
 its PID and keeps waiting for readiness. Completed starts write phase timings to
 `hub.log`; [startup diagnostics](docs/operations.md#install-and-start) explains
-the 120-second outer bound and the next step for unconfirmed readiness.
+the 120-second outer bound and the next step for unconfirmed readiness. The log also names
+what blocked the daemon when it can; see [loop delay](docs/operations.md#control-write-timing-and-loop-delay-1126).
 
 `ahub setup` also installs the hub's own skills for Codex, Kimi, Qwen, Jcode, Pi and agy behind a
 `.ahub-skill.json` marker (`ahub setup --undo` removes only unmodified trees it wrote; on an agent-suite

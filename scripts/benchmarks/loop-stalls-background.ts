@@ -7,7 +7,7 @@ import type { ControlWriteTelemetry } from "../../src/hub/control-write-trace.ts
 import type { HubConfig } from "../../src/hub/config.ts";
 import type { StallEvent } from "./loop-stalls-2287.ts";
 
-export type Replay = Pick<typeof import("./loop-stalls-2287.ts"), "git" | "seedCaseA" | "GAP_MS" | "STALL_FLOOR_MS" | "lostStallCount" | "spawnReplay" | "CleanupFailed" | "privacyFindings" | "REPORT_SCHEMA" | "checkReport" | "round">;
+export type Replay = Pick<typeof import("./loop-stalls-2287.ts"), "git" | "GIT_ENV" | "seedCaseA" | "GAP_MS" | "STALL_FLOOR_MS" | "lostStallCount" | "spawnReplay" | "CleanupFailed" | "privacyFindings" | "REPORT_SCHEMA" | "checkReport" | "round">;
 type Label = "A" | "B";
 type ProjectInterval = { project: Label; event: StallEvent };
 
