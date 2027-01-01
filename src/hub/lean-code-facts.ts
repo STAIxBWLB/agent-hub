@@ -93,8 +93,12 @@ export function screenLeanSymbols(value: LeanPrContextValue, allowed?: (text: st
 
 export function leanSkipped(value: unknown): boolean {
   const skipped = object(value);
-  if (!skipped || Object.keys(skipped).length !== SKIPPED.length || SKIPPED.some(key => !count(skipped[key]))) throw Error();
-  return SKIPPED.some(key => skipped[key] !== 0);
+  if (!skipped || SKIPPED.some(key => !Object.hasOwn(skipped, key) || !count(skipped[key]))) throw Error();
+  // alean 0.10.0 and later omit nesting when no file exceeded the depth limit.
+  const nested = Object.hasOwn(skipped, "nesting");
+  if (Object.keys(skipped).length !== SKIPPED.length + (nested ? 1 : 0)) throw Error();
+  if (nested && (!count(skipped.nesting) || skipped.nesting === 0)) throw Error();
+  return nested || SKIPPED.some(key => skipped[key] !== 0);
 }
 
 export function decodeLeanPrContext(raw: string, input: LeanPrContextInvocation, base: string, head: string, primitives: LeanPrimitives, version: string): LeanPrContextValue {
