@@ -2,6 +2,7 @@ import { mergeSkills, parseSkills, type SkillObservation } from "./skills-teleme
 import { readSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { isRecord, sha256Hex } from "../primitives.ts";
+import type { SpecsFreshnessState } from "./specs.ts";
 
 export interface SpecReadRow { id: string; sha256: string }
 export interface SpecTelemetry {
@@ -11,14 +12,18 @@ export interface SpecTelemetry {
   specsRead: SpecReadRow[];
 }
 
+/** #2674: one spec's state when a public notice first named it. Log only, never in the ledger. */
+export interface SpecFreshnessRow { id: string; state: SpecsFreshnessState }
+
 export const MAX_SPECS = 64;
+export const SPEC_FRESHNESS_STATES: ReadonlySet<unknown> = new Set<SpecsFreshnessState>(["fresh", "stale", "unverified", "nonancestor", "unknown"]);
 const SPEC_ID_MAX = 160;
 const TURN = /^[A-Za-z0-9][A-Za-z0-9.#_:-]{0,127}$/;
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 
 // Markdown permits prose as an id. Never put it in the ledger or log, even when it passes the PII screen.
-function telemetryId(id: string): string {
+export function telemetryId(id: string): string {
   return id.length <= SPEC_ID_MAX && ID.test(id) ? id : "sha256:" + sha256Hex(id);
 }
 
@@ -44,6 +49,18 @@ export function parseSpecTelemetry(value: unknown): SpecTelemetry | undefined {
     rows.push({ id: row.id, sha256: row.sha256 });
   }
   return snapshot(specsCovering, rows);
+}
+
+/** All rows or none: a list that breaks the contract is dropped whole. The answer is in covering order. */
+export function parseSpecFreshness(value: unknown, covering: readonly string[]): SpecFreshnessRow[] | undefined {
+  if (!Array.isArray(value) || !value.length || value.length > MAX_SPECS) return;
+  const known = new Set(covering), states = new Map<string, SpecsFreshnessState>();
+  for (const row of value) {
+    if (!isRecord(row) || Object.keys(row).sort().join() !== "id,state" || typeof row.id !== "string" || !known.has(row.id)
+      || states.has(row.id) || !SPEC_FRESHNESS_STATES.has(row.state)) return;
+    states.set(row.id, row.state as SpecsFreshnessState);
+  }
+  return covering.flatMap(id => states.has(id) ? [{ id, state: states.get(id)! }] : []);
 }
 
 // Retain the latest digest and the most recent distinct ids, in observation order.

@@ -1,5 +1,7 @@
 import type { BriefFile } from "./review-brief.ts";
-import { GIT_SAFE_OPTIONS, parseSpecsConfig, SpecsEngine, type SpecsConfig, type SpecsCheckReport, type SpecsCoverReport } from "./specs.ts";
+import { sanitize } from "./envelope.ts";
+import { GIT_SAFE_OPTIONS, parseSpecsConfig, SpecsEngine, type SpecsConfig, type SpecsCheckReport, type SpecsCoverReport, type SpecsFreshnessState } from "./specs.ts";
+import { telemetryId } from "./specs-telemetry.ts";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { hubGitSync } from "./git.ts";
@@ -16,9 +18,20 @@ export interface SpecTaskReport {
   truncated?: boolean;
   reason?: string;
 }
+/**
+ * #2674: the checkout just before a covering notice was answered. `at` is early by EXPOSURE_MARGIN_MS, so an edit made just before the notice also counts as a
+ * change. `specs` holds the file behind each measured id (in its recorded form) that no other spec had.
+ */
+export interface SpecExposure { root: string; at: number; head: string; index: string; shallow: string; untracked: string; specs: readonly { id: string; path: string }[] }
+export type SpecExposureRead = (ids: readonly string[]) => SpecExposure | undefined;
 export interface SpecsStatus { specCount: number; documents: number; errors: number; stale: number; truncated: boolean }
 
+// File times come from a coarser clock than Date.now(), and some file systems keep whole seconds.
+const EXPOSURE_MARGIN_MS = 2_000;
 const UNAVAILABLE = new Set(["discovery-unavailable", "snapshot-unavailable", "coverage-unavailable"]);
+
+/** An id as a notice receipt records it (specNotice, then the spec ledger). */
+const recordedId = (id: string): string => telemetryId(sanitize(id));
 
 /** Host-bound repository inspection only. Tasks owns caller/privacy projection and every board write. */
 export class SpecTaskInspector {
@@ -65,20 +78,67 @@ export class SpecTaskInspector {
    * ponytail: an unstaged edit in the daemon's own checkout keeps the key; the roadmap's hour backstop bounds that, and an off-loop check is the upgrade path.
    */
   stateKey(): string | undefined {
+    const git = this.gitState();
+    try { return git && JSON.stringify([this.config(), git.head, git.index]); } catch { return undefined; }
+  }
+
+  /** HEAD and the identity of the index file and of the shallow boundary, in one git call. */
+  private gitState(): Pick<SpecExposure, "head" | "index" | "shallow"> | undefined {
     try {
-      const result = hubGitSync(["-C", this.root, ...GIT_SAFE_OPTIONS, "rev-parse", "HEAD", "--git-path", "index"], { encoding: "utf8", timeout: 2000 });
-      const [head, index] = result.status === 0 ? String(result.stdout).trim().split("\n") : [];
-      if (!head || !index) return undefined;
-      const info = statSync(resolve(this.root, index));
-      return JSON.stringify([this.config(), head, info.dev, info.ino, info.size, info.mtimeMs]);
+      const result = hubGitSync(["-C", this.root, ...GIT_SAFE_OPTIONS, "rev-parse", "HEAD", "--git-path", "index", "--git-path", "shallow"], { encoding: "utf8", timeout: 2000 });
+      const [head, index, shallow] = result.status === 0 ? String(result.stdout).trim().split("\n") : [];
+      if (!head || !index || !shallow) return undefined;
+      const identity = (path: string, optional = false): string => {
+        const info = statSync(resolve(this.root, path), { throwIfNoEntry: !optional });
+        return info ? [info.dev, info.ino, info.size, info.mtimeMs].join() : "absent";
+      };
+      return { head, index: identity(index), shallow: identity(shallow, true) };
     } catch { return undefined; }
   }
 
-  notice(paths: readonly string[]): SpecsCoverReport | undefined {
+  /** With the file times, everything a spec's state is computed from. */
+  private checkoutState(seen?: ReadonlySet<string>): Pick<SpecExposure, "head" | "index" | "shallow" | "untracked"> | undefined {
+    const git = this.gitState(), untracked = git && this.engine().untrackedKey(seen);
+    return git && untracked ? { ...git, untracked } : undefined;
+  }
+
+  /**
+   * `exposure` is for the caller that measures the recorded `ids` (#2674), to be read before the notice is answered. Its `at` precedes the coverage, so a later
+   * edit counts. Undefined, with nothing read, when none of the ids can get a state.
+   */
+  notice(paths: readonly string[]): SpecsCoverReport & { exposure?: SpecExposureRead } | undefined {
     const config = this.config();
     if (!config.enabled || config.review === "off" || !paths.length) return undefined;
-    const report = this.engine().covers(paths);
-    return report.specs.length ? report : undefined;
+    const scanned: string[] = [], at = Date.now() - EXPOSURE_MARGIN_MS, report = this.engine().covers(paths, scanned);
+    if (!report.specs.length) return undefined;
+    return { ...report, exposure: ids => {
+      const uses = new Map<string, number>();
+      for (const id of scanned.map(recordedId)) uses.set(id, (uses.get(id) ?? 0) + 1);
+      const specs = report.specs.map(spec => ({ id: recordedId(spec.id), path: spec.path })).filter(spec => ids.includes(spec.id) && uses.get(spec.id) === 1);
+      const checkout = specs.length ? this.checkoutState() : undefined;
+      return checkout && { root: this.root, at, ...checkout, specs };
+    } };
+  }
+
+  /**
+   * #2674: one state per recorded id as the exposure had it. Null: the id was or is not one spec's alone, it moved to another file, or its inputs may have
+   * changed since.
+   * ponytail: a tracked change, index or HEAD that came and went while this ran can go unseen (limit stated in #2674), and a stamped commit that was fetched
+   * meanwhile turns `unknown` into `nonancestor`. A snapshot of the inputs is the upgrade path.
+   */
+  freshnessAt(exposure: SpecExposure, ids: readonly string[]): (SpecsFreshnessState | null)[] {
+    const measured = exposure.specs.some(spec => ids.includes(spec.id)) ? this.engine().measured() : undefined;
+    if (!measured) return ids.map(() => null);
+    const rows = measured.rows.flatMap(row => row.id === undefined ? [] : [{ ...row, id: recordedId(row.id) }]);
+    const found = ids.map(id => {
+      const own = rows.filter(row => row.id === id);
+      return own.length === 1 && exposure.specs.some(spec => spec.id === id && spec.path === own[0]!.path) ? own[0]! : null;
+    });
+    // Compared after the measurement, so a change while it ran is seen as well.
+    const untouched = this.engine().untouchedSince(new Set(found.flatMap(row => row ? [row.path] : [])), exposure.at);
+    const checkout = this.checkoutState(measured.untracked);
+    if (!checkout || (["head", "index", "shallow", "untracked"] as const).some(part => checkout[part] !== exposure[part])) return ids.map(() => null);
+    return found.map(row => row && untouched.has(row.path) ? row.state : null);
   }
 
   read(action: "check", paths: readonly string[]): SpecsCheckReport;

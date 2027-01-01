@@ -321,3 +321,158 @@ test("interleaved turns preserve their own digests and update only the current b
   expect(folded(f.events)?.specsRead?.[0]).toEqual({ id: digest("bus"), sha256: newer });
   expect(projectEventRow(JSON.stringify({ ...stampObservation(f.events.at(-1)!), batchSize: 3 }))).toBeUndefined();
 });
+
+type Freshness = Awaited<ReturnType<import("../src/hub/specs-status-worker.ts").SpecsStatusRunner["freshness"]>>;
+
+/** The accept dispatcher with a runner the test answers by hand. */
+function measured(held?: () => boolean) {
+  const f = observation(held), exposure = { root: f.dir, at: 1, head: "head", index: "index", shallow: "absent", untracked: "untracked", specs: [] };
+  const asked: { exposure: unknown; ids: readonly string[]; answer: (outcome: Freshness) => Promise<void> }[] = [], logs: string[] = [];
+  const scope = Object.assign(f, { stopping: false, configRevision: 1, config: { specs: DEFAULT_SPECS_CONFIG }, log: (line: string) => { logs.push(line); },
+    specsStatus: { acceptsFreshness: () => room.free, freshness: ({ exposure, ids }: { exposure: unknown; ids: readonly string[] }) => new Promise<Freshness>(resolve => {
+      asked.push({ exposure, ids, answer: async outcome => { resolve(outcome); await Bun.sleep(0); } });
+    }) } });
+  const reads: { count: number; ids?: readonly string[] } = { count: 0 }, room = { free: true };
+  Object.assign(f.report, { exposure: (ids: readonly string[]) => { reads.count++; reads.ids = ids; return exposure; } });
+  const accept = (review = false) => taskOpPart1(scope as never, "codex", "hub_task_accept", { id: f.task.id }, false, false, undefined, review);
+  const covering = (...ids: string[]) => { f.report.specs = ids.map(id => ({ id, path: `${id}.md`, title: id, sha256: f.sha256 })); };
+  return Object.assign(scope, { accept, asked, logs, covering, reads, room });
+}
+
+test("#2674 a first notice logs its receipt at once and one more row when its specs are measured", async () => {
+  const f = measured();
+  f.covering("bus", "routing", "gone");
+  expect(await f.accept()).toContain("bus (bus.md)");
+  expect(f.events).toHaveLength(1);
+  expect(f.events[0]).not.toHaveProperty("specsFreshness");
+  expect(f.asked).toMatchObject([{ exposure: { root: f.dir, at: 1, head: "head", index: "index", shallow: "absent", untracked: "untracked", specs: [] }, ids: ["bus", "routing", "gone"] }]);
+  expect(f.reads.ids).toEqual(["bus", "routing", "gone"]);
+  const ledger = f.board.specTelemetry(f.task.id), before = folded(f.events);
+  await f.asked[0]!.answer({ ok: true, reply: ["stale", "unknown", null] });
+  expect(f.events).toHaveLength(2);
+  expect(f.events[1]).toEqual({ ...f.events[0]!, specsFreshness: [{ id: "bus", state: "stale" }, { id: "routing", state: "unknown" }] } as HubEvent);
+  const row = projectEventRow(JSON.stringify(stampObservation(f.events[1]!)));
+  expect(row).toMatchObject({ specsCoveringCount: 3, specsReadCount: 0, specsReadRatio: 0, specsFreshness: [{ id: digest("bus"), state: "stale" }, { id: digest("routing"), state: "unknown" }] });
+  expect(row).not.toHaveProperty("turnId");
+  expect(f.board.specTelemetry(f.task.id)).toEqual(ledger);
+  expect(folded(f.events)).toEqual(before);
+});
+
+test("#2674 a spec is measured at its first notice only, whatever is named or read later", async () => {
+  const f = measured();
+  f.covering("bus");
+  await f.accept();
+  await f.asked[0]!.answer({ ok: false, reason: "timeout" });
+  await f.read();
+  await f.accept();
+  expect(f.asked).toHaveLength(1);
+  f.covering("bus", "routing");
+  await f.accept();
+  expect(f.asked).toHaveLength(2);
+  expect(f.asked[1]!.ids).toEqual(["routing"]);
+  await f.asked[1]!.answer({ ok: true, reply: ["fresh"] });
+  expect(f.events.at(-1)).toMatchObject({ specsCovering: ["bus", "routing"], specsFreshness: [{ id: "routing", state: "fresh" }] });
+  expect(f.events.filter(event => "specsFreshness" in event)).toHaveLength(1);
+});
+
+test("#2674 the checkout is read only when a spec will be measured", async () => {
+  const named = measured(); named.covering();
+  await named.accept();
+  expect(named.reads.count).toBe(0);
+  named.covering("bus");
+  await named.accept(); await named.accept();
+  expect(named.reads.count).toBe(1);
+  const full = measured();
+  full.board.recordSpecsCovering(full.task.id, Array.from({ length: 64 }, (_, index) => `old-${index}`));
+  full.covering("bus");
+  expect(await full.accept()).toContain("bus (bus.md)");
+  for (const held of [measured(), measured(() => true)]) {
+    expect(await held.accept(true)).toContain("bus (bus.md)");
+    expect(held.reads.count).toBe(0);
+  }
+  expect([full.reads.count, full.events.length]).toEqual([0, 1]);
+  // A runner that would answer busy costs no Git call either, and the receipt stays.
+  const crowded = measured(); crowded.room.free = false;
+  await crowded.accept();
+  expect([crowded.reads.count, crowded.asked.length, crowded.events.length, crowded.logs.length]).toEqual([0, 0, 1, 0]);
+});
+
+test("#2674 nothing measured logs no second row and at most one bounded reason", async () => {
+  for (const [outcome, logged] of [
+    [{ ok: true, reply: [null] }, []],
+    [{ ok: false, reason: "busy" }, []],
+    [{ ok: false, reason: "stopping" }, []],
+    [{ ok: false, reason: "timeout" }, ["specs freshness unavailable: timeout; this notice's specs stay unmeasured; if it repeats, run ahub specs check in the project checkout"]],
+    [{ ok: false, reason: "failed", cause: "worker-exit" }, ["specs freshness unavailable: worker-exit; this notice's specs stay unmeasured; if it repeats, run ahub specs check in the project checkout"]],
+  ] as [Freshness, string[]][]) {
+    const f = measured();
+    await f.accept();
+    await f.asked[0]!.answer(outcome);
+    expect(f.events).toHaveLength(1);
+    expect(f.logs).toEqual(logged);
+  }
+});
+
+test("#2674 a measurement is dropped once the hub stops, the config changes or the task turns private", async () => {
+  for (const change of [
+    (f: ReturnType<typeof measured>) => { f.stopping = true; },
+    (f: ReturnType<typeof measured>) => { f.configRevision++; },
+    (f: ReturnType<typeof measured>) => { f.board.update(f.task.id, USER, "edited", { signals: ["pii"] }); },
+  ]) {
+    const f = measured();
+    await f.accept();
+    change(f);
+    await f.asked[0]!.answer({ ok: true, reply: ["fresh"] });
+    expect(f.events).toHaveLength(1);
+  }
+});
+
+test("#2674 held notices, an unreadable ledger, a full ledger and an unnamed checkout start no measurement", async () => {
+  const review = measured();
+  await review.accept(true);
+  const observer = measured(() => true);
+  await observer.accept();
+  for (const f of [review, observer]) { expect(f.asked).toHaveLength(0); expect(f.events).toHaveLength(0); }
+  const unreadable = measured();
+  unreadable.board.specTelemetry = () => { throw new Error("unavailable"); };
+  await unreadable.accept();
+  const unnamed = measured();
+  Object.assign(unnamed.report, { exposure: undefined });
+  await unnamed.accept();
+  const unread = measured();
+  Object.assign(unread.report, { exposure: () => undefined });
+  await unread.accept();
+  const full = measured();
+  full.board.recordSpecsCovering(full.task.id, Array.from({ length: 64 }, (_, index) => `spec-${index}`));
+  await full.accept();
+  const thrown = measured();
+  Object.assign(thrown.report, { exposure: () => { throw new Error("unavailable"); } });
+  expect(await thrown.accept()).toContain("bus (bus.md)");
+  for (const f of [unreadable, unnamed, unread, thrown, full]) { expect(f.asked).toHaveLength(0); expect(f.events).toHaveLength(1); }
+  const nearly = measured();
+  nearly.board.recordSpecsCovering(nearly.task.id, Array.from({ length: 63 }, (_, index) => `spec-${index}`));
+  await nearly.accept();
+  expect(nearly.asked).toHaveLength(1);
+});
+
+test("#2674 a receipt the event log refused is never followed by a measurement of it", async () => {
+  const f = measured();
+  f.event = () => false;
+  expect(await f.accept()).toContain("bus (bus.md)");
+  expect(f.asked).toHaveLength(0);
+});
+
+test("#2674 a measured row that lands after a later notice leaves the research coverage alone at its 64-id bound", () => {
+  const notice = (prefix: string, count: number): HubEvent => {
+    const specsCovering = Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+    return { type: "spec_read", task: 1, peer: "codex", pii: false, specsCoveringCount: count, specsCovering, specsReadCount: 0, specsRead: [] };
+  };
+  const first = notice("early", 20), later = notice("later", 60);
+  const measuredRow = { ...first, specsFreshness: [{ id: "early-0", state: "fresh" }] } as HubEvent;
+  const read = { ...later, turn: "first", specsReadCount: 1, specsRead: [{ id: "later-0", sha256: digest("later-0") }], batchSize: 1 } as HubEvent;
+  expect(folded([first, later, read])).toMatchObject({ specsCoveringCount: 64, specsReadRatio: 1 / 64 });
+  expect(folded([first, later, measuredRow, read])).toEqual(folded([first, later, read]));
+  // Only a measured row is a repeat: a read whose field is damaged still counts.
+  for (const damaged of [null, [], [{ id: "later-0", state: "new" }], [{ id: "later-0", state: "fresh" }]])
+    expect(folded([first, later, { ...read, specsFreshness: damaged } as unknown as HubEvent])).toEqual(folded([first, later, read]));
+});

@@ -7,13 +7,14 @@ import { buildEntryDiagnostic } from "./build-entry.ts";
 import { HUB, USER, newEnvelope, sanitize, type PeerId, type PeerState } from "./envelope.ts";
 import type { PiiVerdict, ScreenItem } from "./inference.ts";
 import { renderSpecTaskReport, type BriefFile } from "./review-brief.ts";
+import type { SpecExposureRead } from "./specs-task.ts";
 import { assign, isRemotePeerId, ownerRoleOfClass } from "./routing.ts";
 import { canonicalStage, carriedSpecAcceptance, localSupersedingTask, readSpecEdit, sdlcConfig, sdlcGh, sdlcReceipt, specState, SPEC_STATE_TEXT, stageDefinition, storedSpecAcceptance, type SdlcGh, type SpecAcceptance, type SpecEdit, type SpecState } from "./sdlc.ts";
 import { missingReadbackRefs, type SpecReadbackReport } from "./spec-readback.ts";
 import { DEFAULT_SPECS_CONFIG } from "./specs-config.ts";
-import { publicSpecReadRows } from "./specs-telemetry.ts";
+import { MAX_SPECS, publicSpecReadRows, type SpecTelemetry } from "./specs-telemetry.ts";
 import type { HubEvent } from "./events.ts";
-import type { SpecsCheckReport, SpecsCoverReport } from "./specs.ts";
+import type { SpecsCheckReport, SpecsCoverReport, SpecsFreshnessState } from "./specs.ts";
 import type { TaskRepositories } from "./task-repository.ts";
 import type { Tasks, TasksDeps } from "./tasks.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
@@ -30,6 +31,9 @@ export interface PreparedSpecInspection {
   pii: boolean;
 }
 
+/** #2674: the state of each id in one checkout, in id order; undefined when nothing was measured. It never holds the caller. */
+export type SpecFreshnessMeasure = (exposure: SpecExposureRead, ids: readonly string[]) => Promise<readonly (SpecsFreshnessState | null)[] | undefined>;
+
 interface SpecHost {
   cleanRefs: (input: unknown) => TaskRefs;
   configuredManualConductor: (by: PeerId) => boolean;
@@ -41,6 +45,7 @@ interface SpecHost {
   reviewObserverTurn(by: PeerId, task?: number): boolean;
   recordSpecsCovering: Board["recordSpecsCovering"];
   recordSpecsRead: Board["recordSpecsRead"];
+  specTelemetry: Board["specTelemetry"];
   readbackReport: Board["readbackReport"];
   readbackToolInput: (input: unknown) => SpecReadbackReport;
   readonly repositories: TaskRepositories;
@@ -302,10 +307,10 @@ export class SpecDomain {
   }
 
   /** Narrow public task-path notice used by the tool response after propose/accept. */
-  specNotice(task: Task, by?: PeerId, emit?: (event: HubEvent) => void, held = false): string {
+  specNotice(task: Task, by?: PeerId, emit?: (event: HubEvent) => void | boolean, held = false, measure?: SpecFreshnessMeasure): string {
     const config = this.d.specsConfig?.() ?? DEFAULT_SPECS_CONFIG;
     if (!config.enabled || config.review === "off" || this.host.isPii(task) || by && this.d.privateTurn?.(by)) return "";
-    let report: SpecsCoverReport | undefined;
+    let report: ReturnType<NonNullable<TasksDeps["specNotice"]>>;
     try { report = this.d.specNotice?.(task); } catch { return ""; }
     const current = this.d.board.get(task.id);
     if (!current || this.host.isPii(current) || by && this.d.privateTurn?.(by)
@@ -316,14 +321,35 @@ export class SpecDomain {
     const refs = covering.slice(0, 20);
     try {
       if (by && refs.length && !held && !this.host.reviewObserverTurn(by, task.id)) {
+        const prior = this.namedSpecs(task.id);
         const notice = this.host.recordSpecsCovering(task.id, refs.map(spec => sanitize(spec.id)));
-        emit?.({ type: "spec_read", task: task.id, peer: by, pii: false, ...notice });
+        const logged = emit?.({ type: "spec_read", task: task.id, peer: by, pii: false, ...notice }) !== false;
+        // ponytail: the ledger keeps 64 ids, so at 64 an earlier id may have been dropped and would look new; measure nothing
+        // more for that task (contract in #2674). A stored first-notice mark is the upgrade path.
+        const first = prior && prior.length < MAX_SPECS ? notice.specsCovering.filter(id => !prior.includes(id)) : [];
+        if (emit && logged && measure && first.length && report.exposure) void this.recordFreshness(task.id, by, notice, emit, first, measure(report.exposure, first));
       }
     } catch { /* telemetry never refuses the spec notice */ }
     const lines = refs.length ? [`Specs covering these paths: ${refs.map(spec => `${spec.id} (${spec.path})`).join(", ")}`] : [];
     if (report.errors) lines.push(`Spec coverage check reports ${report.errors} error${report.errors === 1 ? "" : "s"}; run ahub specs check.`);
     if (report.truncated || report.specs.length > 20 || refs.length < Math.min(report.specs.length, 20)) lines.push("Spec coverage list truncated; run ahub specs covers for the full list.");
     return sanitize(lines.join("\n"));
+  }
+
+  /** Every spec an earlier notice named for this task. Undefined when unreadable: the notice stands, and nothing is measured. */
+  private namedSpecs(task: number): string[] | undefined {
+    try { return this.host.specTelemetry(task).specsCovering; } catch { return undefined; }
+  }
+
+  /** #2674: one more receipt of the same notice once its first-named specs are measured. Log only; the ledger already has the notice. */
+  private async recordFreshness(task: number, by: PeerId, notice: SpecTelemetry, emit: (event: HubEvent) => void | boolean, ids: readonly string[], measured: ReturnType<SpecFreshnessMeasure>): Promise<void> {
+    try {
+      const states = await measured;
+      const specsFreshness = ids.flatMap((id, index) => states?.[index] ? [{ id, state: states[index]! }] : []);
+      const current = this.d.board.get(task);
+      if (!specsFreshness.length || !current || this.host.isPii(current)) return;
+      emit({ type: "spec_read", task, peer: by, pii: false, ...notice, specsFreshness });
+    } catch { /* telemetry never refuses the spec notice */ }
   }
 
   observeSpecRead(by: PeerId, task: number, turn: string, specs: unknown, pii: boolean, privateTurn: boolean, emit: (event: HubEvent) => void): void {

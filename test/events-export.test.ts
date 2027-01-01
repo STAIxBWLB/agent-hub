@@ -216,6 +216,29 @@ test("#2267 v1 exports partial spec reads and preserves the bytes of a legacy ro
   expect(page.trailer).toMatchObject({ schema, exported: 2, reason: "unparsed", unparsed: { count: 1 } });
 });
 
+test("#2674 a public spec row exports measured freshness in covering order, and an invalid list drops only that field", () => {
+  const path = file(), append = eventLog(path);
+  const spec = { type: "spec_read" as const, task: 7, peer: "codex", pii: false,
+    specsCoveringCount: 5, specsCovering: ["S1", "S2", "S3", "S4", "S5"], specsReadCount: 0, specsRead: [] };
+  const states = ["fresh", "stale", "unverified", "nonancestor", "unknown"] as const;
+  const every = spec.specsCovering.map((id, index) => ({ id, state: states[index]! })), first = every[0]!;
+  const invalid = [[], null, "fresh", {}, [null], [{ id: "S9", state: "fresh" }], [first, first], [{ id: "S1", state: "new" }], [{ id: "S1" }],
+    [{ ...first, commitsSince: 2 }], [first, { id: "S2", state: "Stale" }], Array.from({ length: 65 }, () => first)];
+  append({ ...spec, specsFreshness: [...every].reverse() });
+  append({ ...spec, specsFreshness: [every[3]!, every[1]!] });
+  for (const specsFreshness of [undefined, ...invalid]) append({ ...spec, specsFreshness } as never);
+  append({ ...spec, specsFreshness: every, pii: true });
+  append({ ...spec, specsFreshness: every, private: true });
+  const page = read(path), hash = (id: string) => createHash("sha256").update(id).digest("hex");
+  expect(page.trailer).toMatchObject({ complete: true, exported: 5 + invalid.length });
+  expect(page.rows[0]).toMatchObject({ schema: "agent-hub.events-export/v1", specsFreshness: every.map(row => ({ id: hash(row.id), state: row.state })) });
+  expect(page.rows[1]!.specsFreshness).toEqual([{ id: hash("S2"), state: "stale" }, { id: hash("S4"), state: "nonancestor" }]);
+  const bytes = (row: object) => JSON.stringify({ ...row, at: "", offset: 0 }), legacy = page.rows[2]!;
+  expect(Object.keys(legacy)).not.toContain("specsFreshness");
+  for (const row of page.rows.slice(3, 3 + invalid.length)) expect(bytes(row)).toBe(bytes(legacy));
+  for (const row of page.rows.slice(-2)) expect(row).not.toHaveProperty("specsFreshness");
+});
+
 test("#2129 task rows carry event, state and class, and usage rows carry what served them", () => {
   const path = file(), append = eventLog(path);
   const task = { type: "task", id: 7, event: "changes_requested", by: "claude", state: "changes_requested", owner: "codex", reviewer: "claude", class: "implement", pii: false } as const;

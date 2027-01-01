@@ -1,5 +1,6 @@
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, statSync } from "node:fs";
 import type { SkillObservation } from "./skills-telemetry.ts";
+import type { SpecFreshnessRow } from "./specs-telemetry.ts";
 import type { TaskAttribution } from "./attribution.ts";
 import { dirname } from "node:path";
 import { publishEventEpoch, readEventEpoch } from "./events-epoch.ts";
@@ -140,7 +141,7 @@ export type HubEvent =
   | { type: "planning"; by: string; task?: number; release?: number; fields: string[]; revision: number }
   | { type: "task"; id: number; event: string; by: string; state: string; owner: string | null; reviewer: string | null; class: string; profile?: string; profileClass?: string; role?: string; roleIdentity?: { id: string; layer: "shipped" | "project"; hash: string }; pii: boolean; instructed?: true; reason?: string; release?: number | null; priority?: number | null; plannedStart?: number | null; due?: number | null }
   | ({ type: "skill_read"; peer: string; task: number; turn?: string; pii: boolean; private?: boolean } & SkillObservation)
-  | { type: "spec_read"; peer: string; task: number; turn?: string; batchSize?: number; specsCoveringCount: number; specsCovering: string[]; specsReadCount: number; specsRead: { id: string; sha256: string }[]; pii: boolean; private?: boolean }
+  | { type: "spec_read"; peer: string; task: number; turn?: string; batchSize?: number; specsCoveringCount: number; specsCovering: string[]; specsReadCount: number; specsRead: { id: string; sha256: string }[]; specsFreshness?: SpecFreshnessRow[]; pii: boolean; private?: boolean }
   | { type: "overlap"; task: number; owner: string; others: { task: number; owner: string; paths: string[]; symbols?: string[] }[] }
   /** A PII screen verdict (issue #198): what was screened and the closed label, source and category, never the text. */
   | ({ type: "pii_screen" } & ScreenRecord)

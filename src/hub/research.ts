@@ -11,6 +11,7 @@ import { UNKNOWN_MEMORY_FIGURES } from "./research-memory.ts";
 import { addPersonEvent, emptyPersonCounts, isPersonEvent, personCoverage, personFigures, personTask, startsAttribution, type PersonCounts } from "./person-figures.ts";
 import { mergeSkills, skillFields, type SkillObservation } from "./skills-telemetry.ts";
 import { parseSkillEvent, parseSpecEvent } from "./events-export-row.ts";
+import { parseSpecFreshness } from "./specs-telemetry.ts";
 import { closedId, journalFigures, mergeBlock, NO_EVIDENCE, reviewBlock, specsBlock, addSpecObservation, specReadFigures, type SpecReadSummary, type CancelCause, type CohortKind, type DeliveryBlock, type EditGovernanceBlock, editGovernanceBlock, type HandoffsBlock, type MemoryBlock, type MergeBlock, type PersonBlock, type ResearchEvidence, type ReviewBlock, type SpecsBlock, cancelCauseOf } from "./research-record.ts";
 export type { CancelCause, CohortKind, DeliveryBlock, EditGovernanceBlock, HandoffsBlock, MemoryBlock, MergeBlock, PersonBlock, ResearchEvidence, ReviewBlock, SpecsBlock } from "./research-record.ts";
 
@@ -254,7 +255,8 @@ export function taskRecords(events: StampedEvent[], projectId: string, writer: T
       const hidden = e.pii !== false || e.private !== undefined && e.private !== false;
       if (hidden) a.pii = true;
       const snapshot = parseSpecEvent(e);
-      if (!snapshot) continue;
+      // The measured row (#2674) repeats an earlier notice; folding it again would make that notice look like the latest one.
+      if (!snapshot || !hidden && e.turn === undefined && !snapshot.specsRead.length && parseSpecFreshness(e.specsFreshness, snapshot.specsCovering)) continue;
       a.specReads = addSpecObservation(a.specReads, snapshot, hidden, e.batchSize);
       if (!hidden && e.turn !== undefined) involve(a, e.peer);
       continue;

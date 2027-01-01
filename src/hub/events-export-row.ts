@@ -4,7 +4,7 @@ import type { TaskState } from "./board.ts";
 import { EVENTS_SCHEMA, type HubEvent } from "./events.ts";
 import { CLASSES, type TaskClass } from "./task-classes.ts";
 import { parseSkills, skillFields } from "./skills-telemetry.ts";
-import { MAX_SPECS, parseSpecTelemetry, type SpecTelemetry } from "./specs-telemetry.ts";
+import { MAX_SPECS, parseSpecFreshness, parseSpecTelemetry, type SpecFreshnessRow, type SpecTelemetry } from "./specs-telemetry.ts";
 
 /** Required event fields are checked for presence. Only the export fields below can leave the log. */
 const REQUIRED_FIELDS = {
@@ -111,6 +111,8 @@ export interface EventExportFields {
   specsRead?: { id: string; sha256: string }[];
   /** Public event export only. Each id is hashed like `specsRead[].id`. */
   specsCovering?: string[];
+  /** #2674, public event export only. Each id is one of `specsCovering`, in its order; absent when nothing was measured. */
+  specsFreshness?: SpecFreshnessRow[];
   pii: boolean;
   private: boolean;
 }
@@ -218,6 +220,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
   // #1732: the kinds that gained turnId there leave it off a PII or private row, which keeps taskId and usage counts.
   const hidden = pii || raw.private === true;
   const turnId = attributed && hidden ? undefined : turn;
+  const freshness = specs && !hidden ? parseSpecFreshness(raw.specsFreshness, specs.specsCovering) : undefined;
   const usage: Usage = {};
   if (kind === "tokens") {
     if (!nonnegative(raw.n)) return undefined;
@@ -239,6 +242,7 @@ export function projectEventRow(line: string): EventExportFields | undefined {
     ...(skills ? skillFields(skills, hidden) : {}),
     ...(specs ? specFields(specs, hidden) : {}),
     ...(specs && !hidden ? { specsCovering: specs.specsCovering.map(sha256Hex) } : {}),
+    ...(freshness ? { specsFreshness: freshness.map(row => ({ id: sha256Hex(row.id), state: row.state })) } : {}),
     pii,
     private: raw.private === true,
   };
