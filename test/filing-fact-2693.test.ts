@@ -23,12 +23,16 @@ afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 class IdlePeer extends BasePeer { async start() { this.setState("idle"); } async stop() {} async deliver() {} }
 
 type Mode = "off" | "advise" | "enforce";
-type Overrides = Pick<Partial<TasksDeps>, "check" | "runCheck" | "specsConfig" | "inspectSpecs">;
+type Overrides = Pick<Partial<TasksDeps>, "check" | "runCheck" | "specsConfig" | "inspectSpecs" | "arevReview">;
 function rig(mode: Mode, overrides: Overrides = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-filing-fact-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   // The live PR as the fake GitHub serves it: its head and the state of its required checks.
-  const live = { head: A, ci: "SUCCESS" };
+  // `headOnly`: every read but the plain PR head fails, as when GitHub cannot serve the full PR evidence.
+  // `onRead`: runs once, while the first read is under way.
+  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined };
   const gh: SdlcGh = async args => {
+    const during = live.onRead; live.onRead = undefined; during?.();
+    if (live.headOnly && !(args[0] === "pr" && args[args.indexOf("--json") + 1] === "headRefOid")) return { code: 1, stdout: "" };
     if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: live.head, state: "OPEN", statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
     const page = { hasNextPage: false }, done = live.ci !== "PENDING";
     const issue = args.find(arg => arg.startsWith("issue="));
@@ -169,16 +173,46 @@ test("only a test card without planned change paths files evidence (#2693)", asy
   expect(facts(r, writer.id)).toEqual([fact()]);
 });
 
-test("a PR linked while the filing is inspected is not the PR that was admitted (#2693 AC2)", async () => {
+/** Reports the specs as read at `head`, after `during` changed the card in the same inspection. */
+const inspecting = (head: string, during: () => void = () => {}): Overrides => ({ specsConfig: () => ({ ...DEFAULT_SPECS_CONFIG, review: "report" }),
+  inspectSpecs: async () => { during(); return { head, complete: true, errors: 0, unchanged: [], changed: [] }; } });
+
+for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]) {
+  test(`a PR linked while the filing is inspected is not the PR that was admitted (${check ? "check" : "no check"}, ${refs ? "named" : "admitted"} head, #2693 AC2)`, async () => {
+    let id = 0;
+    const r: Rig = rig("advise", { ...(check ? passing : {}), ...inspecting(A, () => r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, pr: 2 } })) });
+    id = card(r, { refs: { commit: A, repo: "o/r", paths: ["src/a.ts"] } }).id;
+    await r.tasks.done("codex", id, "ready", refs);
+    await settled(r);
+    expect(r.board.get(id)).toMatchObject({ state: "in_review", sdlc: { pr: 2 } });
+    expect(facts(r, id)).toEqual([fact()]);
+  });
+}
+
+// Advise goes on after the card was linked elsewhere during its gate. The commit then belongs to PR 2 only when PR 2 was read at that commit.
+for (const check of [false, true]) for (const [head, pr] of [[B, 1], [A, 2]] as const) {
+  test(`a PR linked while the filing's gate reads is recorded only at the filed head (${check ? "check" : "no check"}, PR 2 at ${head === A ? "that" : "another"} head, #2693 AC3)`, async () => {
+    const r = rig("advise", check ? passing : {}), task = card(r);
+    r.live.onRead = () => { r.live.head = head; r.board.update(task.id, "hub", "lifecycle", { sdlc: { ...r.board.get(task.id)!.sdlc!, pr: 2 } }); };
+    await r.tasks.done("codex", task.id, "ready", { commit: A });
+    await settled(r);
+    expect(r.board.get(task.id)?.sdlc?.pr).toBe(2);
+    expect(facts(r, task.id)).toEqual([fact({ pr })]);
+  });
+}
+
+// A card without a reviewer is read again by the approval gate, or by the admission once the completion itself names AREV's reviewer.
+for (const [path, overrides, reviewer, state, pr] of [
+  ["a reviewer, no check", {}, USER, "in_review", null], ["a reviewer, check", passing, USER, "in_review", 2],
+  ["no reviewer, no check", {}, null, "approved", 2], ["no reviewer, check", passing, null, "approved", 2], ["AREV, no check", { arevReview: true }, null, "in_review", 2],
+] as const) test(`a first PR linked while the filing is inspected counts only once the completion read it (${path}, #2693 AC2)`, async () => {
   let id = 0;
-  const r: Rig = rig("advise", { specsConfig: () => ({ ...DEFAULT_SPECS_CONFIG, review: "report" }), inspectSpecs: async (_task, head) => {
-    r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, pr: 2 } });
-    return { head, complete: true, errors: 0, unchanged: [], changed: [] };
-  } });
-  id = card(r, { refs: { commit: A, repo: "o/r", paths: ["src/a.ts"] } }).id;
+  const r: Rig = rig("advise", { ...overrides, ...inspecting(A, () => r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, pr: 2 } })) });
+  id = card(r, { reviewer, pr: null, refs: { commit: A, repo: "o/r", paths: ["src/a.ts"] } }).id;
   await r.tasks.done("codex", id, "ready", { commit: A });
-  expect(r.board.get(id)?.sdlc?.pr).toBe(2);
-  expect(facts(r, id)).toEqual([fact()]);
+  await settled(r);
+  expect(r.board.get(id)).toMatchObject({ state, sdlc: { pr: 2 } });
+  expect(facts(r, id)).toEqual(pr ? [fact({ pr })] : []);
 });
 
 // AC2: every later change of the card leaves the first fact as it was written.
@@ -228,3 +262,14 @@ test("the next accepted completion adds its own fact beside the first (#2693 AC2
   await r.tasks.done("jcode", id, "ready again", { commit: B });
   expect(facts(r, id)).toEqual([fact(), fact({ head: B, by: "jcode" })]);
 });
+
+for (const check of [false, true]) for (const mode of ["off", "advise"] as const) {
+  test(`filing the reviewed head again records it when only the PR head can be read (${check ? "check" : "no check"}, ${mode}, #2693 AC3)`, async () => {
+    const { r, id } = await filed(mode, check ? passing : {});
+    r.live.headOnly = true;
+    await r.tasks.done("codex", id, "answered the review");
+    await settled(r);
+    expect(r.board.get(id)?.state).toBe("in_review");
+    expect(facts(r, id)).toEqual([fact(), fact()]);
+  });
+}
