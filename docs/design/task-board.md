@@ -461,12 +461,12 @@ The read signals are completed Codex commands with a typed read action, paired C
 
 An accepted `done` of a card with a linked PR carries one `filing` fact: repository, PR, full head, filer and kind. The accepted `done` entry is its only writer, and a history entry is never rewritten, so planning again, a new owner, another PR or a later refused or check-failed completion leaves it unchanged. `done (checking)` carries none.
 
-- The head is the full commit the completion names, else the commit the card recorded when `hub_task_done` was called: the reviewed head for a repeated filing, which the hub verifies. A recorded commit counts only when GitHub returned it as the PR head at least once from the call to the `done`, a completion check included, and never returned another. Each reply counts, also when the gate that asked for it drops its evidence. Otherwise there is no fact, even if the card records the new head meanwhile.
+- The head is the full commit the completion names in its refs. The hub never derives it from the commit the card records or from a PR read. A completion that names none, or a shortened one, leaves no fact, and the implementer of that head is unknown until the card is filed again with its full commit.
 - The PR is the one the card was linked to when `hub_task_done` was called, or the one the hub found for the card then.
 - A card linked to another PR, or to its first PR, before the `done` is written leaves no fact, even if the link is changed back. Every committed write of the card is watched from the call to the `done`, a completion check included, so a change between two reads counts too. Only the hub's own write of the PR it found is no change; the same PR linked by anyone else meanwhile is one. The implementer is then unknown until the card is filed again. The repository name is compared without case.
 - The filer is the peer that called `hub_task_done`. When the console user completes a card it is the owner the card has then, or the console user without one.
 - The kind is `evidence` for a test card without planned paths, else `change`.
-- Without a full head, a repository or a PR there is no fact. A private card never writes one. The fact stays out of the public task view.
+- Without a repository or a PR there is no fact either. A private card never writes one. The fact stays out of the public task view.
 
 ### Cohort confirmation (#2506)
 

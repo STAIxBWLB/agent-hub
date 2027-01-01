@@ -31,18 +31,17 @@ function rig(mode: Mode, overrides: Overrides = {}, checks = CHECKS) {
   // The live PR as the fake GitHub serves it: its head and the state of its required checks.
   // `headOnly`: every read but the plain PR head fails, as when GitHub cannot serve the full PR evidence.
   // `onRead`: runs once, while the first read after `skip` others is under way. `found`: the open PR a lookup by commit finds, if any, with `onFind` during it.
-  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined, skip: 0, found: 0, onFind: undefined as (() => void) | undefined, labels: [] as string[], lastCommit: undefined as string | undefined, draft: false, served: [] as string[] };
+  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined, skip: 0, found: 0, onFind: undefined as (() => void) | undefined, labels: [] as string[] };
   const gh: SdlcGh = async args => {
     if (live.found && args[1] === "list") live.onFind?.();
     if (live.found && args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: live.found, headRefOid: live.head, headRefName: args.includes("--head") ? args[args.indexOf("--head") + 1] : "feat/x", state: "OPEN", isDraft: true, isCrossRepository: false, headRepository: { nameWithOwner: "o/r" } }]) };
     if (live.onRead && live.skip-- <= 0) { const during = live.onRead; live.onRead = undefined; during(); }
     if (live.headOnly && !(args[0] === "pr" && args[args.indexOf("--json") + 1] === "headRefOid")) return { code: 1, stdout: "" };
-    live.served.push(live.head);
-    if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: live.head, state: "OPEN", isDraft: live.draft, statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
+    if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: live.head, state: "OPEN", isDraft: false, statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
     const page = { hasNextPage: false }, done = live.ci !== "PENDING";
     const issue = args.find(arg => arg.startsWith("issue="));
     return { code: 0, stdout: JSON.stringify({ data: { repository: {
-      pullRequest: { headRefOid: live.head, state: "OPEN", isDraft: live.draft, reviewThreads: { nodes: [], pageInfo: page }, commits: { nodes: live.lastCommit === "" ? [] : [{ commit: { oid: live.lastCommit ?? live.head, tree: { oid: "c".repeat(40) },
+      pullRequest: { headRefOid: live.head, state: "OPEN", isDraft: false, reviewThreads: { nodes: [], pageInfo: page }, commits: { nodes: [{ commit: { oid: live.head, tree: { oid: "c".repeat(40) },
         statusCheckRollup: { contexts: { nodes: CHECKS.map(name => ({ name, status: done ? "COMPLETED" : "IN_PROGRESS", conclusion: done ? live.ci : null })), pageInfo: page } } } }] } },
       ...(issue ? { issue: { number: Number(issue.split("=")[1]), labels: { nodes: live.labels.map(name => ({ name })), pageInfo: page } } } : {}),
     } } }) };
@@ -76,26 +75,40 @@ for (const mode of ["off", "advise", "enforce"] as const) test(`an accepted comp
   expect(facts(r, task.id)).toEqual([fact()]);
 });
 
-for (const path of ["no check", "check"] as const) for (const mode of ["advise", "enforce"] as const) {
-  test(`a filing that repeats no commit records the admitted head (${path}, ${mode}, #2693 AC3)`, async () => {
-    const r = rig(mode, path === "check" ? passing : {}), task = card(r);
+// The card records A, the PR is at A and every gate reads A: only the filing itself does not say so.
+for (const mode of ["off", "advise", "enforce"] as const) for (const check of [false, true]) for (const reviewer of [USER, null]) {
+  if (mode === "enforce" && !reviewer) continue; // enforce approves nothing unreviewed
+  test(`a filing that names no commit writes no fact (${mode}, ${check ? "check" : "no check"}, ${reviewer ? "reviewer" : "no reviewer"}, #2693 AC3)`, async () => {
+    const r = rig(mode, check ? passing : {}), task = card(r, { reviewer });
     await r.tasks.done("codex", task.id, "ready");
     await settled(r);
-    expect(r.board.get(task.id)?.state).toBe("in_review");
-    expect(facts(r, task.id)).toEqual([fact()]);
+    expect(r.board.get(task.id)?.state).toBe(reviewer ? "in_review" : "approved");
+    expect(facts(r, task.id)).toEqual([]);
   });
 }
 
-test("an advisory filing with pending CI records the head its admission read (#2693 AC3)", async () => {
-  const r = rig("advise"), task = card(r);
-  r.live.ci = "PENDING";
-  await r.tasks.done("codex", task.id, "ready");
+test("a PR the hub finds by branch at the recorded commit gives an unnamed filing no head (#2693 AC3)", async () => {
+  const r = rig("advise"), task = card(r, { pr: null, refs: { repo: "o/r" } });
+  r.board.update(task.id, "hub", "lifecycle", { sdlc: { ...task.sdlc!, localHead: A, localResult: "passed" } });
+  r.live.found = 3;
+  await r.tasks.done("codex", task.id, "ready", { branch: "feat/x" });
+  expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 3, localHead: A } });
+  expect(facts(r, task.id)).toEqual([]);
+});
+
+for (const check of [false, true]) test(`a PR head that moves under a filing leaves the commit it named (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
+  const r = rig("advise", check ? passing : {}), task = card(r);
+  r.live.onRead = () => { r.live.head = B; r.board.update(task.id, "hub", "lifecycle", { sdlc: { ...r.board.get(task.id)!.sdlc!, head: B } }); };
+  await r.tasks.done("codex", task.id, "ready", { commit: A });
+  await settled(r);
+  expect(r.board.get(task.id)).toMatchObject({ state: "in_review" });
+  expect(r.live.onRead).toBeUndefined();
   expect(facts(r, task.id)).toEqual([fact()]);
 });
 
-test("an approval without a reviewer records the head its gate read (#2693 AC3)", async () => {
+test("an approval without a reviewer records the commit it named (#2693 AC3)", async () => {
   const r = rig("advise"), task = card(r, { reviewer: null });
-  expect((await r.tasks.done("codex", task.id, "ready")).state).toBe("approved");
+  expect((await r.tasks.done("codex", task.id, "ready", { commit: A })).state).toBe("approved");
   expect(facts(r, task.id)).toEqual([fact()]);
 });
 
@@ -116,35 +129,11 @@ test("the fact survives a reopened board and stays out of the public view (#2693
   expect(JSON.stringify(r.tasks.publicView(r.board.get(task.id)!, true))).not.toContain('"filing"');
 });
 
-for (const check of [false, true]) test(`a PR head that is not the card's recorded commit writes no fact (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
-  const overrides = check ? passing : {};
-  // Advise admits a stored commit that is no longer the PR head: neither commit is the one this filing names.
-  const moved = rig("advise", overrides), stale = card(moved);
-  moved.live.head = B;
-  await moved.tasks.done("codex", stale.id, "ready");
-  await settled(moved);
-  expect(moved.board.get(stale.id)?.state).toBe("in_review");
-  expect(facts(moved, stale.id)).toEqual([]);
-
-  // No commit on the card at all: the PR head that was read is not one this filing named, with a reviewer or without.
-  for (const reviewer of [USER, null]) {
-    const direct = rig("advise", overrides), headless = card(direct, { reviewer, refs: {}, head: null });
-    await direct.tasks.done("codex", headless.id, "ready");
-    await settled(direct);
-    expect(direct.board.get(headless.id)?.state).toBe(reviewer ? "in_review" : "approved");
-    expect(facts(direct, headless.id)).toEqual([]);
-  }
-});
-
 test("an identity the hub cannot state in full writes no fact (#2693 AC3)", async () => {
   const short = rig("advise"), abbreviated = card(short);
   await short.tasks.done("codex", abbreviated.id, "ready", { commit: A.slice(0, 12) });
   expect(short.board.get(abbreviated.id)?.state).toBe("in_review");
   expect(facts(short, abbreviated.id)).toEqual([]);
-
-  const off = rig("off"), unnamed = card(off);
-  await off.tasks.done("codex", unnamed.id, "ready");
-  expect(facts(off, unnamed.id)).toEqual([]);
 
   const unlinked = rig("off"), noPr = card(unlinked, { pr: null });
   await unlinked.tasks.done("codex", noPr.id, "ready", { commit: A });
@@ -185,13 +174,13 @@ const relink = (r: Rig, id: number, pr: number | undefined, repo = "o/r") => { r
 const proof = { source: "local" as const, check: "bun test" }, redFirst = { red: { ...proof, head: B, result: "failed" as const }, green: { ...proof, head: A, result: "passed" as const } };
 
 // The PR of a filing is the one the card had, or the hub found, when it was called. Linked elsewhere before the write, it has no fact, at whatever head.
-for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]) for (const linked of [1, null]) {
-  const title = `${check ? "check" : "no check"}, ${refs ? "named" : "admitted"} head, ${linked ? "after PR 1" : "the first PR"}`;
+for (const check of [false, true]) for (const linked of [1, null]) {
+  const title = `${check ? "check" : "no check"}, ${linked ? "after PR 1" : "the first PR"}`;
   test(`a PR linked while the filing is inspected leaves no fact (${title}, #2693 AC3)`, async () => {
     let id = 0;
     const r: Rig = rig("advise", { ...(check ? passing : {}), ...inspecting(A, () => relink(r, id, 2)) });
     id = card(r, { pr: linked, refs: { commit: A, repo: "o/r", paths: ["src/a.ts"] } }).id;
-    await r.tasks.done("codex", id, "ready", refs);
+    await r.tasks.done("codex", id, "ready", { commit: A });
     await settled(r);
     expect(r.board.get(id)).toMatchObject({ state: "in_review", sdlc: { pr: 2 } });
     expect(facts(r, id)).toEqual([]);
@@ -200,7 +189,7 @@ for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]
     const r = rig("advise", check ? passing : {}), task = card(r, { pr: linked, refs: { commit: A, repo: "o/r" } });
     // Without a PR the first read is the lookup by commit, so the link lands during that one.
     r.live.onRead = () => { r.live.head = head; relink(r, task.id, 2); };
-    await r.tasks.done("codex", task.id, "ready", refs);
+    await r.tasks.done("codex", task.id, "ready", { commit: A });
     await settled(r);
     expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 2 } });
     expect(facts(r, task.id)).toEqual([]);
@@ -279,76 +268,6 @@ test("another card's new link and an unrelated write of this card keep the fact 
   expect(facts(r, task.id)).toEqual([fact({ pr: 3 })]);
 });
 
-for (const skip of [0, 1, 2]) test(`a PR head that moves at read ${skip + 1} of an unnamed filing leaves no fact (#2693 AC3)`, async () => {
-  const r = rig("advise"), task = card(r);
-  Object.assign(r.live, { skip, onRead: () => { r.live.head = B; } });
-  await r.tasks.done("codex", task.id, "ready");
-  expect(r.live.onRead).toBeUndefined();
-  expect(r.board.get(task.id)?.state).toBe("in_review");
-  expect(facts(r, task.id)).toEqual([]);
-});
-
-// Every head GitHub serves while a completion runs counts, whichever step read it and even if that step drops its evidence.
-for (const check of [false, true]) for (const reviewer of [USER, null]) for (const refile of [false, true]) for (const quiet of [false, true]) {
-  test(`one read of another PR head during an unnamed ${refile ? "re-filing" : "filing"} leaves no fact (${check ? "check" : "no check"}, ${reviewer ? "reviewer" : "no reviewer"}${quiet ? ", quiet event" : ""}, #2693 AC3)`, async () => {
-    let moved = 0;
-    for (let skip = 0; ; skip++) {
-      const r = rig("advise", check ? passing : {}), task = card(r, { reviewer: refile ? USER : reviewer });
-      r.live.draft = true;
-      if (refile) {
-        await r.tasks.done("codex", task.id, "ready", { commit: A });
-        await settled(r);
-        await r.tasks.review(USER, task.id, "changes_requested", "one more change");
-        if (!reviewer) r.board.update(task.id, USER, "accepted", { reviewer: null, state: "in_progress" });
-      }
-      const before = facts(r, task.id).length;
-      r.live.served = [];
-      // One read only: the next one is back at the card's commit.
-      Object.assign(r.live, { skip, onRead: () => {
-        r.live.head = B;
-        if (quiet) r.board.update(task.id, "hub", "answer", {});
-        queueMicrotask(() => { r.live.head = A; });
-      } });
-      const filed = r.tasks.done("codex", task.id, "ready").then(() => settled(r));
-      await filed.catch(() => {});
-      const open = !["in_review", "approved"].includes(r.board.get(task.id)!.state), ran = !r.live.onRead;
-      r.live.onRead = undefined;
-      const written = facts(r, task.id).length - before;
-      if (open) expect(written).toBe(0);
-      else expect({ skip, written }).toEqual({ skip, written: r.live.served.includes(B) ? 0 : 1 });
-      if (!ran) break;
-      if (r.live.served.includes(B)) moved++;
-    }
-    expect(moved).toBeGreaterThan(2);
-  });
-}
-
-for (const mode of ["off", "advise"] as const) test(`a re-filing of a card that records only its reviewed head files that head (${mode}, #2693 AC3)`, async () => {
-  const r = rig(mode), task = card(r, { refs: {}, head: null });
-  r.board.update(task.id, "hub", "lifecycle", { sdlc: { ...task.sdlc!, reviewedHead: A } });
-  await r.tasks.done("codex", task.id, "ready again");
-  expect(r.board.get(task.id)?.state).toBe("in_review");
-  expect(facts(r, task.id)).toEqual([fact()]);
-});
-
-for (const late of [A, B]) test(`a commit recorded on the card while its completion runs is not the one filed (${late === A ? "first" : "another"}, #2693 AC3)`, async () => {
-  let id = 0;
-  const r: Rig = rig("advise", { inspectSpecs: async () => { r.tasks.recordLifecycle(USER, id, { localHead: late }); return undefined as never; } });
-  id = card(r, late === A ? { refs: {}, head: null } : { refs: {} }).id;
-  await r.tasks.done("codex", id, "ready");
-  expect(r.board.get(id)).toMatchObject({ state: "in_review", sdlc: { localHead: late } });
-  expect(facts(r, id)).toEqual(late === A ? [] : [fact()]);
-});
-
-test("a PR head that reaches the card's commit only after the gate's read leaves no fact for an unnamed filing (#2693 AC3)", async () => {
-  const r = rig("advise"), task = card(r);
-  Object.assign(r.live, { head: B, skip: 2, onRead: () => { r.live.head = A; } });
-  await r.tasks.done("codex", task.id, "ready");
-  expect(r.live.onRead).toBeUndefined();
-  expect(r.board.get(task.id)?.state).toBe("in_review");
-  expect(facts(r, task.id)).toEqual([]);
-});
-
 test("a found PR the card no longer matches when it is written leaves no fact (#2693 AC3)", async () => {
   const r = rig("advise"), task = card(r, { pr: null, refs: { commit: A, repo: "o/r" } });
   r.live.found = 3;
@@ -393,30 +312,6 @@ test("a PR unlinked and linked again before the hub reads it leaves no fact (#26
   expect(facts(r, id)).toEqual([]);
 });
 
-for (const last of [B, ""]) test(`a PR whose last commit is ${last ? "not its head" : "not in the reply"} names no head for an unnamed filing (#2693 AC3)`, async () => {
-  const r = rig("advise"), task = card(r);
-  r.live.lastCommit = last;
-  await r.tasks.done("codex", task.id, "ready");
-  expect(r.board.get(task.id)?.state).toBe("in_review");
-  expect(facts(r, task.id)).toEqual([]);
-});
-
-// The completion reads the PR again after its check. A head that is no longer the commit it was called for names nothing, whatever the card says by then.
-for (const [title, localHead] of [["with the card", B], ["past the card's commit", A]] as const) {
-  test(`a PR head that moves ${title} after the check leaves no fact (#2693 AC3)`, async () => {
-    let id = 0;
-    const r: Rig = rig("advise", { check: () => "fixture check", runCheck: async () => {
-      r.live.onRead = () => { r.live.head = B; r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, head: localHead, localHead } }); };
-      return { code: 0, timedOut: false, tail: "passed" };
-    } });
-    id = card(r, { refs: {} }).id;
-    await r.tasks.done("codex", id, "ready");
-    await settled(r);
-    expect(r.board.get(id)?.state).toBe("in_review");
-    expect(facts(r, id)).toEqual([]);
-  });
-}
-
 for (const check of [false, true]) test(`a PR found at the filed commit is the filing's PR when nothing more of it can be read (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
   const r = rig("advise", check ? passing : {}), task = card(r, { pr: null, refs: { commit: A, repo: "o/r" } });
   Object.assign(r.live, { found: 3, headOnly: true });
@@ -451,22 +346,6 @@ for (const [path, overrides] of [["no check", {}], ["check", passing], ["AREV", 
     expect(facts(r, id)).toEqual([]);
   });
 }
-
-for (const check of [false, true]) test(`an approval whose gate could read only the PR head records that head (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
-  const r = rig("advise", check ? passing : {}), task = card(r, { class: "review", reviewer: null });
-  r.live.headOnly = true;
-  await r.tasks.done("codex", task.id, "ready");
-  await settled(r);
-  expect(r.board.get(task.id)?.state).toBe("approved");
-  expect(facts(r, task.id)).toEqual([fact()]);
-});
-
-for (const reviewer of [USER, null]) test(`a project without required checks records the head its gate read (${reviewer ? "assigned reviewer" : "AREV"}, #2693 AC3)`, async () => {
-  const r = rig("advise", { arevReview: true }, []), task = card(r, { reviewer });
-  await r.tasks.done("codex", task.id, "ready");
-  expect(r.board.get(task.id)?.state).toBe("in_review");
-  expect(facts(r, task.id)).toEqual([fact()]);
-});
 
 // AC2: every later change of the card leaves the first fact as it was written.
 async function filed(mode: Mode, overrides: Overrides = {}, options: Card = {}) {
@@ -516,14 +395,13 @@ test("the next accepted completion adds its own fact beside the first (#2693 AC2
   expect(facts(r, id)).toEqual([fact(), fact({ head: B, by: "jcode" })]);
 });
 
-for (const check of [false, true]) for (const mode of ["off", "advise"] as const) {
-  test(`filing the reviewed head again records it when only the PR head can be read (${check ? "check" : "no check"}, ${mode}, #2693 AC3)`, async () => {
-    const { r, id } = await filed(mode, check ? passing : {});
-    r.live.headOnly = true;
-    await r.tasks.done("codex", id, "answered the review");
+for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]) {
+  test(`filing the reviewed head again records it only when the filing names it (${check ? "check" : "no check"}, ${refs ? "named" : "unnamed"}, #2693 AC3)`, async () => {
+    const { r, id } = await filed("advise", check ? passing : {});
+    await r.tasks.done("codex", id, "answered the review", refs);
     await settled(r);
     expect(r.board.get(id)?.state).toBe("in_review");
-    expect(facts(r, id)).toEqual([fact(), fact()]);
+    expect(facts(r, id)).toEqual(refs ? [fact(), fact()] : [fact()]);
   });
 }
 
@@ -534,7 +412,7 @@ for (const check of [false, true]) test(`a PR linked while the reviewed head is 
   r.live.labels = ["bug"];
   r.live.skip = 2;
   r.live.onRead = () => relink(r, id, 2);
-  await r.tasks.done("codex", id, "answered the review");
+  await r.tasks.done("codex", id, "answered the review", { commit: A });
   await settled(r);
   expect(r.board.get(id)).toMatchObject({ state: "in_review", sdlc: { pr: 2 } });
   expect(facts(r, id)).toEqual([fact()]);

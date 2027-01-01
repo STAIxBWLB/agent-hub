@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filingFact, linking, noteRelink, watchHeads, type Filing } from "./filing-fact.ts";
+import { filingFact, linking, noteRelink, type Filing } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -1980,11 +1980,11 @@ export class Tasks {
     return new PreEffectToolRefusal(`task #${taskId}: ${cause}; owner must re-file hub_task_done with ${next} before review`);
   }
 
-  private async currentPrHeadForReview(task: Task, validate: () => Task, filing?: Filing): Promise<string | undefined> {
+  private async currentPrHeadForReview(task: Task, validate: () => Task): Promise<string | undefined> {
     const receipt = task.sdlc, gh = this.d.sdlc?.gh;
     if (this.isPii(task) || !receipt?.repo || !receipt.pr || !gh) return undefined;
     const identity = (value: Task) => JSON.stringify([value.id, value.state, value.owner, value.reviewer, value.history.length, this.isPii(value), value.refs, value.sdlc]);
-    const before = identity(task), head = await readSdlcPrHead(receipt, watchHeads(filing, gh)), current = validate();
+    const before = identity(task), head = await readSdlcPrHead(receipt, gh), current = validate();
     if (identity(current) !== before) throw new PreEffectToolRefusal(`task #${task.id}: task or review head changed during PR readback; reload and retry`);
     return head;
   }
@@ -6085,7 +6085,7 @@ export class Tasks {
     return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
   }
 
-  private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord, filing?: Filing): Promise<PrEvidence | undefined> {
+  private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {
     const config = this.d.sdlc?.config() ?? sdlcConfig(undefined);
     if (config.mode === "off") return;
     const receipt = task.sdlc && { ...task.sdlc, ...(reviewedHead ? { reviewedHead } : {}) };
@@ -6098,12 +6098,11 @@ export class Tasks {
       value.sdlc?.head, value.sdlc?.localHead, value.sdlc?.reviewedHead]);
     const beforeHeadRead = guardedHead ? identity(this.need(task.id, false, true)) : undefined;
     const deadline = performance.now() + 20_000;
-    const gh = watchHeads(filing, this.d.sdlc?.gh ?? sdlcGh);
     const read: SdlcGh = (args, timeout, cwd, cap) => {
       const current = this.need(task.id, false, true);
       if (current.history.length !== task.history.length || current.owner !== task.owner || current.reviewer !== task.reviewer || this.isPii(current) !== this.isPii(task)) return Promise.resolve({ code: 1, stdout: "" });
       const remaining = deadline - performance.now();
-      return remaining > 0 ? gh(args, Math.min(timeout ?? 10_000, remaining), cwd, cap) : Promise.resolve({ code: 1, stdout: "" });
+      return remaining > 0 ? (this.d.sdlc?.gh ?? sdlcGh)(args, Math.min(timeout ?? 10_000, remaining), cwd, cap) : Promise.resolve({ code: 1, stdout: "" });
     };
     const evidence = receipt && !this.isPii(task) ? await readSdlcPr(receipt, read, true) : undefined;
     const currentHead = receipt && !this.isPii(task) && (refileHead || approvalHead) && !evidence?.head
@@ -6921,7 +6920,7 @@ export class Tasks {
       return row;
     };
     // #2693: with the PR just found for the card, if it had none. `onTaskCommitted` sees any other link the card gets before the write.
-    Object.assign(filing, { link: this.withLink(initial, link, refs).sdlc, named: submittedCommit, recorded: refileHead?.recorded ?? this.reviewHead(initial) });
+    Object.assign(filing, { link: this.withLink(initial, link, refs).sdlc, head: submittedCommit });
     const current = () => stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry));
     task = current();
     const recordedReceipt = handoff ? this.d.board.get(task.id)?.sdlc : undefined;
@@ -6936,11 +6935,11 @@ export class Tasks {
       task = current();
     }
     let reviewEvidence: PrEvidence | undefined;
-    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { reviewEvidence = await this.lifecycleGate(task, "review", undefined, undefined, refileHead, undefined, filing); task = current(); }
-    const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead, "done", filing) : undefined;
+    if (this.d.sdlc && this.d.sdlc.config().mode !== "off") { reviewEvidence = await this.lifecycleGate(task, "review", undefined, undefined, refileHead); task = current(); }
+    const reviewAdmission = task.reviewer || this.d.prepareReviewBrief ? await this.reviewRequestAdmission(task, refs, true, by, reviewEvidence, undefined, staged => stageHandoff(this.stagedSpec(by, this.withLink(this.completionDraft(staged, draft), link, refs), specCarry)), !task.reviewer, refileHead, "done") : undefined;
     task = current();
     if (refileHead && (this.d.sdlc?.config().mode ?? "off") === "off") {
-      const currentHead = await this.currentPrHeadForReview(task, current, filing);
+      const currentHead = await this.currentPrHeadForReview(task, current);
       task = current();
       if (!refileHead.recorded || !currentHead) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded);
       if (currentHead !== refileHead.recorded) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded, currentHead);
@@ -7162,7 +7161,7 @@ export class Tasks {
     let reviewer = task.reviewer ?? (refresh?.state === "approved" || this.d.arevReview && task.class !== "review" && !this.isPii(task) ? USER : undefined), reviewEvidence: PrEvidence | undefined;
     if (this.d.sdlc && this.d.sdlc.config().mode !== "off" && gated !== (reviewer ? "review" : "approval")) {
       // #1435: the head this done submits is the head the gate compares with the PR. `refs.commit` still holds the earlier head until the done is written, so an approval-path gate (no reviewer after an escalation) would refuse the very head its refusal names.
-      reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval", undefined, undefined, undefined, undefined, filed);
+      reviewEvidence = await this.lifecycleGate(draft?.commit ? { ...task, refs: { ...task.refs, commit: draft.commit } } : task, reviewer ? "review" : "approval");
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
@@ -7170,7 +7169,7 @@ export class Tasks {
     }
     // A delayed local check needs a new readback. Prepare optional code facts in off mode too.
     if (!admission && ((reviewer && (this.d.sdlc?.config().mode ?? "off") !== "off") || this.d.prepareReviewBrief)) {
-      admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer, undefined, undefined, filed);
+      admission = await this.reviewRequestAdmission(task, refs, false, by, reviewEvidence, undefined, staged => this.withLink(this.completionDraft(staged, draft), link, refs), !reviewer);
       requestCheck();
       task = this.withLink(this.completionDraft(this.completionCurrent(task.id, by, false, refresh, managed), draft), link, refs);
       if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
@@ -7347,7 +7346,7 @@ export class Tasks {
 
   /** The one place a review request is written: the first reviewer and a replacement get the same text, refs and privacy. */
   /** Review admission is separate from brief construction (#228). All refusals precede the requesting done's writes. */
-  private async reviewRequestAdmission(task: Task, refs?: TaskRefs, preEffect = true, actor: PeerId = task.owner ?? USER, previous?: PrEvidence, sameRequest?: () => boolean, stage: (task: Task) => Task = task => task, prepareOnly = false, refileHead?: RefileHeadGuard, submission?: "done", filing?: Filing): Promise<ReviewReadiness | undefined> {
+  private async reviewRequestAdmission(task: Task, refs?: TaskRefs, preEffect = true, actor: PeerId = task.owner ?? USER, previous?: PrEvidence, sameRequest?: () => boolean, stage: (task: Task) => Task = task => task, prepareOnly = false, refileHead?: RefileHeadGuard, submission?: "done"): Promise<ReviewReadiness | undefined> {
     const mode = (this.d.sdlc?.config() ?? sdlcConfig(undefined)).mode;
     const anchored = this.reviewFindingSets(task).some(set => set.items.some(item => item.anchor));
     if (mode === "off" && !this.d.prepareReviewBrief && !anchored) return undefined;
@@ -7384,11 +7383,10 @@ export class Tasks {
       return admission;
     }
     const expected = cleanRefs(refs).commit ?? task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead;
-    const gh = watchHeads(filing, this.d.sdlc?.gh ?? sdlcGh);
     const read: SdlcGh = (args, timeout, cwd, cap) => {
       guard();
       if (quietDrift) throw new (preEffect ? PreEffectToolRefusal : HubGuardRefusal)("review readiness unknown: task changed during readback");
-      return gh(args, timeout, cwd, cap);
+      return (this.d.sdlc?.gh ?? sdlcGh)(args, timeout, cwd, cap);
     };
     const evidence: ReviewReadiness = this.isPii(task)
       ? { ready: false, blockers: ["private review readiness unavailable"] }
