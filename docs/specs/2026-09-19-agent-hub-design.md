@@ -4052,7 +4052,7 @@ The hub adds no retry after a possible publication and retains the policy checks
 Loop-delay diagnostics (#2287) name the drift sweep and pending notice check (`drift-tick`),
 the whole memory sync (`memory-sync`) and each startup repair batch (`startup-recovery`).
 The batch measurement excludes the yield. A sync observation alone cannot identify time waiting for a lock.
-`spec-check` names each synchronous spec check behind a roadmap read, and `lease-renewal` names one pass
+`spec-check` names each synchronous spec read, by the roadmap or an explicit `hub_specs` request, and `lease-renewal` names one pass
 over the leases of the tasks in progress. Both run on the main thread and change no result or schedule.
 The existing privacy checks and log bounds apply. Each daemon observes its own work only. The synthetic
 benchmark can compare overlapping intervals from projects on the same clock after both daemons stop.

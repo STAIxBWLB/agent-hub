@@ -228,11 +228,12 @@ A busy result alone gives no duration.
 
 ## Roadmap spec check and lease renewal
 
-One observation per host at `667f85fc1e2c1d3dd95bdef4bb76ca2a5b5bef29` with Bun 1.5.0 and agent-mem 0.70.0:
+One observation per host at `473b04009f01e7d362aeb9c68d75be44ceed83bb` with Bun 1.5.0 and agent-mem 0.70.0:
 macOS 27.2.1 arm64 and Linux x86-64. A roadmap read by a person or a peer checks every
 design spec on the daemon's loop, and so does a roadmap edit. That check blocked the loop
-for 0.93 to 1.00 s with 13 specs on macOS and for 3.67 to 4.09 s with 52. Lease renewal
-blocked it for at most 16.4 ms with eight leased tasks, so it is not the source.
+for 1.22 to 1.29 s with 13 specs on macOS and for 4.66 to 5.22 s with 52. In a fresh store
+with eight leased tasks, lease renewal blocked it for at most 45.2 ms. That rules renewal out
+for this fixture only.
 
 ```sh
 bench=scripts/benchmarks/loop-stalls-2287.ts
@@ -248,29 +249,33 @@ carries a verified stamp and covers 24 files of 4 KiB. The daemon log names the 
 | Caller | Checks | 13 specs, macOS (ms) | 13 specs, Linux (ms) | 52 specs, macOS (ms) | 52 specs, Linux (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Dashboard poll, another view | 0 | none | none | none | none |
-| Dashboard poll, roadmap view (three) | 1 each | 946 to 1,002 | 109 to 117 | 3,670 to 3,879 | 439 to 449 |
-| Roadmap edit | 1 | 933 | 111 | 4,086 | 441 |
-| Hub sweep after a commit | 1 | 933 | 105 | 3,792 | 435 |
+| Dashboard poll, roadmap view (three) | 1 each | 1,220 to 1,285 | 119 to 125 | 4,852 to 4,898 | 485 to 507 |
+| Roadmap edit | 1 | 1,264 | 121 | 4,897 | 462 |
+| First hub sweep | 1 | 1,281 | 120 | 5,222 | 482 |
+| Hub sweep after a commit | 1 | 1,274 | 115 | 4,656 | 484 |
 | Hub sweep, nothing changed | 0 | none | none | none | none |
 
 | Lease renewal, eight leased tasks | macOS (ms) | Linux (ms) |
 | --- | ---: | ---: |
-| Memory profile ready (three) | 3.3 to 3.9 | 12.7 to 16.4 |
-| Memory profile unavailable (three) | 0.6 to 0.8 | 0.3 to 0.6 |
+| Memory profile ready (three) | 4.2 to 45.2 | 14.5 to 16.5 |
+| Memory profile unavailable (three) | 0.5 to 0.7 | 0.3 to 0.6 |
 
 Three polls in a row cost the same because only the hub's own sweep keeps the answer.
 `Tasks` gives the hub a cached result and everyone else a new check. The cost grows with the
 number of stamped specs: each one needs several Git commands and a read of every covered file.
-The macOS host took about nine times as long as the Linux host for the same fixture. The two
+The macOS host took about ten times as long as the Linux host for the same fixture. The two
 machines differ in more than the operating system, so this does not isolate a cause.
 
-The saved reports pass the coverage check with no lost events. The lowest coverage was 96.79%
-on macOS and 96.92% on Linux. The case fails unless every caller ran the expected number of
-checks, every spec read as fresh, and the ready profile moved all eight leases while the
-unavailable one moved none.
+The saved reports pass the coverage check with no lost events. The lowest coverage was 94.60%
+on macOS and 91.23% on Linux. The case fails unless every caller ran the expected number of
+checks, each of those checks read every spec as fresh, and each renewal moved all eight
+shortened leases while the profile was ready and none while it was unavailable. An earlier
+macOS run at `667f85fc1`, which did not check every pass, took 0.93 to 1.00 s with 13 specs,
+so expect single runs to differ by about a third.
 
 Limits: the memory store holds only the eight tasks, so renewal against a store of real size is
-not measured. The fixture has no uncommitted files. No live delay has been matched to a
+not measured. The passes run seconds apart, not ten minutes apart as in the daemon, so later
+ones can reuse a recent profile check. The fixture has no uncommitted files. No live delay has been matched to a
 `background:spec-check` span, because that needs a release with the new names.
 
 ### Recommendation for the spec check (AC4)
@@ -283,4 +288,5 @@ and none for a repeated poll, with the same states and links on the page.
 
 Caching does not shorten the first check after a change. To remove it from the loop as well,
 test the check in the existing spec status worker and compare the daemon's delay with this
-table. Leave lease renewal unchanged.
+table. Nothing here supports a change to lease renewal. Time it against a store of real size
+before ruling it out there.
