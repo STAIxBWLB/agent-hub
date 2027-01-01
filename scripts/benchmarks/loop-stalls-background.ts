@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { realPath } from "../../src/hub/project.ts";
 import type { ControlWriteTelemetry } from "../../src/hub/control-write-trace.ts";
+import type { HubConfig } from "../../src/hub/config.ts";
 import type { StallEvent } from "./loop-stalls-2287.ts";
 
-type Replay = Pick<typeof import("./loop-stalls-2287.ts"), "git" | "seedCaseA" | "GAP_MS" | "STALL_FLOOR_MS" | "lostStallCount" | "spawnReplay" | "CleanupFailed" | "privacyFindings" | "REPORT_SCHEMA" | "checkReport" | "round">;
+export type Replay = Pick<typeof import("./loop-stalls-2287.ts"), "git" | "seedCaseA" | "GAP_MS" | "STALL_FLOOR_MS" | "lostStallCount" | "spawnReplay" | "CleanupFailed" | "privacyFindings" | "REPORT_SCHEMA" | "checkReport" | "round">;
 type Label = "A" | "B";
 type ProjectInterval = { project: Label; event: StallEvent };
 
@@ -34,7 +35,7 @@ type Trace = {
   recent: { kind: string; phase: string; startedAt: number; endedAt: number; async: boolean }[];
 };
 
-function observeProject(telemetry: ControlWriteTelemetry, project: Label, replay: Replay) {
+export function observeProject(telemetry: ControlWriteTelemetry, project: Label, replay: Replay) {
   // Same emitted-line and recent-interval pairing as runChild. No observations leave the fixture process until shutdown.
   const state = telemetry as unknown as Trace, sample = telemetry.sample.bind(telemetry), write = state.options.emit;
   const delays: ProjectInterval[] = [], ticks: { expected: number; actual: number }[] = [];
@@ -67,6 +68,22 @@ function observeProject(telemetry: ControlWriteTelemetry, project: Label, replay
   return () => ({ project, counts, delays, ticks, lost: replay.lostStallCount(delays.length, telemetry.status()) });
 }
 
+/** Options that keep a fixture daemon off the network, the terminal and every local agent. */
+export function offlineDaemon(defaults: HubConfig, kinds: string[], rostered?: string) {
+  const deny = (): never => { throw new Error("disabled fixture effect"); };
+  return {
+    deny,
+    options: { controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, arevReview: false, bandsHeld: () => true,
+      notifier: () => {}, piiScreen: async () => ({ label: "clear" as const, ms: 0 }), webFetchTransport: deny,
+      terminal: () => ({ available: () => ({ ok: false as const, why: "offline fixture" }), open: deny }) },
+    config: { ...defaults, batch_ms: 0, roster: Object.fromEntries(kinds.map(kind => [kind, kind === rostered])),
+      inference: { ...defaults.inference, enabled: false, triage: false }, pi: { ...defaults.pi, enabled: false, auto_start: false },
+      mlx: { ...defaults.mlx, enabled: false }, snapshots: { ...defaults.snapshots, enabled: false },
+      specs: { ...defaults.specs, enabled: false }, research: { ...defaults.research, enabled: false },
+      recovery: { ...defaults.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } },
+  };
+}
+
 /** The child owns all three synthetic directories. No paths or exception text in the result. */
 async function backgroundChild(root: string, replay: Replay) {
   const { Host } = await import("../../src/hub/host.ts");
@@ -90,17 +107,14 @@ async function backgroundChild(root: string, replay: Replay) {
   const samples: ReturnType<typeof observeProject>[] = [];
   const syncs: { held: boolean; start: number; end: number; result: string }[] = [];
   const finished = Promise.withResolvers<void>();
-  const deny = (): never => { throw new Error("disabled fixture effect"); };
   let held = false, audienceReads = 0;
   const host = new Host({ launch: async (p, options) => {
     const primary = p.id === projects[0]!.id;
+    const { deny, options: offline, config } = offlineDaemon(DEFAULT_CONFIG, ADAPTERS.map(d => d.kind), primary ? "claude" : undefined);
     const daemon = await startDaemon({
-      cwd: p.root, stateDir: p.stateDir, projectId: p.id, hostId: options.hostId, runControlWebSocket: options.runControlWebSocket,
-      controlPort: 0, codexAppPort: 0, codexProxyPort: 0, configWatch: false, arevReview: false, bandsHeld: () => true,
+      ...offline, cwd: p.root, stateDir: p.stateDir, projectId: p.id, hostId: options.hostId, runControlWebSocket: options.runControlWebSocket,
       agentDrift: primary ? async () => [{ id: "jcode", executable: "fixture", policy: "fixture",
         verdict: { ok: false, state: "refused", version: "9.9.9", reason: "fixture" } }] : false,
-      notifier: () => {}, piiScreen: async () => ({ label: "clear", ms: 0 }), webFetchTransport: deny,
-      terminal: () => ({ available: () => ({ ok: false, why: "offline fixture" }), open: deny }),
       memorySync: async (memory, opts) => {
         if (!primary || join(memory.dir, "mutation-lock.db") !== lock) return deny();
         const start = performance.now();
@@ -110,13 +124,8 @@ async function backgroundChild(root: string, replay: Replay) {
         if (syncs.length === 2) finished.resolve();
         return result;
       },
-      config: { ...DEFAULT_CONFIG, batch_ms: 0, roles: primary ? { claude: ["planner"] } : {},
-        roster: Object.fromEntries(ADAPTERS.map(d => [d.kind, primary && d.kind === "claude"])),
-        memory: { ...DEFAULT_CONFIG.memory, native: primary, enabled: false, sync_interval_min: primary ? 1 : 0 },
-        inference: { ...DEFAULT_CONFIG.inference, enabled: false, triage: false }, pi: { ...DEFAULT_CONFIG.pi, enabled: false, auto_start: false },
-        mlx: { ...DEFAULT_CONFIG.mlx, enabled: false }, snapshots: { ...DEFAULT_CONFIG.snapshots, enabled: false },
-        specs: { ...DEFAULT_CONFIG.specs, enabled: false }, research: { ...DEFAULT_CONFIG.research, enabled: false },
-        recovery: { ...DEFAULT_CONFIG.recovery, auto_resume_after_crash: false }, schedules: [], folder_triggers: [], start: { agents: [] } },
+      config: { ...config, roles: primary ? { claude: ["planner"] } : {},
+        memory: { ...DEFAULT_CONFIG.memory, native: primary, enabled: false, sync_interval_min: primary ? 1 : 0 } },
     });
     // The offline planner has no history. Its unsent notice must exercise the named audience on later ticks.
     if (primary) {
@@ -189,7 +198,8 @@ async function walkChild(root: string, replay: Replay) {
   return measureSnapshotWalk(root, replay, counts, value => { prefix = value; });
 }
 
-async function isolated<T>(replay: Replay, cell: "walk" | "host"): Promise<T> {
+/** Runs `script` once in its own home, process group and folder. `cell` selects what the child measures. */
+export async function isolated<T>(replay: Replay, cell: string, script = import.meta.path): Promise<T> {
   const { isolatedStartupEnvironment } = await import("./startup-1232.ts");
   const root = realPath(mkdtempSync(join(tmpdir(), "loop-bg-")));
   const stop = new AbortController(), abort = () => stop.abort();
@@ -202,7 +212,7 @@ async function isolated<T>(replay: Replay, cell: "walk" | "host"): Promise<T> {
     delete env.AMEM_HOME;
     env.GIT_ALLOW_PROTOCOL = "file";
     env.AHUB_LS_BACKGROUND = cell;
-    const { child, cleanup } = replay.spawnReplay(process.execPath, [import.meta.path], root, env, stop.signal);
+    const { child, cleanup } = replay.spawnReplay(process.execPath, [script], root, env, stop.signal);
     stopped = false;
     let output = "";
     try {
@@ -260,11 +270,18 @@ export async function runBackgroundCells(replay: Replay): Promise<number> {
   return report.shared.status === "pass" ? 0 : report.shared.status === "fail" ? 1 : 3;
 }
 
-if (import.meta.main) {
-  const root = process.cwd(), cell = process.env.AHUB_LS_BACKGROUND;
+/** The fixture folder of an isolated child, or a refusal: nothing here may run against a real home. */
+export function isolatedRoot(): string {
+  const root = process.cwd();
   if (!root.startsWith(dirname(root) + "/loop-bg-") || process.env.HOME !== join(root, "home") ||
       process.env.AGENTHUB_HOME !== join(root, "agenthub_home") || process.env.AMEM_HOME ||
-      process.env.GIT_ALLOW_PROTOCOL !== "file" || (cell !== "walk" && cell !== "host")) throw new Error("child isolation");
+      process.env.GIT_ALLOW_PROTOCOL !== "file") throw new Error("child isolation");
+  return root;
+}
+
+if (import.meta.main) {
+  const root = isolatedRoot(), cell = process.env.AHUB_LS_BACKGROUND;
+  if (cell !== "walk" && cell !== "host") throw new Error("child isolation");
   const replay = await import("./loop-stalls-2287.ts");
   const result = cell === "walk" ? await walkChild(root, replay) : await backgroundChild(root, replay);
   console.log(JSON.stringify(result));

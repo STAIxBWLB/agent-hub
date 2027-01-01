@@ -699,9 +699,10 @@ function writeOutput(file: string, value: unknown): void {
 }
 
 async function main(argv: string[]): Promise<number> {
-  if (argv.length === 1 && argv[0] === "--background") {
-    const { runBackgroundCells } = await import("./loop-stalls-background.ts");
-    return runBackgroundCells({ git, seedCaseA, GAP_MS, STALL_FLOOR_MS, lostStallCount, spawnReplay, CleanupFailed, privacyFindings, REPORT_SCHEMA, checkReport, round });
+  if (argv.length === 1 && (argv[0] === "--background" || argv[0] === "--roadmap")) {
+    const replay: import("./loop-stalls-background.ts").Replay = { git, seedCaseA, GAP_MS, STALL_FLOOR_MS, lostStallCount, spawnReplay, CleanupFailed, privacyFindings, REPORT_SCHEMA, checkReport, round };
+    if (argv[0] === "--roadmap") return (await import("./loop-stalls-roadmap.ts")).runRoadmapCells(replay);
+    return (await import("./loop-stalls-background.ts")).runBackgroundCells(replay);
   }
   const args = parseArgs(argv);
   if (args.mode === "child") { await runChild(); return 0; }
@@ -725,7 +726,7 @@ async function main(argv: string[]): Promise<number> {
     writeOutput(args.output, { schema: REPORT_SCHEMA, case: args.which, environment: (run as { environment?: unknown }).environment, events, lostEvents, startedStalls, cells: run.cells.map(({ stalls: _s, ...cell }) => cell), incomplete: run.incomplete });
     return run.incomplete ? 3 : 0;
   }
-  process.stderr.write("usage: --background | --baseline [--repeat N --window-s S] --output FILE | --case A|B --baseline-file FILE --output FILE | --check FILE\n");
+  process.stderr.write("usage: --background | --roadmap | --baseline [--repeat N --window-s S] --output FILE | --case A|B --baseline-file FILE --output FILE | --check FILE\n");
   return 2;
 }
 

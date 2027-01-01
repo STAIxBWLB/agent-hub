@@ -1915,6 +1915,9 @@ peer's final answer, under the same peer privacy guard and log limits (#2287).
 From 0.74.0 the phases `drift-tick`, `memory-sync` and `startup-recovery` name the drift
 sweep and notice check, one whole memory sync and one startup repair batch (#2287). A
 long `memory-sync` span is mostly waiting and does not show that the sync blocked the loop.
+The phase `spec-check` names one synchronous spec check made for the roadmap (a dashboard
+poll of the roadmap view, a roadmap edit or the hub's five-minute sweep), and `lease-renewal`
+names one pass that renews the memory leases of the tasks in progress (#2287).
 The probe is unref'd and stopped at daemon shutdown or failed startup. The
 [historical window correlation](verification/2026-11-03-control-write-stall-windows.md)
 separates one 60-second all-event gap from review waits with continuing periodic
