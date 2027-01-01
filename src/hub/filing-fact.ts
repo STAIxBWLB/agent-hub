@@ -6,9 +6,13 @@ import type { PrEvidence, ReviewReadiness, SdlcReceipt } from "./sdlc.ts";
 export interface FilingFact { repo: string; pr: number; head: string; by: PeerId; kind: "change" | "evidence" }
 
 /** The PR link and head `done()` bound together. The card can be linked to another PR before its `done` is written. */
-export interface FiledIdentity { link?: SdlcReceipt; head?: string }
+export interface FiledIdentity { link?: PrLink; head?: string }
+type PrLink = Pick<SdlcReceipt, "repo" | "pr">;
 
 const fullSha = (value: string | undefined): value is string => !!value && /^[a-f0-9]{40}$/.test(value);
+
+/** The PR head the admission, or without one the gate, read. */
+export const headRead = (admission: ReviewReadiness | undefined, gate: PrEvidence | undefined): string | undefined => admission ? admission.head : gate?.head;
 
 /**
  * The head a filing names: `submitted`, its own full commit or the reviewed head a re-file was verified against, else the one
@@ -24,7 +28,7 @@ export function filedHead(task: Task, submitted: string | undefined, admission: 
 }
 
 /** `admitted` is the PR the completion was admitted for; the card may name another one by now. The caller keeps private cards out. */
-export function filingFact(task: Task, by: PeerId, admitted: SdlcReceipt | undefined, head: string | undefined): FilingFact | undefined {
+export function filingFact(task: Task, by: PeerId, admitted: PrLink | undefined, head: string | undefined): FilingFact | undefined {
   if (!admitted?.repo || !admitted.pr || !head) return undefined;
   // A check alone is evidence about a change; a test card that plans paths writes the change itself.
   const kind = task.class === "test" && !task.plan?.paths?.length ? "evidence" : "change";

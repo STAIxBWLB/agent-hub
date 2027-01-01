@@ -28,9 +28,10 @@ function rig(mode: Mode, overrides: Overrides = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-filing-fact-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   // The live PR as the fake GitHub serves it: its head and the state of its required checks.
   // `headOnly`: every read but the plain PR head fails, as when GitHub cannot serve the full PR evidence.
-  // `onRead`: runs once, while the first read is under way.
-  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined };
+  // `onRead`: runs once, while the first read is under way. `found`: the open PR a lookup by commit finds, if any.
+  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined, found: 0 };
   const gh: SdlcGh = async args => {
+    if (live.found && args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: live.found, headRefOid: live.head, headRefName: "feat/x" }]) };
     const during = live.onRead; live.onRead = undefined; during?.();
     if (live.headOnly && !(args[0] === "pr" && args[args.indexOf("--json") + 1] === "headRefOid")) return { code: 1, stdout: "" };
     if (args[0] === "pr") return { code: 0, stdout: JSON.stringify({ headRefOid: live.head, state: "OPEN", statusCheckRollup: [], reviewRequests: [], files: [], changedFiles: 0 }) };
@@ -190,29 +191,41 @@ for (const check of [false, true]) for (const refs of [{ commit: A }, undefined]
 }
 
 // Advise goes on after the card was linked elsewhere during its gate. The commit then belongs to PR 2 only when PR 2 was read at that commit.
-for (const check of [false, true]) for (const [head, pr] of [[B, 1], [A, 2]] as const) {
-  test(`a PR linked while the filing's gate reads is recorded only at the filed head (${check ? "check" : "no check"}, PR 2 at ${head === A ? "that" : "another"} head, #2693 AC3)`, async () => {
-    const r = rig("advise", check ? passing : {}), task = card(r);
+for (const check of [false, true]) for (const [linked, head, pr] of [[1, B, 1], [1, A, 2], [null, B, null], [null, A, 2]] as const) {
+  test(`a PR linked while the filing's gate reads is recorded only at the filed head (${check ? "check" : "no check"}, ${linked ? "after PR 1" : "the first PR"}, PR 2 at ${head === A ? "that" : "another"} head, #2693 AC3)`, async () => {
+    const r = rig("advise", check ? passing : {}), task = card(r, { pr: linked, refs: { commit: A, repo: "o/r" } });
     r.live.onRead = () => { r.live.head = head; r.board.update(task.id, "hub", "lifecycle", { sdlc: { ...r.board.get(task.id)!.sdlc!, pr: 2 } }); };
     await r.tasks.done("codex", task.id, "ready", { commit: A });
     await settled(r);
     expect(r.board.get(task.id)?.sdlc?.pr).toBe(2);
-    expect(facts(r, task.id)).toEqual([fact({ pr })]);
+    expect(facts(r, task.id)).toEqual(pr ? [fact({ pr })] : []);
   });
 }
+
+for (const check of [false, true]) test(`a PR found at the filed commit is the filing's PR when nothing more of it can be read (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
+  const r = rig("advise", check ? passing : {}), task = card(r, { pr: null, refs: { commit: A, repo: "o/r" } });
+  Object.assign(r.live, { found: 3, headOnly: true });
+  await r.tasks.done("codex", task.id, "ready", { commit: A });
+  await settled(r);
+  expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 3 } });
+  expect(facts(r, task.id)).toEqual([fact({ pr: 3 })]);
+});
 
 // A card without a reviewer is read again by the approval gate, or by the admission once the completion itself names AREV's reviewer.
 for (const [path, overrides, reviewer, state, pr] of [
   ["a reviewer, no check", {}, USER, "in_review", null], ["a reviewer, check", passing, USER, "in_review", 2],
   ["no reviewer, no check", {}, null, "approved", 2], ["no reviewer, check", passing, null, "approved", 2], ["AREV, no check", { arevReview: true }, null, "in_review", 2],
-] as const) test(`a first PR linked while the filing is inspected counts only once the completion read it (${path}, #2693 AC2)`, async () => {
+] as const) for (const head of [A, B]) test(`a first PR linked while the filing is inspected counts only once the completion read it at the filed commit (${path}, PR 2 at ${head === A ? "that" : "another"} head, #2693 AC2)`, async () => {
   let id = 0;
-  const r: Rig = rig("advise", { ...overrides, ...inspecting(A, () => r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, pr: 2 } })) });
+  const r: Rig = rig("advise", { ...overrides, ...inspecting(A, () => { r.live.head = head; r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, pr: 2 } }); }) });
   id = card(r, { reviewer, pr: null, refs: { commit: A, repo: "o/r", paths: ["src/a.ts"] } }).id;
-  await r.tasks.done("codex", id, "ready", { commit: A });
+  // The approval gate refuses a PR at another head outright, so that card is not completed at all.
+  const refused = state === "approved" && head === B, done = r.tasks.done("codex", id, "ready", { commit: A });
+  if (refused && path.endsWith("no check")) await expect(done).rejects.toThrow("review head");
+  else await done;
   await settled(r);
-  expect(r.board.get(id)).toMatchObject({ state, sdlc: { pr: 2 } });
-  expect(facts(r, id)).toEqual(pr ? [fact({ pr })] : []);
+  expect(r.board.get(id)).toMatchObject({ state: refused ? "in_progress" : state, sdlc: { pr: 2 } });
+  expect(facts(r, id)).toEqual(pr && head === A ? [fact({ pr })] : []);
 });
 
 // AC2: every later change of the card leaves the first fact as it was written.

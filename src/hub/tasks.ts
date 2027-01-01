@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filedHead, filingFact, type FiledIdentity } from "./filing-fact.ts";
+import { filedHead, filingFact, headRead, type FiledIdentity } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -6935,10 +6935,9 @@ export class Tasks {
       if (!refileHead.recorded || !currentHead) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded);
       if (currentHead !== refileHead.recorded) throw this.reviewHeadMoveRefusal(task.id, refileHead.recorded, currentHead);
     }
-    // #2693: bound here, before spec inspection or a check can see the card linked elsewhere. A named commit belongs to the PR that was read at it,
-    // else to the PR linked when the filing named it. A re-file's recorded head got past the reads above only as the PR's own head.
-    const readHead = reviewAdmission ? reviewAdmission.head : reviewEvidence?.head;
-    const filed: FiledIdentity = { link: submittedCommit && submittedCommit !== readHead && initial.sdlc?.pr ? initial.sdlc : task.sdlc,
+    // #2693: bound here, before spec inspection or a check can see the card linked elsewhere. A named commit belongs to the PR that was read at it, else to the
+    // PR linked or found at it when the filing named it. A re-file's recorded head got past the reads above only as the PR's own head.
+    const filed: FiledIdentity = { link: !submittedCommit || submittedCommit === headRead(reviewAdmission, reviewEvidence) ? task.sdlc : initial.sdlc?.pr ? initial.sdlc : link,
       head: filedHead(task, submittedCommit ?? refileHead?.recorded, reviewAdmission, reviewEvidence) };
     const currentSpecTask = () => { const fresh = current(); return { ...fresh, refs: { ...fresh.refs, ...cleanRefs(refs) } }; };
     const specInspection = await this.specs.inspectTaskSpecs(currentSpecTask(), by, specAck, currentSpecTask);
@@ -7199,7 +7198,8 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    // #2693: the PR and head `done()` bound. A `done` that could bind none takes them from the reads made here, never from the card as it is now.
+    // #2693: the PR and head `done()` bound. What it could not bind comes from the reads made here, and a PR read at another head is not the filed commit's.
+    if (filed?.head && filed.head !== headRead(admission, reviewEvidence)) readLink = undefined;
     const filing = this.isPii(task) ? undefined : filingFact(task, by, filed?.head && filed.link?.pr ? filed.link : readLink, filedHead(task, filed?.head ?? submittedCommit, admission, reviewEvidence));
     const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(filing ? { filing } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
