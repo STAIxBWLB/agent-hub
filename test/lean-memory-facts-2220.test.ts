@@ -30,6 +30,7 @@ function fixture(version = "0.5.0", engine = version, leanMemory = false) {
     "const skipped = {unsupported_language:0,unsupported_kind:0,size:0,encoding:0,python_indentation:0};",
     "const answer = {kind:'lean.facts',v:1,query,root:args.at(-1),head:args.at(-3),engine:'native " + engine + "',skipped};",
     "if (arg.includes('partial')) skipped.size++;",
+    "if (arg.includes('nested')) skipped.nesting = 1;",
     "if (arg.includes('incomplete')) delete skipped.encoding;",
     "if (arg.includes('wrong')) answer.head = 'b'.repeat(40);",
     "if (arg.includes('miss')) { console.log(JSON.stringify({...answer,status:'unknown',reason:'symbol-not-found'})); process.exit(3); }",
@@ -51,6 +52,14 @@ function fixture(version = "0.5.0", engine = version, leanMemory = false) {
   const calls = (): string[][] => existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
   return { root, repo, facts, calls };
 }
+
+test("#2652 nested files leave known callers and callees as lower bounds", async () => {
+  const { repo, facts } = fixture("0.10.0");
+  const result = await facts.neighbours(repo, head, "a.ts:Box.nested", 1, { lean: true });
+  expect(result).toMatchObject({ state: "known", value: {
+    countsFloor: true, callers: [{ name: "before" }], callees: [{ name: "after" }],
+  } });
+});
 
 test("doctor opts in to file evidence, preserves incomplete misses and never discloses another definition", async () => {
   const { root, repo, facts, calls } = fixture();
@@ -107,6 +116,10 @@ for (const verb of ["callers", "callees"] as const) {
     status: "unknown", reason: "symbol-not-found", skipped, ...fields,
   }) }, lookup, verb, "/fixture", head, "0.8.0", limits);
   const hints = { similar: ["a", "b", "c", "d", "e"], similar_complete: false, calls_by_name: Number.MAX_SAFE_INTEGER };
+
+  test(`#2652 ${verb} cannot establish absence with a nested file`, () => {
+    expect(() => miss({ skipped: { ...skipped, nesting: 1 } })).toThrow();
+  });
 
   test(`#2542 ${verb} validates and discards optional miss hints`, () => {
     for (const fields of [{}, { similar: [] }, { similar: ["a"] }, { similar_complete: true }, { calls_by_name: 0 }, hints]) {

@@ -175,6 +175,27 @@ test("decoder enforces the byte boundary, spans, paths and skipped completeness"
   ]) expect(() => decodeLeanPrContext(JSON.stringify(answer(f.repo, f.base, f.head, [symbol])), input, f.base, f.head, primitives, "0.5.0")).toThrow();
 });
 
+test("#2652 a positive nesting count keeps PR symbols as partial evidence", () => {
+  const f = fixture(), input = prepareLeanPrContext(f.repo, f.repo, f.base, f.head, ["a.ts"], f.env, primitives);
+  const decode = (counts: Record<string, unknown>) => decodeLeanPrContext(JSON.stringify({
+    ...answer(f.repo, f.base, f.head), engine: "native 0.10.0", skipped: counts,
+  }), input, f.base, f.head, primitives, "0.10.0");
+  const legacy = decode(skipped);
+  expect(legacy.complete).toBe(true);
+  expect(legacy.items.map(item => item.name)).toEqual(["added"]);
+  for (const nesting of [0, -1, 1.5, "1", null, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => decode({ ...skipped, nesting })).toThrow();
+  }
+  expect(() => decode({ ...skipped, other: 1 })).toThrow();
+  expect(() => decode({ ...skipped, nesting: 1, other: 0 })).toThrow();
+  const missing: Record<string, unknown> = { ...skipped, nesting: 1 };
+  delete missing.encoding;
+  expect(() => decode(missing)).toThrow();
+  for (const nesting of [1, Number.MAX_SAFE_INTEGER]) {
+    expect(decode({ ...skipped, nesting })).toEqual({ ...legacy, complete: false });
+  }
+});
+
 test("alean metadata screening preserves the file brief and marks completeness unknown", () => {
   const f = fixture();
   const brief = buildReviewBrief(f.repo, f.head, { privatePath: () => false, nameable: () => true }) as ReviewBrief;
