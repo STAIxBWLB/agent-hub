@@ -132,7 +132,7 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   at the path in the notice. Treat the transcript as sensitive. AREV approval requires
   a passing gate and an approving record. With `github_review = "arev"`, that
   record satisfies the GitHub approval requirement for the same PR, head and
-  merge base. Check `ahub sdlc status <id>` before the hub verdict.
+  merge base when its reviewer is independent of the PR's implementer. Check `ahub sdlc status <id>` before the hub verdict.
   If the gate names only verified
   blockers carried from earlier heads of the same PR, the approved record
   stays in review without another rejection. Once those findings are
@@ -172,7 +172,9 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   applies a finished one to the board and `gate` checks the result. Each
   `resolve` or `decide` needs its own exact instruction in the managed
   Claude conductor session
-  ([command contract](docs/specs/2026-12-17-arev-conductor-contract.md)). The
+  ([command contract](docs/specs/2026-12-17-arev-conductor-contract.md)).
+  `host`, `run` and `record` refuse a verifier card until one filed task names
+  the peer who wrote its PR. The
   conductor must run interactively, and a project without one is conducted by
   the person from `ahub console`
   ([choosing roles](docs/roles.md#choosing-who-conducts-plans-and-reviews)).

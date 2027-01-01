@@ -11,7 +11,7 @@ const hubGrants = {
 };
 type Policy = {
   headlessFactory: boolean;
-  metadata: Pick<AdapterDefinition, "api" | "kind" | "projection" | "displayName" | "family" | "transport" | "roles"
+  metadata: Pick<AdapterDefinition, "api" | "kind" | "projection" | "modelVendors" | "displayName" | "family" | "transport" | "roles"
     | "optional" | "defaultOnRoster" | "trust" | "enabledSwitchStartOnly" | "identity" | "instances" | "permission">;
   start?: Partial<Pick<AdapterDefinition["start"], "forms" | "defaultForm" | "daemonPort" | "conductorStartable"
     | "upStart" | "unattended" | "hubSwitches" | "ownedFlags" | "explicitHeadlessMode" | "refreshTools"
@@ -82,6 +82,7 @@ export const NATIVE_ADAPTER_POLICY = {
     headlessFactory: false,
     metadata: {
       projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+      modelVendors: ["anthropic"],
       api: 1,
       kind: NATIVE_CLI_HELP.claude.kind,
       displayName: "Claude Code",
@@ -112,6 +113,7 @@ export const NATIVE_ADAPTER_POLICY = {
     headlessFactory: true,
     metadata: {
       projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+      modelVendors: ["openai", "gpt"],
       api: 1,
       kind: NATIVE_CLI_HELP.codex.kind,
       displayName: "Codex",
@@ -142,6 +144,7 @@ export const NATIVE_ADAPTER_POLICY = {
     headlessFactory: true,
     metadata: {
       projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+      modelVendors: ["moonshot"],
       api: 1,
       kind: NATIVE_CLI_HELP.kimi.kind,
       displayName: "Kimi Code",
@@ -281,6 +284,7 @@ export const NATIVE_ADAPTER_POLICY = {
       api: 1,
       kind: NATIVE_CLI_HELP.qwen.kind,
       projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+      modelVendors: ["alibaba"],
       displayName: "Qwen Code",
       family: "qwen",
       transport: "acp",

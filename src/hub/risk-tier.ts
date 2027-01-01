@@ -1,4 +1,5 @@
 import type { Task } from "./board-types.ts";
+import { USER } from "./envelope.ts";
 import { configPathList, matchConfigPath } from "./eval-gate.ts";
 import { completePlanInventory } from "./plan-conformance.ts";
 
@@ -89,11 +90,48 @@ function matchesChange(card: RiskCard, subject: RiskSubject): boolean {
     && (subject.pr === undefined || card.pr === undefined || card.pr === subject.pr);
 }
 
+/** What a card submits: a test card with no change plan brings evidence for someone else's change (#2595). */
+export function filingRole(card: Pick<Task, "class" | "plan">): "change" | "evidence" {
+  return card.class === "test" && !card.plan?.paths?.length ? "evidence" : "change";
+}
+
 /** A high-risk test filing with no change plan is evidence only. Never let it
  * initiate a merge, even if the change is withdrawn while a review is mirrored. */
 export function isVerifierFiling(card: Task): boolean {
-  return card.class === "test" && !card.plan?.paths?.length && !!card.sdlc?.risk
+  return filingRole(card) === "evidence" && !!card.sdlc?.risk
     && riskMinimum(card.sdlc.risk.tier).verifier;
+}
+
+/** Whether another card belongs to the same repository and PR. */
+function sharesPr(task: Task, other: Task): boolean {
+  return other.id !== task.id && task.sdlc?.pr !== undefined && other.sdlc?.pr === task.sdlc.pr
+    && other.sdlc.repo?.toLowerCase() === task.sdlc.repo?.toLowerCase();
+}
+
+/**
+ * The task's filing of this head: who owned the task then, and what it submitted. A later owner did not write it, a later plan does not change
+ * what was filed, and an accepted card that only names the commit filed nothing. A filing older than `filedAs` is read from the card as it is now.
+ */
+function filingOf(task: Task, head: string): { by: string | undefined; as: "change" | "evidence" } | undefined {
+  const at = task.history.findLastIndex(entry => entry.event === "done"), done = task.history[at];
+  if (!done || (done.requestHead ?? task.refs.commit) !== head) return undefined;
+  return { as: done.filedAs ?? filingRole(task),
+    by: done.by !== USER ? done.by : task.history.slice(0, at).findLast(entry => entry.owner)?.owner ?? task.owner ?? undefined };
+}
+
+/**
+ * #2595: who wrote the change a review of this head judges. A verifier card's owner did not, so the card borrows the filer of the change filed
+ * for the same PR at the same head; every other task, and any task without a PR, is its own change. `undefined`: the filed tasks do not name
+ * exactly one implementer.
+ */
+export function implementerOf(task: Task, head: string, filed: (head: string) => readonly Task[]): string | undefined {
+  if (task.sdlc?.pr === undefined) return task.owner ?? undefined;
+  const own = filingOf(task, head), tier = task.sdlc.risk?.tier;
+  if ((own?.as ?? filingRole(task)) === "change" || !tier || !riskMinimum(tier).verifier) return own?.by ?? task.owner ?? undefined;
+  // This head needs a verifier, so evidence filed by another card is another verifier, whether or not that filing has recorded a tier.
+  const filers = new Set(filed(head).filter(t => sharesPr(task, t)).map(t => filingOf(t, head))
+    .map(filing => filing?.as === "change" ? filing.by : undefined).filter(name => name !== undefined));
+  return filers.size === 1 ? [...filers][0] : undefined;
 }
 
 /** #2322: infer a verification from two actual filings. Evidence paths in refs are fine,

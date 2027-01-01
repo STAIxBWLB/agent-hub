@@ -262,9 +262,9 @@ export class Board {
     return (rows as Record<string, unknown>[]).map(parse);
   }
 
-  /** Review needs a live sibling. Settled cards can still display the approved change. */
+  /** Review needs a live sibling. Settled cards can still display the approved change, and a rejected one names its implementer, unassigned or not (#2595). */
   riskSubjects(head: string): Task[] {
-    const rows = this.db.query(`${TASK_SELECT} WHERE state IN ('in_review','approved') AND json_extract(refs, '$.commit')=? ORDER BY id`).all(head);
+    const rows = this.db.query(`${TASK_SELECT} WHERE state IN ('proposed','in_progress','in_review','changes_requested','approved') AND json_extract(refs, '$.commit')=? ORDER BY id`).all(head);
     return (rows as Record<string, unknown>[]).map(parse);
   }
 

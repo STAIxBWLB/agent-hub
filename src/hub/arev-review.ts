@@ -23,6 +23,8 @@ import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
 import { arevGateCause, carriedBlockingIds } from "./arev-carried.ts";
 import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
+import { implementerOf } from "./risk-tier.ts";
+import { independentOf, sameFamilyAllowed, unknownImplementer } from "./arev-implementer.ts";
 import type { Board, HistoryEntry, Task } from "./board.ts";
 
 /** The reviewer a task shows once AREV owns its review; the host and model the record names go in the verdict note. */
@@ -102,6 +104,8 @@ export interface ArevReviewDeps {
   gh?: SdlcGh;
   /** The in_review tasks the retry pass looks at. */
   tasks: () => Task[];
+  /** #2595: every live or approved task whose filed commit is this head; a verifier card's implementer is read from them. Without it only `tasks` is read. */
+  filed?: (head: string) => Task[];
   get: (id: number) => Task | undefined;
   /** The checkout the head lives in (the owner's execution root); also where the ledger is read, as for `reviewLedger`. */
   root: (task: Task) => string;
@@ -226,6 +230,8 @@ function localLatchedRounds(cwd: string, head: string, pr: number): HubRounds | 
   } catch { return undefined; }
 }
 
+const DEPENDENT = arevGateCause("the reviewer is the implementer");
+
 /** A resolve can change the gate without changing the newest record id. Read across
  * the gate only while the ledger snapshot stays the same. */
 function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
@@ -233,7 +239,8 @@ function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     event = newestRecord(events, head, pr);
     if (event?.type !== "record") return undefined;
-    if (pr === undefined && owner !== undefined && event.record.reviewer.implementer !== owner) return undefined;
+    const { packet } = event.record;
+    if (owner !== undefined && (pr === undefined ? event.record.reviewer.implementer !== owner : !independentOf(event.record.reviewer, owner, () => sameFamilyAllowed(cwd, packet)))) return undefined;
     const result = gateReport(cwd, { head, pr: pr ?? "none" });
     const after = readLedger(cwd);
     if (result.record === event.id && events.length === after.length && JSON.stringify(events) === JSON.stringify(after)) { gate = result; break; }
@@ -244,12 +251,12 @@ function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
 }
 
 /** Approval is a fresh, read-only lookup. No packet building, reviewer launch or ledger write. */
-export function arevApproval(cwd: string, repo: string, head: string, pr: number, baseHead: string | undefined): boolean {
+export function arevApproval(cwd: string, repo: string, head: string, pr: number, baseHead: string | undefined, implementer?: string): boolean {
   try {
     // An absent target would let resolveReviewRange fall back to the default branch.
     if (!baseHead || githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
     assertArevContract(CORE_CONTRACT);
-    const read = gatedRecord(cwd, head, pr);
+    const read = gatedRecord(cwd, head, pr, implementer);
     if (!read?.gate.ok || read.event.record.verdict !== "approved") return false;
     const range = resolveReviewRange(cwd, head, baseHead);
     const subject = read.event.record.packet.subject;
@@ -413,17 +420,19 @@ export class ArevReviewer {
     if (!task?.owner || !head || !FULL.test(head) || !["in_review", "approved", "changes_requested", "in_progress"].includes(task.state)
       || task.state === "in_progress" && task.history.findLast(h => h.event === "done")?.requestHead !== head
       || "head" in input && input.head !== head) throw changed();
-    const root = this.d.root(task), pr = task.sdlc?.pr, repo = task.sdlc?.repo ?? task.refs.repo, owner = task.owner;
+    const root = this.d.root(task), pr = task.sdlc?.pr, repo = task.sdlc?.repo ?? task.refs.repo, owner = task.owner, implementer = this.implementer(task, head);
     const check = (afterLaunch = false) => {
       if (!afterLaunch) current();
       const row = this.d.get(id);
       if (this.stopped || !row || row.created !== task.created || row.history.length !== task.history.length
         || row.owner !== owner || row.state !== task.state || row.refs.commit !== head || row.sdlc?.pr !== pr
-        || (row.sdlc?.repo ?? row.refs.repo) !== repo || this.d.root(row) !== root || this.d.isPrivate(row)
+        || (row.sdlc?.repo ?? row.refs.repo) !== repo || this.implementer(row, head) !== implementer || this.d.root(row) !== root || this.d.isPrivate(row)
         || row.signals.includes("pii") || row.signals.includes("pii_path") || pr !== undefined && !repo
         || repo && githubOriginRepository(root) !== repo.toLowerCase()) throw changed();
     };
     check();
+    // Inspection and an exact stop decision name the ledger's own record. Only what gives or needs a verdict needs the implementer (#2595).
+    if (!implementer && (op === "host" || op === "run" || op === "record")) throw new PreEffectToolRefusal(`${unknownImplementer(task)} Read the card with hub_task_show, then repeat this call once the implementation task is filed.`);
     if ("revision" in input) {
       if (!matchedCapable()) throw new PreEffectToolRefusal("This AREV lacks conductor actions. Check ahub status and update both packages to a supported core (3.2 or later).");
       if (task.state === "approved" || input.pr !== (pr ?? "none") || !safe(input.rationale)
@@ -449,7 +458,7 @@ export class ArevReviewer {
       const subject = { task: id, op, pr: pr ?? "none", head, base };
       if (op === "host") {
         const installed = new Set(core.HOST_ORDER.filter(name => Bun.which(name)));
-        const preview = core.chooseHost(pr ?? 0, owner, installed, core.HOST_ORDER);
+        const preview = core.chooseHost(pr ?? 0, implementer!, installed, core.HOST_ORDER);
         return { ...subject, rotation: preview.host ?? "unavailable" };
       }
       if (op === "packet") {
@@ -457,8 +466,9 @@ export class ArevReviewer {
         return { ...subject, packet: packet.id, units: packet.units.length, excluded: packet.excluded.length };
       }
       const snapshot = (op === "gate" || op === "show") && matchedCapable() && readLedger(root).length ? core.conductorSnapshot(root) : undefined;
-      const read = readArevRecord(root, head, pr, owner);
-      const valid = (result: typeof read) => result && result.record.reviewer.implementer === owner
+      const read = readArevRecord(root, head, pr, pr === undefined ? implementer : undefined);
+      const usable = () => this.recorded(task, head, root);
+      const valid = (result: typeof read) => result && result.record.reviewer.implementer !== undefined
         && result.record.packet.subject.base === base
         && (result.record.packet.subject.mergeBase ?? result.record.packet.subject.base) === range.mergeBase;
       if (read && !valid(read)) throw changed();
@@ -472,24 +482,28 @@ export class ArevReviewer {
       const held = !!activeReviewStop(task) || !!(pr && localLatchedRounds(root, head, pr)?.latched);
       if (op === "run") {
         if (held || task.state !== "in_review") throw changed();
-        const key = id + ":" + head;
-        if (read || this.inflight.has(key) || this.failures.has(key))
-          return { ...subject, status: read ? "recorded" : this.inflight.has(key) ? "running" : "attempted" };
+        const key = id + ":" + head, recorded = !!usable();
+        if (recorded || this.inflight.has(key) || this.failures.has(key))
+          return { ...subject, status: recorded ? "recorded" : this.inflight.has(key) ? "running" : "attempted" };
         // Hand off only after the live session and pins survive the slot wait. After launch
         // the regular daemon job owns the result, even if the requesting CLI disconnects.
         const started = await new Promise<boolean>(resolve => {
           this.start(id, head, { base, pins, current: check, started: () => resolve(true) }).then(() => resolve(false));
         });
+        if (!started && valid(usable())) { // the other card's run landed during the slot wait
+          await pins();
+          return { ...subject, status: "recorded" };
+        }
         if (!started) throw new PreEffectToolRefusal(`AREV did not start. Check ahub task show ${id} and the hub notices before retrying.`);
         return { ...subject, status: "started" };
       }
       if (op === "record") {
-        if (held || task.state !== "in_review" || !read || read.id !== input.record) throw changed();
+        if (held || task.state !== "in_review" || !read || read.id !== input.record || usable()?.id !== read.id) throw changed();
         await pins();
         const verdict = verdictOf(task, head, root, read);
         verdict.currentRecord = () => {
           check();
-          const now = readArevRecord(root, head, pr, owner);
+          const now = usable();
           return !!valid(now) && JSON.stringify(now) === JSON.stringify(read);
         };
         if (!verdict.currentRecord()) throw changed();
@@ -498,9 +512,11 @@ export class ArevReviewer {
         return { ...subject, status: verdict.verdict === "carried" ? "carried" : state, record: read.id };
       }
       if (snapshot ? core.conductorSnapshot(root).revision !== snapshot.revision : matchedCapable() && readLedger(root).length) throw changed();
+      const applies = !read || !!usable(); // a record of a dependent reviewer is shown, but it passes no gate for this task
+      const reasons = [...new Set([...(applies ? [] : [implementer ? DEPENDENT : "no filed task names the one implementer"]), ...(read?.open ?? []).map(arevGateCause)])];
       const summary = { ...subject, held, revision: snapshot?.revision, record: read?.id ?? null,
-        verdict: read?.record.verdict, gate: read ? read.ok ? "passed" : "open" : "absent",
-        causes: read?.open.slice(0, 8).map(arevGateCause), findings: read?.important.filter(item => FEED_ID.test(item) && safe(item)).slice(0, 20) };
+        verdict: read?.record.verdict, gate: read ? read.ok && applies ? "passed" : "open" : "absent",
+        causes: read && reasons.slice(0, 8), findings: read?.important.filter(item => FEED_ID.test(item) && safe(item)).slice(0, 20) };
       if (!safe(JSON.stringify(summary))) throw changed();
       return summary;
     } catch (error) {
@@ -527,7 +543,7 @@ export class ArevReviewer {
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     let read: ReturnType<typeof readArevRecord>;
-    try { read = readArevRecord(this.d.root(task), head, task.sdlc?.pr, task.owner ?? undefined); }
+    try { read = this.recorded(task, head, this.d.root(task)); }
     catch (error) { throw new Error(`task #${task.id}: the AREV gate cannot answer for ${head} (${oneLine(error)}), so no retry starts; hub_review is the override`); }
     if (read) throw new Error(`task #${task.id}: the AREV record ${read.id.slice(0, 8)} exists for ${head}; the hub applies it on its next pass, and hub_review is the override`);
     const failed = this.failures.get(key) ?? 0;
@@ -562,14 +578,22 @@ export class ArevReviewer {
     return task && task.state === "in_review" && task.refs.commit === head && !this.d.isPrivate(task) ? task : undefined;
   }
 
+  private implementer(task: Task, head: string) { return implementerOf(task, head, this.d.filed ?? this.d.tasks); }
+
+  /** The record this task may take a verdict from. None while the implementer is unknown (#2595). */
+  private recorded(task: Task, head: string, root: string): ReturnType<typeof readArevRecord> {
+    const implementer = this.implementer(task, head);
+    return implementer === undefined && task.owner ? undefined : readArevRecord(root, head, task.sdlc?.pr, implementer);
+  }
+
   private async execute(id: number, head: string, launch?: CommandLaunch): Promise<void> {
     let task = this.current(id, head);
     if (!task) return;
-    const pr = task.sdlc?.pr, root = this.d.root(task), repository = task.sdlc?.repo, created = task.created, owner = task.owner;
+    const pr = task.sdlc?.pr, root = this.d.root(task), repository = task.sdlc?.repo, created = task.created, owner = task.owner, implementer = this.implementer(task, head);
     const stillCurrent = () => {
       const row = this.current(id, head);
       return row && row.created === created && row.owner === owner && row.sdlc?.pr === pr
-        && row.sdlc?.repo === repository && this.d.root(row) === root ? row : undefined;
+        && row.sdlc?.repo === repository && this.d.root(row) === root && this.implementer(row, head) === implementer ? row : undefined;
     };
     let kept: string | undefined, keptNote = "";
     const held = activeReviewStop(task);
@@ -577,8 +601,9 @@ export class ArevReviewer {
       this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched at ${held.head.slice(0, 12)}. ${roundsAction(task, true, this.d.projectRoot, this.d.decisionAvailable?.(task))}`);
       return;
     }
+    if (!implementer && owner) { this.tell(task, head, "no-implementer", unknownImplementer(task)); return; }
     let read: ReturnType<typeof readArevRecord>;
-    try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
+    try { read = this.recorded(task, head, root); }
     catch (error) {
       if (!(error instanceof Refusal)) throw error;
       this.tell(task, head, "gate", `Task #${id} stays in_review: the AREV gate cannot answer for ${head} (${oneLine(error.message)}). The hub retries the ledger check on its next pass; hub_review is the override.`);
@@ -602,7 +627,7 @@ export class ArevReviewer {
       if (failed >= limit) return;
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
-      if (!task.owner) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
+      if (!task.owner || !implementer) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       let out: string | undefined;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
@@ -610,6 +635,10 @@ export class ArevReviewer {
         try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
         if (!(task = stillCurrent())) return;
+        // #2595: the other card of this PR may have been reviewed during the wait. Start over, so that record is applied instead of paid for twice.
+        let landed = true;
+        try { landed = !!this.recorded(task, head, root); } catch { /* the new pass reports an unreadable ledger */ }
+        if (landed) return this.execute(id, head, launch);
         const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the head check awaited: the state or head may have moved
         if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
@@ -644,11 +673,11 @@ export class ArevReviewer {
           if (range.baseHead !== launch.base) return;
           await launch.pins();
           launch.current();
-          if (readArevRecord(root, head, pr, owner ?? undefined)) return;
+          if (readArevRecord(root, head, pr, implementer)) return;
         }
         // The stop may have landed while git, GitHub or the path screen was awaited. Recheck at the last point before the paid child starts.
         task = this.current(id, head);
-        if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped) return;
+        if (!task || task.sdlc?.pr !== pr || this.d.root(task) !== root || this.stopped || this.implementer(task, head) !== implementer) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
           this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld, this.d.projectRoot, this.d.decisionAvailable?.(task))}`);
@@ -658,7 +687,7 @@ export class ArevReviewer {
         // ponytail: without a PR the checkout can move between this check and the packet.
         // Pass expected base and head for local runs when STAIxBWLB/agent-review#222 ships.
         const pins = pr === undefined ? [] : ["--expect-base", range.baseHead, "--expect-head", head];
-        const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", task.owner!, "--out", join(out, "run"), ...pins];
+        const argv = [exe, "run", ...(pr === undefined ? [] : ["--pr", String(pr)]), "--implementer", implementer, "--out", join(out, "run"), ...pins];
         try {
           launch?.current();
           const running = (this.d.run ?? runChild)({ cwd: root, argv, env: process.env, timeoutMs: this.d.timeoutMs ?? 35 * 60_000, signal: this.abort.signal });
@@ -692,9 +721,9 @@ export class ArevReviewer {
         this.d.log(`task #${id}: arev run exited ${result.code ?? "without a code"} (${oneLine(result.stderr)})`);
       }
       let gateError: string | undefined;
-      try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
-      catch (error) { gateError = oneLine(error); }
       if (!(task = stillCurrent()) || this.stopped) return;
+      try { read = this.recorded(task, head, root); }
+      catch (error) { gateError = oneLine(error); }
       if (!read) {
         // The host-selection refusal happens before AREV starts a reviewer.
         const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
@@ -714,17 +743,19 @@ export class ArevReviewer {
     }
     if (launch) {
       await launch.pins(true);
-      if (read.record.packet.subject.base !== launch.base || read.record.reviewer.implementer !== owner) return;
+      if (read.record.packet.subject.base !== launch.base) return;
     }
     const latest = stillCurrent();
     if (!latest || this.stopped || launch && activeReviewStop(latest)) return;
     const verdict = verdictOf(latest, head, root, read);
+    // #2595: the note screen waits, and another card may be filed meanwhile. A verdict for a changed implementer is not written.
+    verdict.currentRecord = () => !!stillCurrent();
     if (launch || verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head)) {
       const original = read;
       verdict.currentRecord = () => {
         if (this.stopped || !stillCurrent() || (pr !== undefined && (!repository || githubOriginRepository(root) !== repository.toLowerCase()))) return false;
         try {
-          const confirmed = readArevRecord(root, head, pr, owner ?? undefined);
+          const confirmed = this.recorded(latest, head, root);
           return !!confirmed && confirmed.id === original.id && confirmed.ok === original.ok
             && JSON.stringify(confirmed.open) === JSON.stringify(original.open)
             && JSON.stringify(confirmed.important) === JSON.stringify(original.important)

@@ -370,6 +370,8 @@ export interface HistoryEntry extends ReviewHistory {
   reviewCost?: ReviewCost;
   /** Full commit submitted for review; independent of cost planning. */
   requestHead?: string;
+  /** #2595: what a `done` submitted, the change itself or evidence for another card's change. A later plan never rewrites it. */
+  filedAs?: "change" | "evidence";
   /** #901: on the hub's own `check passed` / `check failed`: the check key (task class or profile class alias) whose command ran. Set by the hub from its own selection, never from output or an owner's words. */
   checkKey?: string;
   /** #901: on such an entry, the number of unresolved citation keys the example citation check printed (`citations: N declared keys, M missing`); absent when the check printed no such line. */

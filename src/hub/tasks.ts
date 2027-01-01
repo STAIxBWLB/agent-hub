@@ -50,7 +50,7 @@ import { normalizePlanSymbol, symbolsOverlap } from "./symbol-normalizer.ts";
 import { publicTestIntegrity, readTestIntegrity, testIntegrityBlockers, type TestIntegrity } from "./test-integrity.ts";
 import { evalAdvice, evalGapBlockers, evalRequiredChecks, readEvalFor } from "./eval-gate.ts";
 import { parseSecurityPass, securityPassBlockers, securityPassView, securityRequestLine, SECURITY_CHECKLIST, type SecurityPassRecord, type SecurityPassView } from "./security-pass.ts";
-import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
+import { deriveRiskTier, implementerOf, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor, riskView, verifiesHighChange, withoutRisk, type RiskCard, type RiskRecord, type RiskView } from "./risk-tier.ts";
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
@@ -6080,7 +6080,8 @@ export class Tasks {
     if (config.githubReview !== "arev" || !evidence?.reviewAbsent || !receipt?.repo || !receipt.pr
       || receipt.reviewedHead !== evidence.head || this.isPii(task) || !task.owner) return false;
     const root = this.d.executionRoot ? this.d.executionRoot(task.owner) : this.d.cwd;
-    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
+    const implementer = implementerOf(task, evidence.head, head => this.d.board.riskSubjects(head)); // #2595: a verifier card answers for the change's implementer
+    return !!root && !!implementer && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead, implementer);
   }
 
   private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {

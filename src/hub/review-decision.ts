@@ -192,7 +192,8 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
 }
 
 /** A transcript selects the exact snapshot. Only the most recent event can repair an
- * interrupted board commit. An ordinary task request has no such host binding. */
+ * interrupted board commit. An ordinary task request has no such host binding.
+ * `input.record` is the ledger's newest record, even one that gives this task no verdict (#2595). */
 export function matchedDecision(board: Board, task: Task, cwd: string, input: ArevInstruction, current: () => void) {
   const grant = instructedExecution.getStore();
   const stale = () => new PreEffectToolRefusal(`The AREV instruction or its target is no longer current. Check ahub arev ${task.id} show and confirm the exact action again.`);
@@ -212,8 +213,7 @@ export function matchedDecision(board: Board, task: Task, cwd: string, input: Ar
   const last = events.findLast(e => e.type === "record" && (pr === "none"
     ? e.record.packet.subject.pr === undefined && e.record.packet.subject.head === head
     : e.record.packet.subject.pr === pr));
-  if (last?.type !== "record" || (last.record.packet.subject.head === head ? last.id : null) !== record
-    || record && last.record.reviewer.implementer !== task.owner) throw stale();
+  if (last?.type !== "record" || (last.record.packet.subject.head === head ? last.id : null) !== record) throw stale();
   // The receipt itself is single-use. A fresh confirmation of the same snapshot after a lost
   // reply recovers its result. AREV also compares the actor and digest of every operand.
   const instruction = sha256Hex(JSON.stringify(["arev", project, task.id, task.created, pr, head, base, revision]));

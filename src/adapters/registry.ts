@@ -98,6 +98,12 @@ export function definitionOf(id: string, instances?: KindMap): AdapterDefinition
 export function familyOf(id: string, instances?: KindMap): string | undefined {
   return definitionOf(id, instances)?.family;
 }
+/** #2595: the vendor behind a peer id or a name an AREV record stores (`codex`, `claude-arev-runner`, `qwen3-coder`, `gpt-5`), by the same prefix rule AREV applies. Only a builtin's own statement counts: another definition cannot claim independence for itself. */
+export function modelVendorOf(name: string): string | undefined {
+  const prefix = name.trim().toLowerCase().split("-")[0]!.replace(/(?<=[a-z])[0-9][0-9.]*$/, "");
+  const kind = kindOf(prefix);
+  return ADAPTERS.find(adapter => kind ? adapter.kind === kind : adapter.modelVendors?.includes(prefix))?.modelVendors?.[0];
+}
 
 /** Compile one captured, host-trusted declaration set; never register native policy globally. */
 const builtinFactories = new Map<AdapterDefinition, boolean>();
@@ -161,6 +167,8 @@ export function assertDefinitionCoherence(definition: AdapterDefinition): void {
     for (const field of ["roleRank", "startRank", "helpRank"] as const) if (projection[field] !== undefined && (typeof projection[field] !== "number" || !Number.isFinite(projection[field]))) fail(`projection.${field}`, "rank must be finite");
     for (const field of ["plannerEligible", "conductorEligible", "reviewerEligible"] as const) if (projection[field] !== undefined && typeof projection[field] !== "boolean") fail(`projection.${field}`, "boolean required");
   }
+  const modelVendors = definition.modelVendors;
+  if (modelVendors !== undefined && (!Array.isArray(modelVendors) || !modelVendors.length || modelVendors.some(name => typeof name !== "string" || !/^[a-z]+$/.test(name)))) fail("modelVendors", "lowercase vendor names required");
   const attach = definition.attach, pullOnly = attach?.pullOnlyForms;
   if (pullOnly !== undefined) {
     if (!Array.isArray(pullOnly) || pullOnly.some(form => !definition.start.forms.includes(form))) fail("attach.pullOnlyForms", "each pull-only form must be a supported start form");

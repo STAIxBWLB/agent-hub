@@ -362,6 +362,8 @@ export interface AdapterDefinition {
     conductorEligible?: boolean;
     /** #1408 R1: the kind can receive `hub_review`. Absent means false. */
     reviewerEligible?: boolean };
+  /** #2595: who makes this kind's models: the name an AREV record stores, then any other name AREV reads as the same vendor. Absent when the kind runs models of more than one vendor. */
+  modelVendors?: readonly string[];
   cli: {
     command: string;
     /** Fixed builtin CLI ports; project definitions cannot supply these callbacks. */

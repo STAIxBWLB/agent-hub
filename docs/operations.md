@@ -508,7 +508,7 @@ assignment supersedes an escalation or offline relay, the stale success result
 and decision note are suppressed, but the former owner is still told the current
 owner and to stop working.
 
-When AREV fails twice on a filed head, the hub stops and its notice gives the last
+When AREV fails twice for a task on its filed head, the hub stops and its notice gives the last
 failure reason. After fixing the cause, run `ahub task assign <id> arev --role reviewer`
 (the conductor: `hub_task_assign` with peer `arev` and role `reviewer`) to start exactly
 one more run for that head. The task history records it as `arev retry`, and the reviewer
@@ -1991,6 +1991,12 @@ The actual run also checks availability and cooldowns. `packet` reports the loca
 range packet id and counts without showing the diff. `gate` exits nonzero for a
 missing or open gate. Read `held` separately for a review stop.
 
+For a verifier card, `host`, `run` and `record` need the one peer who filed the
+PR's change at the same head. Without it they refuse, and the reply names the
+missing filing. `show` and `gate` still read the ledger; the gate is open with the
+cause when the record gives this task no verdict, for example because its reviewer
+is not independent of that peer.
+
 On an unheld `in_review` task, `ahub arev <id> run --head <sha> --base <sha>`
 requests the normal review using the existing slot and attempt limit. Its status
 is `started`, `running`, `recorded` or `attempted`. If the task is still in review
@@ -2413,7 +2419,7 @@ One configured conductor can carry a piece of work from a milestone to a closed 
    ahub arev 1 show --json
    ```
 
-   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes. If `show` returns a record and the task is still in review without a hold, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event.
+   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes. If `show` returns a record and the task is still in review without a hold, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event. A verifier card needs its PR's implementation task filed at the same head first.
 
 6. Settle an accepted finding, then read the gate. The [AREV command contract](specs/2026-12-17-arev-conductor-contract.md) has the `resolve` and `decide` forms.
 
@@ -8870,7 +8876,7 @@ The selected project's configured conductor may run the commands below through i
 | roster add/remove | Existing roster lifecycle and confirmations; no role or permission-mode grant |
 | stop peer | Existing hub-owned peer stop, ownership and recovery guards |
 | queue show/resolve/discard | Public queue projection and existing revision/confirmation guards |
-| `ahub arev <id> host\|packet\|show\|gate\|run\|record` | Public filings with AREV enabled. Use the current head and base for `run` and `record`, plus the record digest for `record`. |
+| `ahub arev <id> host\|packet\|show\|gate\|run\|record` | Public filings with AREV enabled. Use the current head and base for `run` and `record`, plus the record digest for `record`. `host`, `run` and `record` refuse a verifier card until one filed task names its PR's implementer. |
 | board import / intake approve | Existing import and intake admission; the actual conductor remains the actor |
 | schedule run/pause/resume | Existing machine-local schedule controls; no role or policy changes |
 | research backfill / bench run / source add / goal link | Existing bounded CLI or daemon paths, with fixed audit labels |
