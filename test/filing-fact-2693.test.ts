@@ -24,13 +24,13 @@ afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 class IdlePeer extends BasePeer { async start() { this.setState("idle"); } async stop() {} async deliver() {} }
 
 type Mode = "off" | "advise" | "enforce";
-type Overrides = Pick<Partial<TasksDeps>, "check" | "runCheck" | "specsConfig" | "inspectSpecs" | "arevReview">;
+type Overrides = Pick<Partial<TasksDeps>, "check" | "runCheck" | "specsConfig" | "inspectSpecs" | "arevReview" | "piiScreen">;
 function rig(mode: Mode, overrides: Overrides = {}, checks = CHECKS) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-filing-fact-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   // The live PR as the fake GitHub serves it: its head and the state of its required checks.
   // `headOnly`: every read but the plain PR head fails, as when GitHub cannot serve the full PR evidence.
   // `onRead`: runs once, while the first read after `skip` others is under way. `found`: the open PR a lookup by commit finds, if any, with `onFind` during it.
-  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined, skip: 0, found: 0, onFind: undefined as (() => void) | undefined, labels: [] as string[] };
+  const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined, skip: 0, found: 0, onFind: undefined as (() => void) | undefined, labels: [] as string[], lastCommit: undefined as string | undefined };
   const gh: SdlcGh = async args => {
     if (live.found && args[1] === "list") live.onFind?.();
     if (live.found && args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: live.found, headRefOid: live.head, headRefName: "feat/x" }]) };
@@ -40,7 +40,7 @@ function rig(mode: Mode, overrides: Overrides = {}, checks = CHECKS) {
     const page = { hasNextPage: false }, done = live.ci !== "PENDING";
     const issue = args.find(arg => arg.startsWith("issue="));
     return { code: 0, stdout: JSON.stringify({ data: { repository: {
-      pullRequest: { headRefOid: live.head, state: "OPEN", reviewThreads: { nodes: [], pageInfo: page }, commits: { nodes: [{ commit: { oid: live.head, tree: { oid: "c".repeat(40) },
+      pullRequest: { headRefOid: live.head, state: "OPEN", reviewThreads: { nodes: [], pageInfo: page }, commits: { nodes: [{ commit: { oid: live.lastCommit ?? live.head, tree: { oid: "c".repeat(40) },
         statusCheckRollup: { contexts: { nodes: CHECKS.map(name => ({ name, status: done ? "COMPLETED" : "IN_PROGRESS", conclusion: done ? live.ci : null })), pageInfo: page } } } }] } },
       ...(issue ? { issue: { number: Number(issue.split("=")[1]), labels: { nodes: live.labels.map(name => ({ name })), pageInfo: page } } } : {}),
     } } }) };
@@ -178,7 +178,7 @@ const inspecting = (head: string, during: () => void = () => {}): Overrides => (
   inspectSpecs: async () => { during(); return { head, complete: true, errors: 0, unchanged: [], changed: [] }; } });
 
 /** Links the card to `pr` behind the filing's back. */
-const relink = (r: Rig, id: number, pr: number, repo = "o/r") => { r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, repo, pr } }); };
+const relink = (r: Rig, id: number, pr: number | undefined, repo = "o/r") => { r.board.update(id, "hub", "lifecycle", { sdlc: { ...r.board.get(id)!.sdlc!, repo, pr } }); };
 /** A bug's red-first receipt, which the gate reads after it has verified the PR head with its first two reads. */
 const proof = { source: "local" as const, check: "bun test" }, redFirst = { red: { ...proof, head: B, result: "failed" as const }, green: { ...proof, head: A, result: "passed" as const } };
 
@@ -286,6 +286,15 @@ for (const skip of [0, 1, 2]) test(`a PR head that moves at read ${skip + 1} of 
   expect(facts(r, task.id)).toEqual([]);
 });
 
+test("a PR head that reaches the card's commit only after the gate's read leaves no fact for an unnamed filing (#2693 AC3)", async () => {
+  const r = rig("advise"), task = card(r);
+  Object.assign(r.live, { head: B, skip: 2, onRead: () => { r.live.head = A; } });
+  await r.tasks.done("codex", task.id, "ready");
+  expect(r.live.onRead).toBeUndefined();
+  expect(r.board.get(task.id)?.state).toBe("in_review");
+  expect(facts(r, task.id)).toEqual([]);
+});
+
 test("a found PR the card no longer matches when it is written leaves no fact (#2693 AC3)", async () => {
   const r = rig("advise"), task = card(r, { pr: null, refs: { commit: A, repo: "o/r" } });
   r.live.found = 3;
@@ -309,12 +318,32 @@ test("a completion is watched no longer than it runs (#2693)", async () => {
   }
 });
 
-test("a first PR linked while the hub looks for one leaves no fact, even when it finds the same PR (#2693 AC3)", async () => {
-  const r = rig("advise"), task = card(r, { pr: null, refs: { commit: A, repo: "o/r" } });
-  r.live.found = 3;
-  r.live.onFind = () => relink(r, task.id, 3);
-  await r.tasks.done("codex", task.id, "ready", { commit: A });
-  expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 3 } });
+for (const during of ["onFind", "onRead"] as const) for (const check of [false, true]) {
+  test(`a first PR linked ${during === "onFind" ? "while the hub looks for one" : "right after the hub found it"} leaves no fact, even as the same PR (${check ? "check" : "no check"}, #2693 AC3)`, async () => {
+    const r = rig("advise", check ? passing : {}), task = card(r, { pr: null, refs: { commit: A, repo: "o/r" } });
+    Object.assign(r.live, { found: 3, [during]: () => relink(r, task.id, 3) });
+    await r.tasks.done("codex", task.id, "ready", { commit: A });
+    await settled(r);
+    expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 3 } });
+    expect(facts(r, task.id)).toEqual([]);
+  });
+}
+
+test("a PR unlinked and linked again before the hub reads it leaves no fact (#2693 AC3)", async () => {
+  let id = 0;
+  const r: Rig = rig("advise", { piiScreen: async () => { relink(r, id, undefined); relink(r, id, 1); return { label: "clear", ms: 0 }; } });
+  r.tasks.screenOn = () => true; // the screen is the first thing the completion waits for
+  id = card(r).id;
+  await r.tasks.done("codex", id, "ready", { commit: A });
+  expect(r.board.get(id)).toMatchObject({ state: "in_review", sdlc: { pr: 1 } });
+  expect(facts(r, id)).toEqual([]);
+});
+
+test("a PR whose last commit is not its head names no head for an unnamed filing (#2693 AC3)", async () => {
+  const r = rig("advise"), task = card(r);
+  r.live.lastCommit = B;
+  await r.tasks.done("codex", task.id, "ready");
+  expect(r.board.get(task.id)?.state).toBe("in_review");
   expect(facts(r, task.id)).toEqual([]);
 });
 

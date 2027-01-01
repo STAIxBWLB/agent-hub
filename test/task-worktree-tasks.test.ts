@@ -98,6 +98,7 @@ for (const mode of ["off", "advise"] as const) test(`managed pushed worktree ope
   const done = await f.tasks.done("pi", row.id, "finished", refs);
   expect(done.sdlc?.pr).toBe(32); expect(done.sdlc?.issue).toBe(7);
   expect(done.sdlc?.localHead).toBe(refs?.commit);
+  expect(done.history.at(-1)?.filing).toEqual({ repo: "example/repo", pr: 32, head: refs!.commit!, by: "pi", kind: "change" }); // #2693: the hub's own link is no change of PR
   expect(calls.some(args => args[1] === "ready")).toBe(false);
   const create = calls.find(args => args[1] === "create")!;
   expect(create.join(" ")).toContain("Refs #7");

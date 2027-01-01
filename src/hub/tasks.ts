@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filingFact, noteRelink, type Filing } from "./filing-fact.ts";
+import { filingFact, linking, noteRelink, type Filing } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -6927,7 +6927,7 @@ export class Tasks {
     if (handoff?.repo && handoff.pr && task.sdlc &&
       (recordedReceipt?.pr !== handoff.pr || recordedReceipt?.localHead !== handoff.commit)) {
       const receipt = sdlcReceipt({ localHead: handoff.commit, localResult: "unknown" }, task.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined));
-      const recorded = this.d.board.update(task.id, HUB, "lifecycle", { sdlc: receipt });
+      const recorded = linking(filing, () => this.d.board.update(task.id, HUB, "lifecycle", { sdlc: receipt }));
       managedRevision = recorded.history.length;
       if (link) link.managedRevision = managedRevision;
       if (refresh) refresh.revision = managedRevision;
@@ -6988,7 +6988,7 @@ export class Tasks {
     const storedRefs = { ...task.refs, ...checkedRefs };
     this.warmRepository({ ...task, refs: { ...task.refs, ...checkedRefs } });
     this.assertSpecInspection(specInspection, { ...task, refs: storedRefs }, by);
-    const pending = write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
+    const pending = linking(filing, () => write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS));
     if (refresh) this.heldReviews.delete(pending.id);
     this.watchCi(pending);
     this.releaseNotice(`task ${this.publicTitle(pending)} done by ${by}; its check is queued or running: ${command}`);
