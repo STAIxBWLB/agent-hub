@@ -5,11 +5,15 @@ import type { PrEvidence, ReviewReadiness, SdlcReceipt } from "./sdlc.ts";
 /** #2693: who filed which full head of which PR. Written once on the accepted `done`, never rewritten, never projected publicly. */
 export interface FilingFact { repo: string; pr: number; head: string; by: PeerId; kind: "change" | "evidence" }
 
+/** The PR link and head `done()` bound together. The card can be linked to another PR before its `done` is written. */
+export interface FiledIdentity { link?: SdlcReceipt; head?: string }
+
 const fullSha = (value: string | undefined): value is string => !!value && /^[a-f0-9]{40}$/.test(value);
 
 /**
- * The head a filing names: its own full commit, else the one the admission (or, without a reviewer, the approval gate)
- * read and matched with the card. A short commit or a head the read did not match is no identity.
+ * The head a filing names: `submitted`, its own full commit or the reviewed head a re-file was verified against, else the one
+ * the admission (or, without a reviewer, the approval gate) read and matched with the card. A short commit or a head the read
+ * did not match is no identity.
  */
 export function filedHead(task: Task, submitted: string | undefined, admission: ReviewReadiness | undefined, gate: PrEvidence | undefined): string | undefined {
   if (submitted) return fullSha(submitted) ? submitted : undefined;

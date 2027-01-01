@@ -460,7 +460,9 @@ The read signals are completed Codex commands with a typed read action, paired C
 
 An accepted `done` of a card with a linked PR carries one `filing` fact: repository, PR, full head, filer and kind. The accepted `done` entry is its only writer, and a history entry is never rewritten, so planning again, a new owner, another PR or a later refused or check-failed completion leaves it unchanged. `done (checking)` carries none.
 
-- The head is the full commit the completion names, kept in memory while its check runs, else the head the review admission or the approval gate read and matched with the card. The repository and PR are the ones that admission read, even when the card was linked to another PR before the write.
+- The head is the full commit the completion names, else the reviewed head a repeated filing was verified against, else the head the review admission or the approval gate read and matched with the card.
+- A named commit belongs to the PR the hub read at that commit, else to the PR linked when the filing named it.
+- The repository, the PR and the head are bound together once the admission passes and are kept in memory while the completion check runs. Linking the card to another PR before the write changes none of them. Only when the filing could not name both does a completion after a check take them from its own fresh admission.
 - The filer is the peer that called `hub_task_done`. When the console user completes a card it is the owner the card has then, or the console user without one.
 - The kind is `evidence` for a test card without planned paths, else `change`.
 - Without a full head, a repository or a PR there is no fact. A private card never writes one. The fact stays out of the public task view.
