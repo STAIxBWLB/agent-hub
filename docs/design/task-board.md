@@ -456,6 +456,15 @@ Skill telemetry (#1732 T2b) shares the SQLite ledger. At the start of an attribu
 
 The read signals are completed Codex commands with a typed read action, paired Claude and agy tool hooks, and successful local reads where the bundled skill source is in the worker's project. Only an exact `<root>/<id>/SKILL.md` from the snapshot qualifies. The hub hashes at most 4 MiB per manifest. It checks that the digest agrees across hook phases or with the bytes read locally. Command text and agent prose supply no evidence. Private observations store counts only. [Events](../events.md) and [research](../research.md) explain the public projections.
 
+### Filing facts (#2693)
+
+An accepted `done` of a card with a linked PR carries one `filing` fact: repository, PR, full head, filer and kind. The accepted `done` entry is its only writer, and a history entry is never rewritten, so planning again, a new owner, another PR or a later refused or check-failed completion leaves it unchanged. `done (checking)` carries none.
+
+- The head is the full commit the completion names, kept in memory while its check runs, else the head the review admission or the approval gate read and matched with the card. The repository and PR are the ones that admission read, even when the card was linked to another PR before the write.
+- The filer is the peer that called `hub_task_done`. When the console user completes a card it is the owner the card has then, or the console user without one.
+- The kind is `evidence` for a test card without planned paths, else `change`.
+- Without a full head, a repository or a PR there is no fact. A private card never writes one. The fact stays out of the public task view.
+
 ### Cohort confirmation (#2506)
 
 Consider two tasks with different owners in a silent cohort. The last owner to
