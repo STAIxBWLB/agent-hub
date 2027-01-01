@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TaskRefs } from "../src/hub/board-types.ts";
 import { Board } from "../src/hub/board.ts";
 import { Bus } from "../src/hub/bus.ts";
 import { USER } from "../src/hub/envelope.ts";
 import type { FilingFact } from "../src/hub/filing-fact.ts";
+import { hubGitSync } from "../src/hub/git.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
@@ -24,7 +25,7 @@ afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
 class IdlePeer extends BasePeer { async start() { this.setState("idle"); } async stop() {} async deliver() {} }
 
 type Mode = "off" | "advise" | "enforce";
-type Overrides = Pick<Partial<TasksDeps>, "check" | "runCheck" | "specsConfig" | "inspectSpecs" | "arevReview" | "piiScreen">;
+type Overrides = Pick<Partial<TasksDeps>, "check" | "runCheck" | "specsConfig" | "inspectSpecs" | "arevReview" | "piiScreen" | "taskWorktree">;
 function rig(mode: Mode, overrides: Overrides = {}, checks = CHECKS) {
   const cwd = mkdtempSync(join(tmpdir(), "ahub-filing-fact-")), board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
   // The live PR as the fake GitHub serves it: its head and the state of its required checks.
@@ -33,7 +34,7 @@ function rig(mode: Mode, overrides: Overrides = {}, checks = CHECKS) {
   const live = { head: A, ci: "SUCCESS", headOnly: false, onRead: undefined as (() => void) | undefined, skip: 0, found: 0, onFind: undefined as (() => void) | undefined, labels: [] as string[], lastCommit: undefined as string | undefined, draft: false, served: [] as string[] };
   const gh: SdlcGh = async args => {
     if (live.found && args[1] === "list") live.onFind?.();
-    if (live.found && args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: live.found, headRefOid: live.head, headRefName: "feat/x" }]) };
+    if (live.found && args[1] === "list") return { code: 0, stdout: JSON.stringify([{ number: live.found, headRefOid: live.head, headRefName: args.includes("--head") ? args[args.indexOf("--head") + 1] : "feat/x", state: "OPEN", isDraft: true, isCrossRepository: false, headRepository: { nameWithOwner: "o/r" } }]) };
     if (live.onRead && live.skip-- <= 0) { const during = live.onRead; live.onRead = undefined; during(); }
     if (live.headOnly && !(args[0] === "pr" && args[args.indexOf("--json") + 1] === "headRefOid")) return { code: 1, stdout: "" };
     live.served.push(live.head);
@@ -422,6 +423,19 @@ for (const check of [false, true]) test(`a PR found at the filed commit is the f
   await r.tasks.done("codex", task.id, "ready", { commit: A });
   await settled(r);
   expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 3 } });
+  expect(facts(r, task.id)).toEqual([fact({ pr: 3 })]);
+});
+
+for (const mode of ["off", "advise"] as const) test(`the PR the hub opens for its own branch and writes to the card keeps the fact (${mode}, #2693 AC3)`, async () => {
+  const branch = "task/1-codex";
+  const r = rig(mode, { taskWorktree: { applies: () => true, available: () => ({ ok: true }), create: () => { throw new Error("unused"); }, describe: () => ({ path: "unused", branch, base: B }),
+    commitAndPush: async () => ({ ok: true, commit: A, branch, pushed: true }), remove: () => ({ removed: false, branchDeleted: false }) } });
+  for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/r.git"]]) expect(hubGitSync(["-C", dirname(r.file), ...args], { encoding: "utf8", timeout: 20_000 }).status).toBe(0);
+  const task = card(r, { pr: null, refs: {} });
+  r.live.found = 3;
+  await r.tasks.done("codex", task.id, "ready", await r.tasks.worktreeHandoff("codex", task.id, undefined));
+  await settled(r);
+  expect(r.board.get(task.id)).toMatchObject({ state: "in_review", sdlc: { pr: 3, localHead: A } });
   expect(facts(r, task.id)).toEqual([fact({ pr: 3 })]);
 });
 
