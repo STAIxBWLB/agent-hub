@@ -370,11 +370,11 @@ export class CodeFacts {
   private async memoryLookup<T>(repo: string, head: string, name: string, options: MemoryOptions, edges: boolean,
     read: (get: (verb: "callers" | "callees") => Promise<ReturnType<typeof decodeLeanLookup>>) => Promise<T>): Promise<CodeFactResult<T>> {
     if (options.private || !SHA.test(head)) return unknown();
+    let lookup: ReturnType<typeof leanLookup>;
+    try { lookup = leanLookup(name, options.file, edges, leanLimits); }
+    catch { return unknown(); }
     const measure = new LeanMeasurement(this.options.evidence, options.task);
     try {
-      measure.reason = "format";
-      const lookup = leanLookup(name, options.file, edges, leanLimits);
-      measure.reason = "launcher";
       const launcher = prepareLeanLauncher(realPath(repo), this.options.env ?? process.env);
       const workspace = { ...launcher, current: options.current, measure };
       const key = JSON.stringify(["alean", "memory", launcher.stamp, edges, name, options.file]);
@@ -384,7 +384,10 @@ export class CodeFacts {
         const answer = await this.run(bin, args, cwd, "alean");
         measure.reply(answer);
         if (!leanPrContextCurrent(workspace)) { measure.reason = "stale"; throw Error(); }
-        return decodeLeanLookup(answer, lookup, verb, cwd, head, version, leanLimits);
+        const decoded = decodeLeanLookup(answer, lookup, verb, cwd, head, version, leanLimits);
+        // A neighbour lookup needs a unique definition. Existence can report several.
+        if (edges && decoded && decoded.definitions.length > 1) measure.reason = "ambiguous";
+        return decoded;
       }), workspace);
       if (!leanPrContextCurrent(workspace)) { measure.reason = "stale"; throw Error(); }
       measure.finish({ query: "memory", state: result.state });

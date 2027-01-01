@@ -53,7 +53,7 @@ export function turnEdits(raw: unknown): TurnEdits | undefined {
 /** Bumped whenever a field changes meaning or goes away; new fields and new types do not bump it. */
 export const EVENTS_SCHEMA = 1;
 
-export type LeanFailure = "launcher" | "version" | "timeout" | "output_limit" | "exit" | "format" | "producer" | "stale" | "busy";
+export type LeanFailure = "launcher" | "version" | "timeout" | "output_limit" | "exit" | "format" | "ambiguous" | "producer" | "stale" | "busy";
 export type LeanEvidence = { type: "lean_evidence"; task?: number } & (
   | { query: "symbols"; state: "unknown"; reason: "not_started"; task: number }
   | { ms: number; bytes: number; version?: string } & (
