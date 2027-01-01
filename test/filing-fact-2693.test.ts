@@ -41,7 +41,7 @@ function rig(mode: Mode, overrides: Overrides = {}, checks = CHECKS) {
     const page = { hasNextPage: false }, done = live.ci !== "PENDING";
     const issue = args.find(arg => arg.startsWith("issue="));
     return { code: 0, stdout: JSON.stringify({ data: { repository: {
-      pullRequest: { headRefOid: live.head, state: "OPEN", isDraft: live.draft, reviewThreads: { nodes: [], pageInfo: page }, commits: { nodes: [{ commit: { oid: live.lastCommit ?? live.head, tree: { oid: "c".repeat(40) },
+      pullRequest: { headRefOid: live.head, state: "OPEN", isDraft: live.draft, reviewThreads: { nodes: [], pageInfo: page }, commits: { nodes: live.lastCommit === "" ? [] : [{ commit: { oid: live.lastCommit ?? live.head, tree: { oid: "c".repeat(40) },
         statusCheckRollup: { contexts: { nodes: CHECKS.map(name => ({ name, status: done ? "COMPLETED" : "IN_PROGRESS", conclusion: done ? live.ci : null })), pageInfo: page } } } }] } },
       ...(issue ? { issue: { number: Number(issue.split("=")[1]), labels: { nodes: live.labels.map(name => ({ name })), pageInfo: page } } } : {}),
     } } }) };
@@ -392,9 +392,9 @@ test("a PR unlinked and linked again before the hub reads it leaves no fact (#26
   expect(facts(r, id)).toEqual([]);
 });
 
-test("a PR whose last commit is not its head names no head for an unnamed filing (#2693 AC3)", async () => {
+for (const last of [B, ""]) test(`a PR whose last commit is ${last ? "not its head" : "not in the reply"} names no head for an unnamed filing (#2693 AC3)`, async () => {
   const r = rig("advise"), task = card(r);
-  r.live.lastCommit = B;
+  r.live.lastCommit = last;
   await r.tasks.done("codex", task.id, "ready");
   expect(r.board.get(task.id)?.state).toBe("in_review");
   expect(facts(r, task.id)).toEqual([]);

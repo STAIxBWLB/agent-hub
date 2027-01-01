@@ -33,7 +33,7 @@ const fullSha = (value: string | undefined): value is string => !!value && /^[a-
 
 /**
  * The GitHub runner of one completion: it notes every PR head a reply carries, so a head counts even when the gate that asked for it
- * drops its evidence. A reply whose newest commit is not its head counts as both. Only reads of the card's own PR go through it.
+ * drops its evidence. A reply whose newest commit is not its head counts as both, and one that names no newest commit as an unknown head. Only reads of the card's own PR go through it.
  */
 export function watchHeads(filing: Filing | undefined, gh: SdlcGh): SdlcGh {
   if (!filing) return gh;
@@ -42,7 +42,8 @@ export function watchHeads(filing: Filing | undefined, gh: SdlcGh): SdlcGh {
     if (reply.code !== 0) return reply;
     try {
       const body = JSON.parse(reply.stdout), pr = body?.data?.repository?.pullRequest ?? body, commits = pr?.commits?.nodes;
-      for (const head of [pr?.headRefOid, commits?.length === 1 ? commits[0]?.commit?.oid : undefined]) if (typeof head === "string") (filing.heads ??= new Set()).add(head);
+      const newest = pr?.commits === undefined || commits?.length > 1 ? undefined : commits?.[0]?.commit?.oid ?? "";
+      for (const head of [pr?.headRefOid, newest]) if (typeof head === "string") (filing.heads ??= new Set()).add(head);
     } catch { /* Not a PR reply; its reader judges it. */ }
     return reply;
   };
