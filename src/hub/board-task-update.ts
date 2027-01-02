@@ -15,6 +15,7 @@ import type { ReviewCheckoutEvidence } from "./review-checkout.ts";
 import { parseReviewFindings, type ReviewFindingSet } from "./review-findings.ts";
 import { storedSecurityPass, type SecurityPassRecord } from "./security-pass.ts";
 import { parseDeliverableRecords, type DeliverableRecord } from "./deliverables.ts";
+import { heldHead } from "./filing-fact.ts";
 import { countsAsAccepted, validDeclineRecord } from "./decline.ts";
 import { HOST_AREV_CARRIED, HOST_MERGE_ADOPTION, HOST_SPEC_ACCEPTANCE_CARRY, MOVES, SPEC_ACCEPTANCE_FIELD_BYTES, SPEC_ACCEPTANCE_SOURCE_LIMIT, SPEC_ACCEPTANCE_TOTAL_BYTES, TASK_MOVE_REASONS, criterionIdList, parse, plannerMetadata, plannerValue, reviewerHistory, taskHasStarted, taskHasWorkEvidence } from "./board-types.ts";
 import type { HistoryEntry, ReviewerHistory, SpecAcceptanceCandidate, SpecAcceptanceCommit, Task } from "./board-types.ts";
@@ -124,12 +125,12 @@ export class BoardTaskUpdate {
     const reviewCheck = task.sdlc?.merge?.state !== "merged" && event === "done (checking)" && ["in_review", "approved"].includes(task.state) && patch.state === "in_progress"
       && expectedFlowRevision !== undefined && (by === task.owner || by === "user") && patch.owner === undefined && (patch.reviewer === undefined || task.state === "approved" && !task.reviewer && patch.reviewer === "user")
       && typeof patch.refs?.commit === "string" && /^[a-f0-9]{40}$/.test(patch.refs.commit)
-      && patch.refs.commit !== (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead);
+      && patch.refs.commit !== heldHead(task);
     const approvalReopen = task.state === "approved" && task.sdlc?.merge?.state !== "merged" && expectedFlowRevision !== undefined
       && patch.owner === undefined && (
         event === "done" && patch.state === "in_review" && (by === task.owner || by === "user")
           && typeof patch.refs?.commit === "string" && /^[a-f0-9]{40}$/.test(patch.refs.commit)
-          && patch.refs.commit !== (task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead)
+          && patch.refs.commit !== heldHead(task)
         || event === "changes_requested" && patch.state === "changes_requested" && (by === task.reviewer || by === "user"));
     if (extra.reviewedHead !== undefined && (!/^[a-f0-9]{40}$/.test(extra.reviewedHead) || !["approved", "changes_requested"].includes(event))) throw new Error("invalid verdict head");
     if (extra.decline !== undefined && (event !== "declined" || !validDeclineRecord(extra.decline))) throw new Error("invalid decline record");

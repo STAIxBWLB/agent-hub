@@ -27,9 +27,9 @@ export function reviewedTaskHead(task: Task): string | undefined {
 }
 
 /**
- * #2703: the head a filed card already holds, which `hub_task_done` refuses to take again: the full commit its filing named, or the one a
+ * #2703: the head a filed card already holds. `hub_task_done`, the board and the AREV notice all ask here whether a filing names a new one: the full commit its filing named, or the one a
  * review is recorded for. A head that only the receipt names was never filed, so a card in review takes it. An approved card does not.
  */
 export function heldHead(task: Task): string | undefined {
-  return [task.refs.commit, reviewedTaskHead(task), ...(task.state === "approved" ? [task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead] : [])].find(fullHead);
+  return [task.refs.commit, reviewedTaskHead(task), ...(task.state === "approved" ? [task.sdlc?.head, task.sdlc?.localHead] : [])].find(fullHead);
 }

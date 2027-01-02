@@ -764,7 +764,7 @@ export class ArevReviewer {
       }
     }
     // #2703: a requested run that stops here leaves the record to the next pass, which no longer knows where this run's output is.
-    const tellKept = (row = stillCurrent()) => { if (kept && row) this.tell(row, head, `kept:${kept}`, `Task #${id}: AREV recorded a verdict for ${head} but exited nonzero.${keptNote}`, true); };
+    const tellKept = (row = this.current(id, head)) => { if (kept && row && row.created === created && row.owner === owner && this.d.root(row) === root) this.tell(row, head, `kept:${kept}`, `Task #${id}: AREV recorded a verdict for ${head} but exited nonzero.${keptNote}`, true); };
     if (launch && !await launch.pins(true).then(() => read!.record.packet.subject.base === launch.base && read!.record.reviewer.implementer === implementer, error => { tellKept(); throw error; })) return tellKept();
     const latest = stillCurrent();
     if (!latest || this.stopped || launch && activeReviewStop(latest)) return tellKept();
