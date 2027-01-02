@@ -367,6 +367,11 @@ for (const held of [false, true]) test(`a card left at the head reports the stop
   expect(r.jobs).toHaveLength(runs);
   expect(r.about("the last failure")).toHaveLength(1);
   expect(r.about("the last failure")[0]).toContain(`ahub task assign ${CHANGE} arev --role reviewer`);
+  // The step the notice names works: exactly one more run, whose record settles the card that is left.
+  r.state.run = undefined; r.state.host = "kimi";
+  await r.retry(CHANGE); await r.pass();
+  expect(r.jobs).toHaveLength(runs + 1);
+  expect(r.states(CHANGE)).toEqual(["approved"]);
 });
 
 test("a card that waited for the slot applies a sibling's record before any PR read (#2693 behavior 10)", async () => {
