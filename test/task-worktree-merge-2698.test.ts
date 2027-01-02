@@ -10,6 +10,7 @@ import { hubGitSync } from "../src/hub/git.ts";
 import { BasePeer } from "../src/hub/peers.ts";
 import { realPath } from "../src/hub/project.ts";
 import { loadRouting } from "../src/hub/routing.ts";
+import { PiToolReceipts } from "../src/pi/tool-receipts.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
 import { validMerge } from "../src/hub/task-worktree-merge.ts";
@@ -277,9 +278,7 @@ test("#2698 AC9 conflicting notices distinguish a pending push, a managed merge 
   }
 }, 20000);
 
-test("#2698 the connected task tool admits only the current owner and conductor on a public task", async () => {
-  const f = rig(), first = await f.start();
-  f.advanceMain();
+function mergeScope(f: Rig, first: string) {
   const board = new Board(join(f.state, "hub.db")), bus = new Bus({ batchMs: 0 });
   const tasks = new Tasks({ board, bus, cwd: f.cwd, roles: { pi: ["implementer"], director: ["conductor"] }, project: "fixture",
     routing: () => loadRouting(f.cwd), notify: () => {}, taskWorktree: f.worktrees });
@@ -288,6 +287,13 @@ test("#2698 the connected task tool admits only the current owner and conductor 
   board.update(task.id, "user", "accepted", { owner: "pi", state: "in_progress", refs: { commit: first, branch: BRANCH },
     sdlc: { stage: "build", repo: "o/r", issue: 1, pr: 1, head: first, localHead: first } });
   const scope = { tasks, board, definitionOf: () => undefined, turns: new Map(), contextPii: () => false } as unknown as Parameters<typeof taskOpPart1>[0];
+  return { scope, task };
+}
+
+test("#2698 the connected task tool admits only the current owner and conductor on a public task", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain();
+  const { scope, task } = mergeScope(f, first);
   const call = (who: string, action = "prepare", pii = false) =>
     taskOpPart1(scope, who, "hub_task_merge", { id: task.id, action }, true, pii, undefined, false);
   await expect(call("other")).rejects.toThrow();
@@ -588,4 +594,120 @@ test("#2698 replacement: undo never removes a link created by the owner on a con
   expect(readFileSync(outside, "utf8")).toBe("keep\n");
   expect(f.recorded()).toBe(first);
   expect(count(f)).toBe(0);
+}, 20000);
+
+function piMerge(f: Rig, first: string) {
+  const { scope, task } = mergeScope(f, first), file = join(f.state, "pi.db");
+  let ledger = new PiToolReceipts(file);
+  return {
+    call(id: string, action = "prepare", confirm?: string) {
+      const args = { id: task.id, action, ...(confirm ? { confirm } : {}) };
+      return ledger.execute("session", id, "hub_task_merge", args,
+        () => taskOpPart1(scope, "pi", "hub_task_merge", args, true, false, undefined, false));
+    },
+    get pending() { return ledger.unsettledCount; },
+    async restart() { await ledger.close(); ledger = new PiToolReceipts(file); },
+    close() { return ledger.close(); },
+  };
+}
+
+test("#2698 receipt: Pi receives the guard and next step, and a replay after restart does not prepare", async () => {
+  const f = rig(), first = await f.start(), pi = piMerge(f, first);
+  try {
+    f.advanceMain();
+    const extra = join(f.path, "work");
+    writeFileSync(extra, "not filed\n");
+    const message = await pi.call("dirty");
+    expect(message).toContain("uncommitted work");
+    expect(message).toContain("hub_task_done");
+    expect(pi.pending).toBe(0);
+    expect(read(f, "work")).toBe("not filed\n");
+    rmSync(extra);
+    await pi.restart();
+    expect(await pi.call("dirty")).toBe(message);
+    expect(read(f)).not.toContain("<<<<<<<");
+    expect(await pi.call("new")).toContain("CHANGELOG.md");
+    const preview = JSON.parse(await pi.call("preview", "undo"));
+    resolve(f);
+    expect(await pi.call("stale", "undo", preview.confirm)).toContain("Preview undo again");
+    expect(read(f)).toBe("resolved both\n");
+    expect(pi.pending).toBe(0);
+    expect(f.recorded()).toBe(first);
+  } finally { await pi.close(); }
+}, 20000);
+
+test("#2698 receipt: a configuration refusal never returns the configured value to Pi", async () => {
+  const f = rig(), first = await f.start(), pi = piMerge(f, first);
+  try {
+    f.advanceMain();
+    f.git(f.cwd, "config", "filter.fixture.clean", "private-fixture-value");
+    const refusal = await pi.call("config");
+    expect(refusal).toContain("configuration");
+    expect(refusal).toContain("person");
+    expect(refusal).not.toContain("private-fixture-value");
+    expect(pi.pending).toBe(0);
+    expect(read(f)).not.toContain("<<<<<<<");
+  } finally { await pi.close(); }
+}, 20000);
+
+for (const step of ["checkout", "index refresh"]) test("#2698 receipt: a failed " + step + " after the first save stays uncertain", async () => {
+  const f = rig(), first = await f.start(), pi = piMerge(f, first);
+  try {
+    f.advanceMain();
+    let confirm: string | undefined;
+    if (step === "index refresh") {
+      expect(await pi.call("merge")).toContain("CHANGELOG.md");
+      confirm = JSON.parse(await pi.call("preview", "undo")).confirm;
+    }
+    gitThat(f.dir, confirm ? "update-index" : "--no-sparse-checkout", 1);
+    const call = () => pi.call("pending", confirm ? "undo" : "prepare", confirm);
+    expect(await call()).toContain("tool outcome is uncertain");
+    expect(pi.pending).toBe(1);
+    await pi.restart();
+    expect(await call()).toContain("previous tool outcome is uncertain");
+    expect(pi.pending).toBe(1);
+    expect(f.recorded()).toBe(first);
+    expect(count(f)).toBe(0);
+  } finally { await pi.close(); }
+}, 20000);
+
+test("#2698 receipt: list the ignored file blocking an incoming path beyond the first twelve", async () => {
+  const f = rig(), first = await f.start({ ".gitignore": ".worktrees/\n.agenthub/\nz-local\n" });
+  writeFileSync(join(f.path, "z-local"), "local\n");
+  const edits = Object.fromEntries(Array.from({ length: 15 }, (_, i) => ["incoming-" + i, "new\n"]));
+  f.advanceMain({ ...edits, "z-local": "main\n" });
+  const message = refused(await f.prepare());
+  expect(message).toContain("z-local");
+  expect(message).not.toContain("incoming-");
+  expect(read(f, "z-local")).toBe("local\n");
+  expect(f.recorded()).toBe(first);
+}, 20000);
+
+test("#2698 receipt: a tracked link changed upstream needs a person and a fresh base", async () => {
+  const f = rig(), source = join(f.cwd, "shortcut");
+  symlinkSync("a.txt", source);
+  f.git(f.cwd, "add", "shortcut");
+  f.git(f.cwd, "commit", "-qm", "original link");
+  f.git(f.cwd, "push", "-q", "origin", "main");
+  const first = await f.start();
+  rmSync(source);
+  f.advanceMain();
+  const message = refused(await f.prepare());
+  expect(message).toContain("shortcut");
+  expect(message).toContain("person");
+  expect(message).toContain("default branch");
+  expect(readlinkSync(join(f.path, "shortcut"))).toBe("a.txt");
+  expect(f.recorded()).toBe(first);
+}, 20000);
+
+test("#2698 receipt: identify the default branch as the cause of an oversized incoming merge", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain(Object.fromEntries(Array.from({ length: 513 }, (_, i) => ["incoming-" + i, "new\n"])));
+  const message = refused(await f.prepare());
+  expect(message).toContain("512");
+  expect(message).toContain("default branch");
+  expect(message).toContain("conductor");
+  expect(message).not.toContain("Split");
+  expect(existsSync(join(f.path, "incoming-0"))).toBe(false);
+  expect(f.recorded()).toBe(first);
 }, 20000);
