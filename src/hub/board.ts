@@ -31,7 +31,7 @@ import type { ResearchHandoffV1, ResearchHandoffRecord } from "./research-campai
 import type { SurveyFocus } from "./advisor-survey.ts";
 import type { ConsideredEntry } from "./considered-findings.ts";
 import { HOST_AREV_CARRIED, HOST_MERGE_ADOPTION, HOST_SPEC_ACCEPTANCE_CARRY, TASK_SELECT, parse, plannerMetadata, plannerValue, planningUndoEntry, taskCanPlan, taskHasStarted } from "./board-types.ts";
-import type { BoardChange, ClaimVerdict, ExperimentComparisonPlanRecord, ExperimentProtocolApproval, ExperimentProtocolContext, HandoffOutboundRow, HistoryEntry, PlannerBinding, PreparedResearchUnit, QueuePressureStallPage, ResearchCampaignRecord, ResearchUnitBinding, ReviewOutcome, ReviewerHistory, RunnerReceiptRecord, SpecAcceptanceCandidate, SpecAcceptanceCommit, StoredAudit, StoredReadback, StoredRejectedFinding, StoredSurvey, StoredSurveyFinding, SurveyApplyInput, SurveyWriteFence, Task, TaskOffer, TaskPlan, TaskReason, TaskRefs, TaskStall, TaskState } from "./board-types.ts";
+import type { BoardChange, ClaimVerdict, ExperimentComparisonPlanRecord, ExperimentProtocolApproval, ExperimentProtocolContext, HandoffOutboundRow, HistoryEntry, PlannerBinding, PreparedResearchUnit, QueuePressureStallPage, ResearchCampaignRecord, ResearchUnitBinding, ReviewOutcome, RunnerReceiptRecord, SpecAcceptanceCandidate, SpecAcceptanceCommit, StoredAudit, StoredReadback, StoredRejectedFinding, StoredSurvey, StoredSurveyFinding, SurveyApplyInput, SurveyWriteFence, Task, TaskHistoryExtra, TaskOffer, TaskPlan, TaskReason, TaskRefs, TaskStall, TaskState } from "./board-types.ts";
 import type { BoardStore } from "./board-types.ts";
 import { initializeBoardSchema } from "./board-schema.ts";
 import { BoardHandoff } from "./board-handoff.ts";
@@ -152,7 +152,7 @@ export class Board {
   skillTelemetry(task: number, turn?: string): SkillObservation | undefined { return this.specLedger.skills(task, turn); }
   specTelemetry(task: number, turn?: string): SpecTelemetry { return this.specLedger.get(task, turn); }
 
-  propose(by: PeerId, t: { title: string; detail?: string; class: TaskClass; planner?: PeerId | null; plannerReason?: PlannerReason; profile?: import("./profiles.ts").ProfileName; profileClass?: string; customProfile?: true; role?: string; reason?: TaskReason; refs?: TaskRefs; plan?: TaskPlan; deps?: number[]; reserved?: PeerId; signals?: string[]; backlog?: boolean; draft?: boolean; external?: GitHubSource }, createdHook?: (task: Task) => void): Task {
+  propose(by: PeerId, t: { handoffTriage?: true; title: string; detail?: string; class: TaskClass; planner?: PeerId | null; plannerReason?: PlannerReason; profile?: import("./profiles.ts").ProfileName; profileClass?: string; customProfile?: true; role?: string; reason?: TaskReason; refs?: TaskRefs; plan?: TaskPlan; deps?: number[]; reserved?: PeerId; signals?: string[]; backlog?: boolean; draft?: boolean; external?: GitHubSource }, createdHook?: (task: Task) => void): Task {
     // Host-only synchronous DB bookkeeping. Never sourced from task input or called with I/O/screens.
     if (createdHook !== undefined) {
       if (typeof createdHook !== "function") throw new Error("invalid host proposal hook");
@@ -160,7 +160,7 @@ export class Board {
     }
     const now = Date.now(), planner = plannerValue(t.planner);
     const chosen = Object.hasOwn(t, "planner") || t.plannerReason !== undefined ? plannerMetadata(planner, t.plannerReason) : {};
-    const history: HistoryEntry[] = [{ at: now, by, ...instructedHistory(by, "task"), ...chosen, event: t.backlog ? "backlogged" : "proposed", ...(this.trackPlanRevisions?.() && t.plan && Object.keys(t.plan).length ? { planRevision: { revision: 1, fingerprint: planFingerprint(t.plan) } } : {}) }];
+    const history: HistoryEntry[] = [{ at: now, by, ...instructedHistory(by, "task"), ...chosen, ...(t.handoffTriage ? { handoffTriage: "pending" as const } : {}), event: t.backlog ? "backlogged" : "proposed", ...(this.trackPlanRevisions?.() && t.plan && Object.keys(t.plan).length ? { planRevision: { revision: 1, fingerprint: planFingerprint(t.plan) } } : {}) }];
     const { lastInsertRowid } = this.taskWrite(() => {
       const inserted = this.db
       .query("INSERT INTO tasks (title, detail, class, state, refs, plan, deps, reserved, signals, history, created, updated, project_profile, task_role, external_repo, external_issue, planner, draft, task_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -640,7 +640,7 @@ export class Board {
     });
   }
 
-  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "hold" | "personStep" | "personStepSubject" | "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "decline" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "filing" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | "arevCarried" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION, control?: ReviewControl, arevCarriedAuthority?: typeof HOST_AREV_CARRIED): Task { return this.taskUpdate.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority, control, arevCarriedAuthority); }
+  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: TaskHistoryExtra = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION, control?: ReviewControl, arevCarriedAuthority?: typeof HOST_AREV_CARRIED): Task { return this.taskUpdate.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority, control, arevCarriedAuthority); }
   statusTasks(): Pick<Task, "id" | "state" | "owner" | "reviewer">[] { return this.status.statusTasks(); }
   peerTaskSignals(peer: string): Pick<Task, "state" | "signals">[] { return this.status.peerTaskSignals(peer); }
   taskPrivacySignals(ids: readonly number[]): Pick<Task, "id" | "signals">[] { return this.status.taskPrivacySignals(ids); }

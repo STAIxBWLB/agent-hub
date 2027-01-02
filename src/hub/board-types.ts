@@ -314,6 +314,8 @@ export interface DeclineRecord {
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
 export interface HistoryEntry extends ReviewHistory {
+  /** Set on incoming proposals and on the decision which released them (#2498). */
+  handoffTriage?: "pending" | "released";
   /** Reviewer-less submission that also completed the task. */
   approvedOnDone?: true;
   /** Host-owned attribution for person-only SDLC steps. */
@@ -470,6 +472,16 @@ export function criterionIdList(value: unknown): string[] {
   return [...value] as string[];
 }
 export type ReviewerHistory = Pick<HistoryEntry, "reviewerFamily" | "reviewerReason" | "reviewBlocked" | "queueReviewHeld" | "queueReviewBinding" | "reviewerFailure" | "reviewerQuotaWait">;
+
+/** The board facade and its writer accept the same host-supplied history fields. */
+export type TaskHistoryExtra = Pick<HistoryEntry,
+  | "handoffTriage" | "hold" | "personStep" | "personStepSubject" | "invocation" | "plannerReason"
+  | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "decline"
+  | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "filing" | "reviewContext"
+  | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria"
+  | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture"
+  | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass"
+  | "arevCarried" | keyof ReviewerHistory>;
 export function reviewerHistory(extra: ReviewerHistory): ReviewerHistory {
   const id = (value: unknown) => typeof value === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(value);
   if (extra.reviewerFamily !== undefined && !id(extra.reviewerFamily) || extra.reviewerReason !== undefined && !["rotation", "implementer skip", "unavailable skip", "same-family fallback"].includes(extra.reviewerReason) || extra.reviewBlocked !== undefined && extra.reviewBlocked !== true || extra.queueReviewHeld !== undefined && extra.queueReviewHeld !== true) throw new Error("invalid reviewer metadata");

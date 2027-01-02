@@ -190,6 +190,10 @@ export class Conductor {
       // #812 AC5: the configured planner reads any task the conductor can, through the same public view (a PII task stays a stub). A staged backlog row stays hidden from agent task
       // tools (#263: backlog is read through planner tools), and a peer that is also the conductor takes the audited conductor path above this branch. Read only: no hold or assignment.
       if (task && tool === "hub_task_show" && taskShowAllowed(actor, task, this.hooks.roles(), this.hooks.isPlanner?.(actor) === true)) return publicConductorTask(task, this.hooks.publicView);
+      if (task && tool === "hub_task_assign" && role === "owner" && args.peer === actor && task.history[0]?.handoffTriage) {
+        const reason = this.hooks.publicView(task).handoffTriage;
+        if (reason) throw new PreEffectToolRefusal(`Task #${task.id} is ${reason}. Check ahub task show ${task.id}.`);
+      }
       // Its proposer (the first history entry) redirects it while nobody ever accepted it (#207: a decline or a release puts
       // worked tasks back in proposed); work that waits gets a reserved owner. Never over the person: a console assign or
       // reservation stands until the conductor or the console moves it, also once the hub carried it out (the hub's own

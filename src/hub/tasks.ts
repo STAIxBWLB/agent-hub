@@ -149,6 +149,7 @@ import { BacklogDomain } from "./tasks-backlog.ts";
 import { ReleaseDomain } from "./tasks-release.ts";
 import { AuditDomain } from "./tasks-audit.ts";
 import { HandoffDomain } from "./tasks-handoff.ts";
+import { handoffTriage, pendingTriage, TRIAGE_WAIT } from "./handoff-triage.ts";
 import { SpecDomain, type PreparedSpecInspection, type SpecGateRead } from "./tasks-specs.ts";
 import { ExperimentDomain, type ExperimentHost, type ComparisonPlanReceipt, type ExperimentReceipt } from "./tasks-experiment.ts";
 import type { TaskAssignmentRole, EvidenceReadOrigins, EvidenceReadResult, RememberInput, ReleaseWindow, AuditView, TasksDeps, QueuePressurePass, ResearchCampaignReceipt, CompletionRefresh, RefileHeadGuard, IdentityLink, ManagedHandoffRefs, DeliverableResult, DeliverableRow } from "./tasks-types.ts";
@@ -1127,6 +1128,8 @@ export class Tasks {
       for (const task of this.d.board.sweepCandidates()) {
         if (this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) break;
         if (!task.owner && this.personUnassigned(task)) continue;
+        const triage = handoffTriage(task, this.d.roles);
+        if (pendingTriage(task) && !triage) { await this.offerReady(this.releaseTriage(task), "no conductor configured"); continue; }
         const protectedOwner = activeReviewStop(task) || waitingEscalation(task);
         const questionWait = task.state === "in_progress" && task.owner ? this.d.ownerQuestionWait?.(task.id, task.owner) : undefined;
         const bus = this.d.bus;
@@ -1136,11 +1139,21 @@ export class Tasks {
         if (detached && !sweepRowCurrent(task, this.d.board.get(task.id))) continue;
         const offline = detached ? this.ownerOffline.get(owner) ?? { since: now, observed: false } : undefined;
         if (detached && offline) this.ownerOffline.set(owner, offline);
-        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offline, this.entryBlocked(task)?.actor === "person" && task.state === "proposed");
+        const finding = nextSweep(task, config, now, this.waitsFor(task).length === 0 && !plannedStartPending(task, now), questionWait, offline, !triage && this.entryBlocked(task)?.actor === "person" && task.state === "proposed");
         if (!finding || this.waitsFor(task).length || this.isChecking(task.id) || this.silentFor(task.id)) continue;
         // Keep the two reminders. A detached accepted owner goes straight to step three below.
         if (protectedOwner && (finding.step === 3 || detached && finding.kind === "idle-owner")) continue;
         if (finding.kind === "ready-unassigned") {
+          if (triage) {
+            if (!sweepRowCurrent(task, this.d.board.get(task.id))) continue;
+            this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding }, task.history.length);
+            recorded.push({ task: task.id, finding });
+            const text = `Task #${task.id} is ${TRIAGE_WAIT} (${triage}). Inspect with ahub task show ${task.id}.`;
+            if (finding.step < 3 && this.d.bus.isRostered(triage) && !this.isPii(task))
+              this.releaseNotice(text, () => this.d.bus.publish(newEnvelope(HUB, text, { to: [triage], kind: "task", refs: { task: String(task.id), taskRecipient: "conductor" } })));
+            if (finding.step >= 2 || !this.d.bus.isRostered(triage)) this.releaseNotice(text);
+            continue;
+          }
           this.d.board.update(task.id, HUB, "idle sweep", {}, undefined, { sweep: finding });
           recorded.push({ task: task.id, finding });
           const planners = this.taskPlanner(task).filter(peer => this.d.bus.isRostered(peer));
@@ -1804,9 +1817,11 @@ export class Tasks {
     const sets = this.reviewFindingSets(task), current = findingsForHead(sets, this.findingHead(task));
     const symbolRepository = codeSymbols && this.codeSymbolsRepository(task);
     const publicSymbols = codeSymbols && symbolRepository ? publicTaskCodeSymbols(codeSymbols, this.reviewHead(task), symbolRepository.key, this.publicMetadataText) : undefined;
+    const triage = handoffTriage(task, this.d.roles);
+    const entryDiagnostic = triage ? this.entryDiagnostic(task) : undefined;
     const handedOff = this.d.board.handoffOrigin(task.id);   // #604: where another project's handoff came from; two ids, never text
     const wait = taskWait(task), waitEntry = wait ? history.findLast(h => h.wait) : undefined;
-    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: this.displayLifecycle(task, sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit)) } : {}), title, detail, history: publicHistory };
+    return { ...rest, ...(!isClosedTaskState(task.state) ? { planningRevision: task.planningRevision ?? 0 } : {}), ...(wait && waitEntry ? { wait: { until: wait.until, by: wait.by, at: wait.at, passed: wait.until <= (this.d.now?.() ?? Date.now()), ...(waitEntry.note ? { reason: screenHistoryText(waitEntry.note, "wait reason", waitEntry.withheld) } : {}) } } : {}), ...(claimBindings ? { claims: claimBindings } : {}), ...(currentSpecReport ? { specReport: currentSpecReport } : {}), ...(approvalBinding(task) ? { approval: approvalBinding(task) } : {}), ...(entryDiagnostic ? { entryDiagnostic } : {}), ...(triage ? { handoffTriage: `${TRIAGE_WAIT} (${triage})` } : {}), ...(handedOff ? { handoffOrigin: { projectId: handedOff.projectId, peer: handedOff.peer, ...(handedOff.originTask === null ? {} : { task: handedOff.originTask }) } } : {}), ...(publicSymbols ? { codeSymbols: publicSymbols } : {}), ...(current.length ? { findings: findingTally(current) } : {}), ...(cancelled ? { cancelled: { ...cancelled, reason: screenHistoryText(cancelled.reason, "cancellation", cancelled.withheld), ...(cancelled.supersededBy ? { supersededBy: screenHistoryText(cancelled.supersededBy, "supersession", cancelled.withheld) } : {}) } } : {}), ...(external && this.nameable(external.url) ? { external } : {}), actualDates: actualTaskDates(task), ...(((this.d.sdlc?.config().mode ?? "off") !== "off" || this.d.sdlc?.config().workflow === "gsd-lite") ? { lifecycle: this.displayLifecycle(task, sdlcStatus(this.d.sdlc?.config() ?? sdlcConfig(undefined), task.sdlc, undefined, this.workflowView(task), undefined, sets, task.refs.commit)) } : {}), title, detail, history: publicHistory };
   }
 
   /** Console results expose direct approval and delivery holds, not just the chosen peer ids. */
@@ -2494,7 +2509,7 @@ export class Tasks {
     if (task.state !== "proposed" || task.owner || (!mine && (this.offered.has(task.id) || this.readyInFlight.has(task.id))) || (task.reserved && task.reserved !== peer)) return false;
     if (task.pinned || task.draft || task.needsPerson || this.isPii(task) || this.personUnassigned(task) || plannedStartPending(task, now) || this.waitsFor(task).length) return false;
     if (task.release != null && !["planning", "active"].includes(this.d.board.release(task.release)?.state ?? "")) return false;
-    if (this.excluded(task).includes(peer) || this.entryBlocked(task)) return false;
+    if (handoffTriage(task, this.d.roles) || this.excluded(task).includes(peer) || this.entryBlocked(task)) return false;
     // `candidates: [peer]` replaces the class's peer list inside assign(), so the class list is checked here: a freed slot never takes a class routing keeps the peer out of. A class with no entry offers nothing.
     const weights = this.weights(task.class, task);
     if (!expandClassPeers(classPolicy(routing, task.class)?.peers ?? [], this.states(), weights).includes(peer)) return false;
@@ -3044,6 +3059,12 @@ export class Tasks {
     }
   }
 
+  // Keep the proposal in the triage queue. A backlog pull is not a triage decision.
+  private requireHandoffTriage(task: Task): void {
+    if (handoffTriage(task, this.d.roles))
+      throw new PreEffectToolRefusal(`Task #${task.id} is ${TRIAGE_WAIT}. Check ahub task show ${task.id}.`);
+  }
+
   async returnUntouchedToBacklog(by: PeerId, input: { id: number; revision: number; reason: string; fields?: unknown }): Promise<Task> {
     this.backlogWriteAuthority(by);
     if (!Number.isSafeInteger(input.id) || input.id < 1 || !Number.isSafeInteger(input.revision) || input.revision < 0
@@ -3055,6 +3076,7 @@ export class Tasks {
     const validate = () => {
       const task = this.need(input.id, false, true);
       this.backlogWriteAuthority(by, task);
+      this.requireHandoffTriage(task);
       if (!["proposed", "in_progress"].includes(task.state) || (task.planningRevision ?? 0) !== input.revision || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal("work has execution evidence or its planning revision changed");
       if (by !== USER && task.pinned) throw new PreEffectToolRefusal("pinned work requires the person");
       const release = task.release == null ? undefined : this.d.board.release(task.release);
@@ -3101,6 +3123,7 @@ export class Tasks {
     if (!task) throw new PreEffectToolRefusal(`no task #${n}`);
     if (pull && task.draft) throw new PreEffectToolRefusal(`task #${n} is an intake draft; approve it with ahub intake approve ${n} first`);
     if (task.state !== (pull ? "backlog" : "proposed") || task.owner) throw new PreEffectToolRefusal(`task #${n}: ${pull ? "only backlog may be pulled" : "only ownerless proposed work may return to backlog"}`);
+    if (!pull) this.requireHandoffTriage(task);
     if (!pull && taskHasStarted(task)) throw new PreEffectToolRefusal(`task #${n}: started work cannot return to backlog`);
     const pulled = task.history.findLast(entry => entry.event === "backlog pulled" || entry.event === "backlog returned");
     const restoreReservation = !pull && pulled?.planning?.pull && !task.history.slice(task.history.lastIndexOf(pulled) + 1).some(entry => entry.event === "reserved" || entry.planning?.fields.includes("reserved"));
@@ -3333,6 +3356,7 @@ export class Tasks {
       }
       // #1176: an offer queued before the card was marked is dropped at delivery, not handed to the agent.
       if (env.kind === "task" && env.refs.taskOffer !== undefined && task?.needsPerson && task.owner === peer) return false;
+      if (env.refs.taskRecipient === "conductor") return !!task && !this.isPii(task) && handoffTriage(task, this.d.roles) === peer;
       if (task?.state === "cancelled") return env.kind === "task" && typeof env.refs.taskCancelled === "number" && env.refs.taskCancelled === task.cancelled?.flowRevision;
       if (env.refs.taskRecipient === "planner") return !!task && this.taskPlanner(task).includes(peer);
       if (env.refs.planReview !== undefined) return !!task && !isClosedTaskState(task.state) && (task.planningRevision ?? 0) === env.refs.planReview
@@ -3610,6 +3634,11 @@ export class Tasks {
     opts.current?.();
     if (by === HUB && !task.owner && ["backlog", "proposed"].includes(task.state) && plannedStartPending(task, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
     if (task.state === "backlog" && !opts.plannerPull) throw new PreEffectToolRefusal(`task #${task.id}: pull backlog work before assigning it`);
+    const triage = handoffTriage(task, this.d.roles);
+    if (triage && !(opts.namedOwner && opts.reason === "manual" && (by === USER || by === triage && opts.conductorManual))) {
+      if (by !== HUB) throw new PreEffectToolRefusal(`Task #${task.id} is ${TRIAGE_WAIT}. Check ahub task show ${task.id}.`);
+      return task;
+    }
     const studyReason = this.studyDispatchReason(task, opts.namedOwner);
     if (studyReason) {
       if (delegated || opts.refuseNamed || opts.plannerPull || opts.claim) throw new PreEffectToolRefusal(studyReason);
@@ -3719,10 +3748,13 @@ export class Tasks {
     opts.plannerPull?.guard();
     const assignmentNote = this.assignmentNote(`${opts.note ?? `to ${a.owner}`}${passed}`, a);
     const binding = this.plannerBinding(task, a, !!opts.plannerPull);
-    const assignmentExtra = { ...(binding ? { plannerReason: binding.plannerReason } : {}), ...(profile ? { profile } : {}), ...(opts.reason ? { reason: opts.reason } : {}), ...(lasting ? { from: task.owner! } : {}), ...(opts.conductorManual ? { conductorManual: true as const } : {}) };
+    const assignmentExtra = { ...(pendingTriage(task) ? { handoffTriage: "released" as const } : {}), ...(binding ? { plannerReason: binding.plannerReason } : {}), ...(profile ? { profile } : {}), ...(opts.reason ? { reason: opts.reason } : {}), ...(lasting ? { from: task.owner! } : {}), ...(opts.conductorManual ? { conductorManual: true as const } : {}) };
     opts.current?.();
     const current = this.d.board.get(task.id) ?? task;
     if (by === HUB && !current.owner && ["backlog", "proposed"].includes(current.state) && plannedStartPending(current, this.d.now?.() ?? Date.now())) throw new PreEffectToolRefusal("planned start is in the future");
+    if (triage && (current.history.length !== task.history.length || handoffTriage(current, this.d.roles) !== triage))
+      throw new PreEffectToolRefusal(`Handoff triage changed. Check ahub task show ${task.id}.`);
+    if (triage) this.acceptanceCapacity({ ...current, owner: a.owner });
     if (opts.withdrawPreviousOffer && !sweepRowCurrent(task, current)) return current;
     if (opts.reason === "idle" && (activeReviewStop(current) || waitingEscalation(current) || this.checkoutBlocked(current, a.owner))) return current;
     if (opts.reason === "budget" && (activeReviewStop(current) || this.checkoutBlocked(current, a.owner))) return current;
@@ -4475,16 +4507,34 @@ export class Tasks {
     }
   }
 
+  /** Persist removal before another roles change. Offer from the ordinary ready pass, outside config reload. */
+  releaseHandoffTriage(): void {
+    if (conductorPeer(this.d.roles) || this.d.sweepHeld?.() || this.d.bus.isRecoveryHeld || this.d.bus.storageError) return;
+    for (const task of this.d.board.list("proposed")) if (pendingTriage(task)) this.releaseTriage(task);
+  }
+
+  private releaseTriage(task: Task): Task {
+    return this.d.board.update(task.id, HUB, "handoff triage released", {}, "no conductor configured", { handoffTriage: "released" }, task.history.length);
+  }
+
   async releaseReady(): Promise<void> {
     const now = this.d.now?.() ?? Date.now();
     const haveQueueOrigins = this.queuePressureKnown !== false && this.d.board.queuePressureStallPage(0, 1).afterTask > 0;
     for (const t of [...this.d.board.list("proposed")].sort(this.readyOrder)) {
       if (t.owner) { this.d.board.clearStall(t.id); continue; }
+      if (pendingTriage(t)) {
+        const current = this.d.board.get(t.id);
+        if (!current || current.created !== t.created || !pendingTriage(current)) continue;
+        if (!conductorPeer(this.d.roles)) await this.offerReady(this.releaseTriage(current), "no conductor configured");
+        else { const entry = this.entryBlocked(current); if (entry) this.parkEntry(current, entry); }
+        continue;
+      }
       if (t.needsPerson) { this.d.board.clearStall(t.id); continue; } // #1176: waiting on the person is the intent, not a stall: no owner is wanted, so none is reported missing
       const cancelledDependency = t.deps?.find(id => this.d.board.get(id)?.state === "cancelled");
       if (cancelledDependency) { this.reportStall(t, { kind: "cancelled-dependency", dependency: cancelledDependency, code: "cancelled" }); continue; }
       const last = t.history.findLast(entry => !QUIET_EVENTS.has(entry.event))?.event, planned = this.plannerPullRecord(t)?.pull === true;
       if (this.personUnassigned(t) || this.offered.has(t.id) || this.waitsFor(t).length) continue;
+      if (last === "handoff triage released") { await this.offerReady(t, "no conductor configured"); continue; }
       if (haveQueueOrigins) {
         const origin = this.d.board.queuePressureStallPage(t.id - 1, 1).rows.find(row => row.task === t.id);
         if (origin && this.ordinaryQueueProposal(origin, t)) { this.scheduleQueuePressureRecheck(); continue; }
@@ -4527,6 +4577,7 @@ export class Tasks {
       if (plannedStartPending(t, this.d.now?.() ?? Date.now()) || this.waitsFor(t).length) return;
       const hold = this.entryBlocked(t);
       if (hold) { this.parkEntry(t, hold); return; }
+      if (handoffTriage(t, this.d.roles)) return;
       const episode = heldEntry(t), released = releasedEntry(t);
       if ((episode || released) && (t.pinned || t.draft || t.reserved && this.excluded(t).includes(t.reserved)
         || t.release != null && !["planning", "active"].includes(this.d.board.release(t.release)?.state ?? ""))) return;
@@ -4565,6 +4616,7 @@ export class Tasks {
 
   private mine(task: Task, by: PeerId, role: "owner" | "reviewer", preEffect = false): void {
     requireLocalTaskPeer(by);
+    if (role === "owner" && by !== USER) this.requireHandoffTriage(task);
     if (by !== USER && task[role] !== by) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id}: only its ${role} (${task[role] ?? "none"}) or the console user can do that`);
   }
 
@@ -5170,10 +5222,11 @@ export class Tasks {
     this.plannerWriteAuthority(by);
     const current = this.need(task.id, false, true, true);
     const authorship = this.planReviewAuthority(by, current), conductorRun = by !== USER && this.isPerson(by);
+    const triaged = pendingTriage(current) && (by === USER || handoffTriage(current, this.d.roles) === by && this.d.bus.isRostered(by));
     checkRevision(current);
     if (current.history.length !== flow) throw new PreEffectToolRefusal("plan review changed during readback");
     let updated = this.d.board.update(current.id, by, "plan reviewed", { ...(Object.keys(scope).length ? { plan: { ...current.plan, ...scope } } : {}), sdlc: { ...current.sdlc, stage: current.sdlc?.stage ?? lifecycleStage(config, "plan"),
-      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...authorship, ...(withheld ? { withheld: true } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "plan-review", id: planFingerprint(current.plan ?? {}) } }, flow);
+      planReview: { planner: by, ...authorship, ...(conductorRun ? { conductorRun: true as const } : {}), planningRevision: revision, recordedAt: Date.now(), ...(Object.keys(scope).length ? { scope } : {}), ...(issue ? { issue } : {}) } } }, raw.reason.trim() + (conductorRun ? CONDUCTOR_RUN : ""), { ...(triaged ? { handoffTriage: "released" as const } : {}), ...authorship, ...(withheld ? { withheld: true } : {}), ...(conductorRun ? { personStep: { instructed: true as const } } : {}), personStepSubject: { kind: "plan-review", id: planFingerprint(current.plan ?? {}) } }, flow);
     this.planReviewRequests.delete(updated.id);
     if (config.mode !== "off") updated = this.linkIssue(updated); // #694
     if (updated.state === "proposed" && !updated.owner && !this.waitsFor(updated).length) {
@@ -8664,6 +8717,7 @@ export class Tasks {
     queueAssignment?.current();
     const task = this.need(id, role === "owner", preEffect);
     this.checkFlowRevision(task, expectedFlowRevision, preEffect);
+    if (role === "owner" && by !== USER && !conductorManual) this.requireHandoffTriage(task);
     if (role === "owner" && !instruction) requirePersonOwnerDecision(task, by, { owner: peer, reserved: peer });
     if (role === "reviewer" && peer === AREV_REVIEWER) return this.retryArev(task, by, preEffect, expectedFlowRevision);
     // #1176: routing hands a person-run leg to nobody, so naming an owner would only be a silent no-op plus a stall report. Refused for the conductor and planner (they are agents) and for the person alike: the person clears the mark first.
@@ -8699,10 +8753,14 @@ export class Tasks {
       return next;
     }
     // Work that waits is handed to nobody yet (issue #207): the peer becomes its reserved owner instead.
-    if (!this.waitsFor(task).length) return this.assignOwner(task, by, { candidates: [peer], namedOwner: peer, event: "reassigned", reason: "manual", override: by === USER, expectedFlowRevision, refuseNamed: preEffect ? "pre" : "plain", ...(conductorManual ? { conductorManual: true as const } : {}), ...(queueAssignment ? { queueOverride: "owner" as const } : {}), current: () => { manualCurrent?.(); queueAssignment?.current(); } });
+    const triage = handoffTriage(task, this.d.roles);
+    const entry = triage ? this.entryBlocked(task) : undefined;
+    if (triage) this.acceptanceCapacity({ ...task, owner: peer });
+    if (!entry && !this.waitsFor(task).length) return this.assignOwner(task, by, { candidates: [peer], namedOwner: peer, event: "reassigned", reason: "manual", override: by === USER && !triage, expectedFlowRevision, refuseNamed: preEffect ? "pre" : "plain", ...(conductorManual ? { conductorManual: true as const } : {}), ...(queueAssignment ? { queueOverride: "owner" as const } : {}), current: () => { manualCurrent?.(); queueAssignment?.current(); } });
     manualCurrent?.();
     queueAssignment?.current();
-    const next = this.d.board.update(task.id, by, "reserved", { reserved: peer }, `for ${peer}`, { reason: "manual", ...(conductorManual ? { conductorManual: true as const } : {}) }, expectedFlowRevision);
+    const next = this.d.board.update(task.id, by, "reserved", { reserved: peer }, `for ${peer}`, { ...(triage ? { handoffTriage: "released" as const } : {}), reason: "manual", ...(conductorManual ? { conductorManual: true as const } : {}) }, expectedFlowRevision);
+    if (entry) { this.parkEntry(next, entry); return this.d.board.get(next.id)!; }
     this.releaseNotice(`task ${this.publicTitle(next)} reserved for ${peer} by ${by}; it is offered to ${peer} first once what it waits for is approved`);
     return next;
   }

@@ -365,6 +365,10 @@ export function createDaemonConfiguration(ports: DaemonConfigurationScope) {
       if (beforeConductor && (beforeConductor !== conductorPeer(ports.config.roles) || ports.config.conductor.feed === "off")) {
         ports.bus.revokeSupervision(beforeConductor); ports.supervision.resetPending(beforeConductor); ports.budgetFeedSeen.clear();
       }
+      if (ports.ready && beforeConductor && !conductorPeer(ports.config.roles)) {
+        try { ports.tasks.releaseHandoffTriage(); }
+        catch { ports.log("handoff triage release deferred to the next ready pass"); }
+      }
       if (confirm !== undefined) ports.reloadConfirmation = undefined;
       if (prepared.guarded.length) ports.reloadConfirmation = { token: randomUUID(), fingerprint, revision: ports.configRevision, keys: prepared.guarded };
       const refusal = prepared.rejected.map(item => `${item.key}: ${item.reason}`).join("; ");

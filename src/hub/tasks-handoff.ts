@@ -5,6 +5,8 @@ import { HANDOFF_EVENTS, HANDOFF_KEY, HandoffRefusal, duplicateIssueTasks, dupli
 import type { PiiVerdict } from "./inference.ts";
 import type { detectSignals } from "./routing.ts";
 import type { TasksDeps } from "./tasks-types.ts";
+import { conductorPeer } from "./conductor-peer.ts";
+import { handoffTriage, triageNotice, TRIAGE_WAIT } from "./handoff-triage.ts";
 
 interface HandoffHost {
   assignOwner: (task: Task, by: PeerId, opts: Record<string, never>) => Promise<Task>;
@@ -69,12 +71,13 @@ export class HandoffDomain {
     // #731 (agent-hub#1203): a request key this origin already used answers with the task it made, before the duplicate check (which would refuse it as a duplicate of itself) and before any PII screen
     // or write. The same key for a different request is refused, never answered with a task the caller did not ask for.
     const key = request.handoffKey, digest = handoffRequestDigest(request, origin.taskId as number | undefined);
-    const replay = (): { task: number; state: string; replayed: true } | undefined => {
+    const replayed = (task: Task) => ({ task: task.id, state: task.state, replayed: true as const, ...(handoffTriage(task, this.d.roles) ? { note: TRIAGE_WAIT } : {}) });
+    const replay = () => {
       const existing = key === undefined ? undefined : this.d.board.handoffOriginByKey(origin.projectId as string, key);
       const task = existing && this.d.board.get(existing.taskId);
       if (!existing || !task) return undefined;
       if (existing.digest !== null && existing.digest !== digest) throw new HandoffRefusal("invalid", "that handoff key was already used for a different request: hand the task off again with a new key");
-      return { task: task.id, state: task.state, replayed: true };
+      return replayed(task);
     };
     const early = replay();
     if (early) return early;
@@ -98,13 +101,22 @@ export class HandoffDomain {
       if (open.length) throw new HandoffRefusal("duplicate", duplicateRefusalText(request.issue, open));
     }
     // #731 (H9): the proposal and its origin row are one board transaction. A request with no key (an older origin) is written the same way, without a key, so it is never left without its origin either.
-    const made = this.host.saveHandoffProposal(HUB, { title: request.title, detail, class: request.class, refs, plan: {}, signals },
+    const conductor = conductorPeer(this.d.roles);
+    const planner = conductor && this.d.roles?.[conductor]?.includes("planner") ? conductor : undefined;
+    const made = this.host.saveHandoffProposal(HUB, { title: request.title, detail, class: request.class, refs, plan: {}, signals,
+      ...(conductor ? { handoffTriage: true as const } : {}), ...(planner ? { planner, plannerReason: "named" as const } : {}) },
       { projectId: origin.projectId, peer: origin.peer, ...(origin.taskId === undefined ? {} : { originTask: origin.taskId as number }), ...(key === undefined ? {} : { key, digest }) });
-    if (made.replayed) return { task: made.task.id, state: made.task.state, replayed: true };
+    if (made.replayed) return replayed(made.task);
     let task = made.task;
     // From here the task and its origin are saved, so nothing below may fail the handoff: the origin must learn the task id, or the target keeps work nobody can track.
     try { task = this.host.linkOnWrite(task); } catch { /* the lifecycle link is advice */ }
     try { this.d.notify(`task ${this.host.publicTitle(task)} handed off from project ${origin.projectId} by ${origin.peer}`); } catch { /* never throw after a board write */ }
+    if (conductor) {
+      try {
+        this.d.bus.publish(triageNotice(task, this.host.publicTitle(task), conductor, { projectId: origin.projectId, peer: origin.peer }, request.issue));
+      } catch { /* A sweep reminds the conductor. The task and key are already durable. */ }
+      return { task: task.id, state: task.state, note: TRIAGE_WAIT };
+    }
     let note: string | undefined;
     try { task = await this.host.assignOwner(task, HUB, {}); }
     catch (error) {

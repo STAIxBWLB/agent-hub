@@ -671,6 +671,8 @@ export async function startDaemon(opts: DaemonOptions) {
   }
 
     const holderReasons = (view: Record<string, unknown>) => ({
+    ...(typeof view.handoffTriage === "string" ? { handoffTriage: view.handoffTriage } : {}),
+    ...(typeof view.entryDiagnostic === "string" ? { entryDiagnostic: view.entryDiagnostic } : {}),
     ...(typeof view.plannerReason === "string" ? { plannerReason: view.plannerReason } : {}),
     ...(typeof view.ownerReason === "string" ? { ownerReason: view.ownerReason } : {}),
     ...(typeof view.reviewerReason === "string" ? { reviewerReason: view.reviewerReason } : {}),
