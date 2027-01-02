@@ -1,3 +1,4 @@
+import { CONVERSATION_ROUTE } from "../../hub/envelope.ts";
 import { reviewDecisionRefusal } from "../../hub/review-stop.ts";
 import { INSTRUCTION_CONTROL_TIMEOUT_MS } from "../../hub/instructed-exact.ts";
 import { parseSynthesisManifest, synthesisManifestHash } from "../../hub/synthesis-readiness.ts";
@@ -125,10 +126,17 @@ export async function run(context: CommandContext) {
       else if (context.caller.role === "tools") {
         // Never fall through to the planner tool, even for a conductor who is also a planner.
         const session = process.env.CLAUDE_CODE_SESSION_ID;
-        if (!session || context.liveTest) return fail("handoff requires the current managed Claude session and an exact instruction. Check ahub task handoff --list before requesting a new instruction");
+        if (context.liveTest) return fail("A live test cannot hand off work. Ask the configured conductor in the selected project.");
+        // A peer label alone is not a Claude Code shell. A standby shell has the native marker even without a managed launch.
+        if (context.projectCatalog.definitionOf(context.caller.peer)?.transport === "claude-channel" && !process.env.CLAUDECODE)
+          return fail(CONVERSATION_ROUTE + " Use an interactive Claude Code shell for a direct instruction or a managed Claude session for the exact form.");
         const hub = await connect();
         try {
-          const result = await hub.request({ t: "instruction_execute", session, handoff: operands }, INSTRUCTION_CONTROL_TIMEOUT_MS);
+          // Choose once before dispatch. An older daemon can still verify the exact form.
+          const t = hub.features.includes("handoff_step") ? "handoff_step" : "instruction_execute";
+          if (t === "instruction_execute" && !session)
+            return fail(CONVERSATION_ROUTE + " This hub requires an exact instruction in a managed Claude session. Check ahub task handoff --list.");
+          const result = await hub.request({ t, session, handoff: operands }, INSTRUCTION_CONTROL_TIMEOUT_MS);
           if (result.ok !== true || typeof result.output !== "string") return fail(`Handoff not confirmed. ${String(result.error ?? "No receipt returned.")} Check ahub task handoff --list before retrying.`);
           text = result.output;
         } finally { hub.close(); }

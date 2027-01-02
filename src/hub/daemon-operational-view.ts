@@ -74,12 +74,12 @@ export function createDaemonOperationalView(scope: DaemonOperationalViewScope) {
       catch {throw new OperationalAuthorityError("this operation requires the explicit conductor role","conductor");}
     };
   }
-  function admitOperational(sock:Sock,command:string,instructionReceipt?:string):()=>void {
+  function admitOperational(sock:Sock,command:string,instructionReceipt?:string | true):()=>void {
     const current=operationalCurrent(sock);current();
     const peer = sock.data.peer!;
     const turn = scope.openTurnId(peer);
-    if(!scope.event({type:"agent_cli",peer,command,refused:false,...(instructionReceipt ? {instructed:true,instructionReceipt} : {}),...(turn?{turn}:{})}))throw new Error("CLI audit event was not retained");
-    scope.auditConduct({kind:"conduct",actor:peer,action:`admitted ${command}`});
+    if(!scope.event({type:"agent_cli",peer,command,refused:false,...(instructionReceipt ? {instructed:true} : {}),...(typeof instructionReceipt === "string" ? {instructionReceipt} : {}),...(turn?{turn}:{})}))throw new Error("CLI audit event was not retained");
+    scope.auditConduct({kind:"conduct",actor:peer,action:`admitted ${command}${instructionReceipt === true ? " on the person's instruction" : ""}`});
     current();return current;
   }
 

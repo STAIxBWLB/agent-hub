@@ -124,6 +124,12 @@ export class InstructionReceipts {
         .run(randomUUID(), value.session, value.promptId, value.transcript, value.home, value.cwd, value.project, value.hash, value.peer ?? null, now).changes === 1;
     })();
   }
+  /** Route a session with a recent instruction, even an already used one, to
+   * the exact handler. This test grants no authority and consumes nothing. */
+  hasRecentInstruction(session: string): boolean {
+    return !!this.db.query("SELECT 1 FROM instruction_receipts WHERE session = ? AND created > ? LIMIT 1")
+      .get(session, this.clock() - MAX_AGE_MS);
+  }
   forPeer(peer: string): { confirmReceipt(session: string, now: number): Promise<ConfirmedInstruction | undefined>; confirmIntent(session: string, now: number): Promise<ConfirmedInstruction | undefined> } {
     return { confirmReceipt: (session, now) => this.confirmForPeer(session, now, peer).catch(() => undefined), confirmIntent: (session, now) => this.confirmForPeer(session, now, peer, true).catch(() => undefined) };
   }

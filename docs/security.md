@@ -1181,10 +1181,15 @@ it has no reach a same-user process lacks (see "What is not defended").
 
 - **Who may hand off.** The person may create and sync. A configured planner
   can create through `hub_task_handoff`. An agent shell can read `--list`.
-  For CLI create and sync, the unique conductor needs a matching exact instruction
-  in its own public managed session. The origin binds and consumes the receipt
-  before execution and rechecks the peer, role, receipt, privacy and destination
-  before each send. Revocation cannot recall a request already sent.
+  For CLI create and sync the origin's configured conductor may act on the
+  person's direct instruction under the [managed AGENTS.md rule](../AGENTS.md#agent-hub)
+  (#2702). This rule is cooperative. The daemon cannot establish which conversation
+  a shell belongs to or who typed the instruction. The hub running the step checks
+  its own roster, role and public turn. A role in another project grants nothing.
+  A recent receipt keeps the session on the exact path. That path still requires
+  a matching one-use instruction and a managed launch. Neither path retries a
+  refusal through the planner tool. The origin rechecks authority, privacy and
+  the bound destination before each send. Revocation cannot recall a request already sent.
   A remote room peer cannot initiate a handoff. The target is chosen only
   from the machine registry by canonical root or id, this project is refused, and
   the target's own `status.json` must advertise `task_handoff` and name no other project. A target

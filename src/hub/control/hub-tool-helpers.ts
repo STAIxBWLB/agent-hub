@@ -135,7 +135,7 @@ export async function handoffOut(scope: DaemonScope, by: PeerId, input: unknown)
     }
   }
   if (key !== undefined && handoffOutcomeUnknown(reply)) {
-    const found = await scope.handoffStateByKey(target, descriptor!.cwd ?? target.root, key);
+    const found = await scope.handoffStateByKey(target, descriptor!.cwd ?? target.root, key, grant?.checkLookup);
     if (found) reply = { ok: true, task: found.task, state: found.state, byKey: found };
   }
   if (handoffOutcomeUnknown(reply)) {
@@ -154,7 +154,7 @@ export async function handoffOut(scope: DaemonScope, by: PeerId, input: unknown)
   if (!Number.isSafeInteger(remote) || remote < 1) throw new HandoffRefusal("invalid", "the target answered without a task id");
   scope.tasks.handoffSent(by, { projectId: target.id }, remote, request.title, request.task);
   // An answer that came from the by-key lookup, or a replay, may already be past "proposed": record where the target says it stands, so the origin is not behind until some later event.
-  const known = reply.byKey ?? (reply.replayed === true ? await scope.handoffStateByKey(target, descriptor!.cwd ?? target.root, key) : undefined);
+  const known = reply.byKey ?? (reply.replayed === true ? await scope.handoffStateByKey(target, descriptor!.cwd ?? target.root, key, grant?.checkLookup) : undefined);
   if (known && known.state !== "proposed") scope.tasks.handoffCaughtUp(target.id, [known]);
   return { project: target.id, task: remote, state: String(reply.state ?? "proposed"), ...(typeof reply.note === "string" && reply.note ? { note: sanitize(reply.note).slice(0, 300) } : {}) };
 }

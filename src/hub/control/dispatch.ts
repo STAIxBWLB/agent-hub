@@ -9,6 +9,7 @@ import { boardRevision, conductorOperational, goalLink, guidanceMessage, guidanc
 import { piReceiptsMessage } from "./pi-receipts.ts";
 import { receiptChallengeMessage, receiptProposeMessage, receiptShowMessage } from "./receipt-messages.ts";
 import { sdlcMessage } from "./sdlc-messages.ts";
+import { conversationalHandoff } from "./handoff-instruction.ts";
 import { specsStampMessage } from "./specs-stamp-messages.ts";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
 
@@ -33,6 +34,7 @@ const handlers = Object.freeze({
   native_hook_launch: nativeHookLaunchMessage,
   native_facts: nativeFactsMessage,
   instruction_execute: instructionExecuteMessage,
+  handoff_step: (scope: DaemonScope, m: ControlMessage) => conversationalHandoff(scope, m, instructionExecuteMessage),
   instruction_hook: instructionHookMessage,
   facts: factsMessage,
   silenced: silencedMessage,
