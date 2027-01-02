@@ -133,23 +133,23 @@ export function conversationalHandoff(scope: DaemonScope, m: ControlMessage, exa
     const grant = personStepGrant(peer, ports, step, command);
     const targets = bindHandoff(scope, handoff);
     const inputs = [argv.join(" "), JSON.stringify(argv)];
-    const privacy = "The handoff did not clear the privacy check. Review the source task and arguments.";
+    const privacy = () => new HandoffRefusal("pii_task", "The handoff did not clear the privacy check. Review the source task and arguments, then check the origin with ahub status.");
     const current = () => {
       live();
       if (sock.data !== c || c.peer !== peer || c.toolsOwner || c.externalOwner || c.closed || !grant.current()
         || scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld
-        || msg.session && scope.instructionReceipts.hasRecentInstruction(msg.session)) throw new HandoffRefusal("no_authority", denied);
+        || msg.session && scope.instructionReceipts.hasRecentInstruction(msg.session)) throw new HandoffRefusal("no_authority", `${denied} Verify the conductor with ahub roles.`);
       targets();
       const task = handoff.taskId !== undefined ? scope.board.get(handoff.taskId) : undefined;
       if (handoff.taskId !== undefined && (!task || scope.tasks.isPii(task) || task.signals.includes("pii_path") || task.signals.includes("pii"))
-        || inputs.some(text => Buffer.byteLength(text) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(text))) throw new HandoffRefusal("pii_task", privacy);
+        || inputs.some(text => Buffer.byteLength(text) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(text))) throw privacy();
     };
     const run = async () => {
       current();
       for (const text of inputs) {
         const clear = await clearInstructionInput(scope, text);
         current();
-        if (!clear) throw new HandoffRefusal("pii_task", privacy);
+        if (!clear) throw privacy();
       }
       const admitted = scope.admitOperational(sock, handoff.command, true);
       const guard = () => { current(); admitted(); };
