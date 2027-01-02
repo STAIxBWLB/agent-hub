@@ -22,6 +22,7 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - The daemon log names two more sources of loop delay, `background:spec-check` and `background:lease-renewal`. A synthetic replay shows that each time a person or peer opens the roadmap, edits it or reads its unplaced list, a full spec check runs on the daemon's loop. Renewing eight leases in a fresh memory store takes about 45 ms at most (Refs #2287).
 
 - When alean skips deeply nested files, the hub keeps the reported PR symbols and call relationships as partial evidence. A missing symbol still counts as unknown (Refs #2652).
+- Memory lookups now report `ambiguous` in `lean_evidence` when alean finds multiple definitions for a call graph query. Names rejected before launch no longer count as format failures (Refs #2558).
 
 ## 0.75.0
 
