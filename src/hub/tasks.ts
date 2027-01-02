@@ -6547,6 +6547,32 @@ export class Tasks {
     return { pr, reply };
   }
 
+  /** Only the hub chooses the worktree and both parents. Recheck the calling session and owner across Git awaits. */
+  async worktreeMerge(by: PeerId, input: Record<string, unknown>, fence?: () => string | undefined): Promise<string> {
+    const { action, confirm } = input;
+    if (Object.keys(input).some(k => !["id", "action", "confirm"].includes(k)) || !Number.isSafeInteger(input.id)
+      || action !== "prepare" && action !== "undo" || confirm !== undefined && (action !== "undo" || typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))
+      throw new PreEffectToolRefusal("hub_task_merge needs a task id and action prepare or undo. Only undo takes its preview confirmation");
+    const task = this.need(input.id, false, true), peer = task.owner, port = this.d.taskWorktree;
+    const check = this.requestCheck(by, fence), revision = task.history.length;
+    const current = () => {
+      try {
+        check();
+        const row = this.d.board.get(task.id);
+        return !!peer && (by === peer || by === conductorPeer(this.d.roles)) && !!row && row.owner === peer && row.created === task.created
+          && row.history.length === revision && row.state === task.state && ["in_progress", "changes_requested", "in_review", "approved"].includes(row.state)
+          && !row.signals.includes("pii") && !this.isPii(row) && !this.d.privateTurn?.(by) && !this.observerExcluded(by)
+          && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError && !this.isChecking(row.id)
+          && row.sdlc?.merge?.state !== "merged" && !!row.sdlc?.pr && !!port?.applies(peer) && !!port.describe(peer, task.id);
+      } catch { return false; }
+    };
+    if (!port?.merge || !peer || !current()) throw new PreEffectToolRefusal("hub_task_merge requires the owner or conductor and a current public managed task with a PR. Read hub_task_show");
+    const result = await port.merge({ peer, task: task.id, action, confirm, current });
+    if (!current()) throw new Error("task changed during hub_task_merge. Inspect the managed worktree before retrying");
+    if (!result.ok) throw new Error(result.reason);
+    return JSON.stringify(result);
+  }
+
   /** Commit the managed owner worktree for a check and bind its exact head through the board. */
   async worktreeForCheck(by: PeerId, id: number, current: () => boolean): Promise<Task | undefined> {
     const port = this.d.taskWorktree;
@@ -6554,7 +6580,7 @@ export class Tasks {
     const task = this.need(id, false, true);
     this.mine(task, by, "owner", true);
     if (task.state !== "in_progress" || this.isPii(task) || !current()) throw new PreEffectToolRefusal("check unavailable");
-    const result = await port.commitAndPush({ peer: by, task: id, title: task.title, current });
+    const result = await port.commitAndPush({ peer: by, task: id, title: task.title, current, forCheck: true });
     // A commit or push can have landed even when the request loses authority during an await.
     if (!result.ok) {
       const reason = `managed worktree check: ${result.reason.replaceAll("hub_task_done", "hub_check_start")}`;
@@ -7620,7 +7646,13 @@ export class Tasks {
     const recipients = headNotice ? [task.owner, conductor]
       : watch.phase === "approved" ? [task.reviewer, conductor] : watch.phase === "draft" ? [task.owner] : [task.owner, task.reviewer];
     const safeChecks = snapshot?.failedChecks?.filter(name => /^[a-z0-9 _().:/-]+$/i.test(name) && this.publicMetadataText(name));
-    const details = outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
+    const managed = outcome === "conflicting" && task.owner && this.d.taskWorktree?.applies(task.owner) && this.d.taskWorktree.describe(task.owner, task.id);
+    const recorded = managed && task.owner ? this.d.taskWorktree?.recordedHead?.(task.owner, task.id) : undefined;
+    const details = managed ? `PR #${watch.pr} conflicts with origin's default branch. GitHub runs no CI on it. ` + (
+      !recorded ? "Inspect the managed worktree record before continuing."
+      : recorded !== watch.head ? `The managed worktree head is ${recorded.slice(0, 12)}. Retry the pending push with hub_task_done before preparing a merge.`
+      : `The owner or conductor can call hub_task_merge {id: ${task.id}, action: "prepare"} at ${recorded.slice(0, 12)}. Resolve the listed files and call hub_task_done.`)
+      : outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
       : outcome === "missing-run" ? `PR #${watch.pr} has no observed CI run for this head; check Actions and trigger CI for the current head.`
       : watch.phase === "approved" && outcome === "passed" ? `PR #${watch.pr} is merge ready; required checks passed and no review thread is unresolved.`
       : outcome === "failed" ? `PR #${watch.pr} failed ${safeChecks?.length ? safeChecks.join(", ") : "a required check"}.` : "";

@@ -12,6 +12,7 @@ import { realPath } from "../src/hub/project.ts";
 import { loadRouting } from "../src/hub/routing.ts";
 import { sdlcConfig, type SdlcGh } from "../src/hub/sdlc.ts";
 import { Tasks } from "../src/hub/tasks.ts";
+import { validMerge } from "../src/hub/task-worktree-merge.ts";
 import { TaskWorktrees, type TaskWorktreeCommit } from "../src/hub/task-worktree.ts";
 import { untilReturnDeadlineMsSleep5P1 as until } from "./helpers/until.ts";
 
@@ -294,5 +295,80 @@ test("#2698 the connected task tool admits only the current owner and conductor 
   expect(read(f)).not.toContain("<<<<<<<");
   expect(await call("director")).toContain("CHANGELOG.md");
   expect(await call("pi", "undo")).toContain("confirm");
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 ordinary Markdown and source lines in a conflicted file are not generated markers", async () => {
+  const f = rig(), first = await f.start({ "CHANGELOG.md": "- task entry\n- first\n===\n> quote\n" });
+  const second = f.advanceMain({ "CHANGELOG.md": "- main entry\n- first\n===\n> quote\n" });
+  expect((await f.prepare()).ok).toBe(true);
+  writeFileSync(join(f.path, "CHANGELOG.md"), "combined\n=======\n===\n> quote\n");
+  expect(refused(await f.file())).toContain("CHANGELOG.md");
+  writeFileSync(join(f.path, "CHANGELOG.md"), "combined\n===\n> quote\n");
+  expect((await f.file()).ok).toBe(true);
+  parents(f, first, second);
+}, 20000);
+
+test("#2698 undo preserves independent untracked files and refuses to discard an edited clean merge path", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  const automatic = read(f, "a.txt");
+  writeFileSync(join(f.path, "a.txt"), "keep this edit\n");
+  expect(refused(await f.undo())).toContain("a.txt");
+  writeFileSync(join(f.path, "a.txt"), automatic);
+  writeFileSync(join(f.path, "mine"), "keep me\n");
+  const preview = await f.undo();
+  if (!preview.ok || !preview.confirm) throw new Error("no undo preview");
+  expect(preview.discard).not.toContain("mine");
+  expect((await f.undo(preview.confirm)).ok).toBe(true);
+  expect(read(f, "mine")).toBe("keep me\n");
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 the preparation cannot be consumed by an isolated check", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  resolve(f);
+  refused(await f.worktrees.commitAndPush({ peer: "pi", task: TASK, title: "check", forCheck: true }));
+  expect(count(f)).toBe(0);
+  expect(f.recorded()).toBe(first);
+}, 20000);
+
+test("#2698 a malformed saved merge cannot authorize a checkout after restart", () => {
+  const first = "1".repeat(40), second = "2".repeat(40);
+  const saved = { first, second, tree: "3".repeat(40), conflicts: ["a b", "a\nb"] };
+  expect(validMerge(saved, first, 2)).toBe(true);
+  expect(validMerge(saved, second, 2)).toBe(false);
+  expect(validMerge(saved, first, 1)).toBe(false);
+  for (const conflicts of [["../outside"], ["a/../b"], ["/absolute"], ["a\0b"]])
+    expect(validMerge({ ...saved, conflicts }, first, 2)).toBe(false);
+  expect(validMerge({ ...saved, landing: "HEAD" }, first, 2)).toBe(false);
+});
+
+test("#2698 a repository driver or a missing trusted origin stops the preparation", async () => {
+  const f = rig(() => undefined), first = await f.start();
+  f.advanceMain();
+  f.git(f.cwd, "config", "merge.example.driver", "false");
+  expect(refused(await f.prepare())).toContain("driver");
+  f.git(f.cwd, "config", "--unset", "merge.example.driver");
+  expect(refused(await f.prepare())).toContain("origin");
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 staged-only work blocks preparation without consuming the index", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain();
+  const original = read(f);
+  writeFileSync(join(f.path, "CHANGELOG.md"), "only staged\n");
+  f.git(f.path, "add", "CHANGELOG.md");
+  writeFileSync(join(f.path, "CHANGELOG.md"), original);
+  expect(refused(await f.prepare())).toContain("staged");
+  expect(f.git(f.path, "show", ":CHANGELOG.md")).toBe("only staged");
+  expect(read(f)).toBe(original);
+  expect(f.recorded()).toBe(first);
   expect(count(f)).toBe(0);
 }, 20000);
