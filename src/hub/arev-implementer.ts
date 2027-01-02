@@ -1,6 +1,7 @@
 // #2693: whose change a PR head is, and whether an AREV record counts for that change. The filing facts answer the first question and
 // nothing a card says later does. The second repeats AREV's own independence rule for a peer the record may not name.
 import { packetSettings, type ReviewRecordV1 } from "@staix/agent-review/core";
+import { modelVendorOf } from "../adapters/registry.ts";
 import type { Task } from "./board-types.ts";
 import { childOutput } from "./child-output.ts";
 import type { PeerId } from "./envelope.ts";
@@ -12,28 +13,16 @@ export interface FilingLookup {
   cards: (repo: string, pr: number) => Task[];
 }
 
-// ponytail: a copy of family.ts in AREV 0.37, which its core does not export. The parity test runs both; import the original once it is exported.
-const FAMILIES: Readonly<Record<string, string>> = {
-  claude: "anthropic", anthropic: "anthropic", codex: "openai", openai: "openai", gpt: "openai",
-  kimi: "moonshot", moonshot: "moonshot", qwen: "alibaba", alibaba: "alibaba",
-};
-function family(value: string): string | undefined {
-  const lower = value.trim().toLowerCase(), dash = lower.indexOf("-");
-  for (const part of dash > 0 ? [lower, lower.slice(0, dash)] : [lower]) {
-    for (const name of [part, part.replace(/(?<=[a-z])[0-9][0-9.]*$/, "")]) if (Object.hasOwn(FAMILIES, name)) return FAMILIES[name];
-  }
-  return undefined;
-}
-
 function sameFamilyAllowed(cwd: string, record: ReviewRecordV1): boolean {
   if (record.packet.subject.mergeBase === undefined) return false; // the rules come from a commit, never from a ref that happens to match
   try { return packetSettings(cwd, { packet: record.packet } as Parameters<typeof packetSettings>[1]).sameFamily === "allow"; }
   catch { return false; } // REVIEW.md cannot be read, so it permits nothing
 }
 
+// ponytail: the rule of `arev gate` in AREV 0.37, whose core does not export it. A parity test runs both; call the original once it is exported.
 /** What `arev gate` would say about this record's reviewer if the record named `implementer`. */
 export function independentOf(cwd: string, record: ReviewRecordV1, implementer: string): boolean {
-  const { reviewer } = record, families = [family(reviewer.id), family(reviewer.modelFamily)], theirs = family(implementer);
+  const { reviewer } = record, families = [modelVendorOf(reviewer.id), modelVendorOf(reviewer.modelFamily)], theirs = modelVendorOf(implementer);
   const same = reviewer.id === implementer || theirs !== undefined && families.includes(theirs);
   if (same && !reviewer.sameFamilyFallback) return false;
   return !same && !reviewer.sameFamilyFallback && families.some(name => name !== undefined) || sameFamilyAllowed(cwd, record);
@@ -82,7 +71,7 @@ export function hostLine(stdout: string | undefined, pr: number, implementer: st
     const answer = JSON.parse(stdout ?? "") as { host?: unknown; considered?: unknown }, parts: string[] = [];
     const known = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
     for (const row of Array.isArray(answer.considered) ? answer.considered as Record<string, unknown>[] : []) {
-      if (!known(row?.host) || row.host === implementer || family(row.host) !== undefined && family(row.host) === family(implementer)) continue;
+      if (!known(row?.host) || row.host === implementer || modelVendorOf(row.host) !== undefined && modelVendorOf(row.host) === modelVendorOf(implementer)) continue;
       if (row.skipped === "unavailable") parts.push(`${row.host} is not installed`);
       if (row.skipped === "cooldown") parts.push(`${row.host} is in a quota cooldown${typeof row.until === "string" && /^[0-9T:.-]{10,30}Z$/.test(row.until) ? ` until ${row.until}` : ""}`);
     }
