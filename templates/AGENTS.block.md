@@ -15,6 +15,6 @@
 - Use .worktrees/ only. Heavy jobs follow this machine's limit via `dot admit` or named tool. Wait if deferred. Without such a tool, run one per repository.
 - Await notices. No recurring inbox/CI/job polls. If unassigned, report and end.
 - Keep your turn open until every check you started, pre-push included, has exited and you have acted on its result (push and `hub_task_done`, or fix/report failure).
-- After pushing a PR, call `hub_task_done` stating the PR, its head commit and the CI state, then end your turn. Include change, why, check/result. Do not wait for or poll CI. AREV records the verdict on filing. For AREV the conductor or person readies and merges (draft CI, approval, ready, full CI, `--match-head-commit`). Otherwise the peer reviewer handles both.
+- After pushing a PR, call `hub_task_done` stating the PR, its head commit and the CI state, then end your turn. Always put the full SHA in `refs.commit`. Do not wait for or poll CI. AREV records the verdict on filing. For AREV the conductor or person readies and merges (draft CI, approval, ready, full CI, `--match-head-commit`). Else the peer reviewer handles both.
 - Use hub_remember for decisions, findings, contracts and failures with reasons. Retry only on new evidence. [pii] stays on-prem. Never request it.
 - Cross projects via hub_task_handoff, never by attaching to that project's hub or sending as one of its peers. Pass target spec `issue` for behavior/features. Chores go direct. No [pii] or private-turn handoffs.

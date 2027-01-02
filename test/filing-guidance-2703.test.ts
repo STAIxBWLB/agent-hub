@@ -15,6 +15,6 @@ test("every profile's hub_task_done asks for the PR's full head commit in every 
 
 test("the managed block asks for it where it asks for the filing, and AGENTS.md says the same (#2703 AC1)", () => {
   const line = (path: string) => read(path).split("\n").find(row => row.startsWith("- After pushing a PR, call `hub_task_done`"));
-  expect(line("templates/AGENTS.block.md")).toContain("Always put the PR's full 40-character head commit in `refs.commit`");
+  expect(line("templates/AGENTS.block.md")).toContain("stating the PR, its head commit and the CI state, then end your turn. Always put the full SHA in `refs.commit`.");
   expect(line("AGENTS.md")).toBe(line("templates/AGENTS.block.md")!);
 });

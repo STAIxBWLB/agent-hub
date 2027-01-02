@@ -50,11 +50,11 @@ export function filedImplementer(filing: FilingLookup, task: Task, head: string)
   const filed = (card: Task) => card.state === "in_review" || card.state === "approved";
   // The hub accepts another full head for a filed task, so a new commit is needed only when it already holds this one.
   // That is `refs.commit` when it is a full commit; a head that is only recorded with hub_sdlc_record does not block the filing.
-  const elsewhere = (card: Task) => /^[a-f0-9]{40}$/.test(card.refs.commit ?? "") && card.refs.commit !== head;
+  const at = (card: Task) => /^[a-f0-9]{40}$/.test(card.refs.commit ?? "") ? `at ${card.refs.commit}, not at this head` : "without naming a full commit";
   const card = cards.find(card => card.refs.commit === head) ?? cards.find(card => !filed(card)) ?? cards[0];
   const next = !repo ? `task #${task.id} has no linked repository. Record it with hub_sdlc_record, then file the task with a new full commit in refs.commit, or give the verdict through hub_review.`
     : !card ? "no task of this PR files a change. Link the task that made the change to the PR and file it with hub_task_done and the full commit in refs.commit, or give the verdict through hub_review."
-    : filed(card) && elsewhere(card) ? `task #${card.id} is filed at ${card.refs.commit}, not at this head. File task #${card.id} again with hub_task_done and the full commit ${head} in refs.commit, or give the verdict through hub_review.`
+    : filed(card) && card.refs.commit !== head ? `task #${card.id} is filed ${at(card)}. File task #${card.id} again with hub_task_done and the full commit ${head} in refs.commit, or give the verdict through hub_review.`
     : filed(card) ? `task #${card.id} was filed without naming the full commit, or before the hub recorded filings. Push a new commit and file task #${card.id} with its full commit in refs.commit, or give the verdict through hub_review.`
     : `task #${card.id} has not filed it. File task #${card.id} with hub_task_done and the full commit ${head} in refs.commit.`;
   return { unknown: { key, card: card ?? task, reason: `${held}its implementer is unknown, because ${next}` } };

@@ -477,6 +477,9 @@ export class ArevReviewer {
         const started = await new Promise<boolean>(resolve => {
           this.start(id, head, { base, pins, current: check, started: () => resolve(true) }).then(() => resolve(false));
         });
+        // #2703: a record that landed during the slot wait or a failed PR read is the answer, not the failure.
+        const landed = started ? undefined : readArevRecord(root, head, pr, owner);
+        if (landed && valid(landed)) { check(); return { ...subject, status: filed && recordHold(root, landed.record, implementer!) ? "held" : "recorded" }; }
         if (!started) throw new PreEffectToolRefusal(`AREV did not start. Check ahub task show ${id} and the hub notices before retrying.`);
         return { ...subject, status: "started" };
       }
@@ -574,7 +577,10 @@ export class ArevReviewer {
   private tellHeld(task: Task, head: string, root: string, read: NonNullable<ReturnType<typeof readArevRecord>>, hold: NonNullable<ReturnType<typeof recordHold>>, implementer: string, keptNote = ""): Promise<void> {
     const pr = task.sdlc!.pr!, hosts = this.d.hosts ?? ((...at) => readHosts(this.d.executable(), ARGV0, ...at, this.abort.signal));
     const next = localLatchedRounds(root, head, pr)?.latched ? roundsAction(task, false, undefined, this.d.decisionAvailable?.(task)) : undefined;
-    return this.tellPr(task, `${this.attempts(task, head)}:held:${read.seq}`, async () =>
+    const key = `${this.attempts(task, head)}:held:${read.seq}`;
+    // #2703: a sibling told this hold before the run that kept its output ended, so the run reports the place itself.
+    if (keptNote && this.told.has(key)) this.tell(task, head, `kept:${keptNote}`, `Task #${task.id}: the AREV run for ${head} recorded a result but exited nonzero.${keptNote}`, true);
+    return this.tellPr(task, key, async () =>
       heldNotice(task, head, read, hold, implementer, hostLine(await hosts(root, pr, implementer).catch(() => undefined), pr, implementer), next) + keptNote);
   }
 
@@ -631,10 +637,7 @@ export class ArevReviewer {
         return;
       }
       try { assertArevContract(CORE_CONTRACT); }
-      catch (error) {
-        this.tell(task, head, "core-contract", (error as Error).message);
-        return;
-      }
+      catch (error) { this.tell(task, head, "core-contract", (error as Error).message); return; }
       if (failed >= limit) return this.tellStop(task, head);
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
@@ -649,15 +652,16 @@ export class ArevReviewer {
         if (!(task = stillCurrent())) return;
         // #2693: another card's run may have recorded or failed while this one waited. Two cards at one head pay for one run.
         // The PR reads await too, so the ledger is asked again before their failure is reported.
-        const superseded = () => filed && !launch && changed();
-        if (superseded()) return this.execute(id, head);
+        // A requested run leaves the answer to its command.
+        const superseded = () => filed && changed(), yields = () => launch ? undefined : this.execute(id, head);
+        if (superseded()) return yields();
         const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the head check awaited: the state or head may have moved
-        if (superseded()) return this.execute(id, head);
+        if (superseded()) return yields();
         if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : pr === undefined ? "unreadable" : "unreadable (check that gh can read the PR)"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
         const base = pr === undefined ? undefined : await (this.d.baseOf ?? prBaseOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the base read awaited too
-        if (superseded()) return this.execute(id, head);
+        if (superseded()) return yields();
         // The screened range and the pinned base are the same commit: the PR's own base, or the default branch without a PR.
         const range = pr !== undefined && base === undefined ? { unavailable: "the PR's base commit could not be read from GitHub" } : resolveReviewRange(root, head, base);
         if (pr !== undefined && "unavailable" in range) {
@@ -679,10 +683,7 @@ export class ArevReviewer {
           this.tell(task, head, "private-path-policy", `AREV cannot screen the changed paths at ${head}; check the project privacy policy before retrying or use hub_review.`);
           return;
         }
-        if (privateDiff) {
-          this.d.log(`arev-private-diff ${head}`);
-          return;
-        }
+        if (privateDiff) { this.d.log(`arev-private-diff ${head}`); return; }
         if (launch) {
           if (range.baseHead !== launch.base) return;
           await launch.pins();
