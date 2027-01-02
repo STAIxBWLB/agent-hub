@@ -5197,6 +5197,7 @@ export async function startDaemon(opts: DaemonOptions) {
   const arevReviewer = opts.arevReview ? new ArevReviewer({
     decisionAvailable: task => tasks.reviewDecisionAvailable(task),
     tasks: () => board.list("in_review"),
+    filing: { filers: (...at) => board.changeFilers(...at), cards: (...at) => board.prCards(...at).filter(task => !tasks.isPii(task)) },
     get: id => board.get(id),
     root: task => executionRoot(task.owner ?? ""),
     projectRoot: opts.cwd,

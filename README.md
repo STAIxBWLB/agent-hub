@@ -132,7 +132,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   at the path in the notice. Treat the transcript as sensitive. AREV approval requires
   a passing gate and an approving record. With `github_review = "arev"`, that
   record satisfies the GitHub approval requirement for the same PR, head and
-  merge base. Check `ahub sdlc status <id>` before the hub verdict.
+  merge base, if its reviewer is also independent of every peer that filed the
+  head as a change. Check `ahub sdlc status <id>` before the hub verdict.
   If the gate names only verified
   blockers carried from earlier heads of the same PR, the approved record
   stays in review without another rejection. Once those findings are

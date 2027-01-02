@@ -11,7 +11,10 @@ export interface FilingFact { repo: string; pr: number; head: string; by: PeerId
 export function filingFact(task: Task, by: PeerId, head: string | undefined): FilingFact | undefined {
   const { repo, pr } = task.sdlc ?? {};
   if (!repo || !pr || !head || !/^[a-f0-9]{40}$/.test(head)) return undefined;
-  // A check alone is evidence about a change; a test card that plans paths writes the change itself.
-  const kind = task.class === "test" && !task.plan?.paths?.length ? "evidence" : "change";
-  return { repo, pr, head, by: by === USER ? task.owner ?? USER : by, kind };
+  return { repo, pr, head, by: by === USER ? task.owner ?? USER : by, kind: filingKind(task) };
+}
+
+/** A check alone is evidence about a change; a test card that plans paths writes the change itself. */
+export function filingKind(task: Task): FilingFact["kind"] {
+  return task.class === "test" && !task.plan?.paths?.length ? "evidence" : "change";
 }
