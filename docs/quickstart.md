@@ -37,7 +37,7 @@ Alternatively, use the matching GitHub release. Run the first line alone, then c
 
 <!-- facts:install-tag -->
 ```bash
-bun add -g github:STAIxBWLB/agent-hub#v0.75.0
+bun add -g github:STAIxBWLB/agent-hub#v0.76.0
 ahub setup
 ```
 <!-- /facts:install-tag -->
@@ -118,6 +118,37 @@ one guide. These settings leave tool installation to each developer.
 If a guide flag conflicts with the corresponding `tools.alean.enabled` or
 `tools.arev.enabled` in `.agenthub/config.local.json`, even the preview stops.
 Change or remove that local key before retrying.
+
+## Upgrading to 0.76.0
+
+Run `ahub upgrade --to 0.76.0` in the project. After the next start, verify the running version with `ahub status --json`. On a Suite installation, run `asuite update ahub` first. The agent-mem and agent-review requirements are the same as for 0.75.0. No configuration change is needed. The [changelog](../CHANGELOG.md#0760) lists every change.
+
+**If you push events to an agent-server, update it first.** The server and the `asrv` CLI on every machine that pushes must be 0.7.8 or later: older ones refuse rows with the new optional `specsFreshness` field ([read-only event export](events.md#read-only-event-export), #2674).
+
+`ahub upgrade` does not update the global CLI or the shared Claude plugin. Without a Suite installation, run `bun add -g @staix/agent-hub@0.76.0`. Then run `ahub setup` yourself in both cases. `ahub doctor` warns while either is older than a running daemon.
+
+The hub block in `AGENTS.md` has new wording. After `ahub version` prints 0.76.0, run `ahub init` once per project to refresh it, and commit the change through that project's own review (#2702, #2703). An older CLI writes its own older block.
+
+Three changes apply on upgrade without new use:
+
+- AREV reviews a PR head for the peer that filed it as the change (#2693). Name the full 40-character commit in every `hub_task_done`. A PR that was in review before the upgrade is held, and one notice names the task to file. File the same head again if the card does not already hold its full commit, otherwise push a new commit.
+- A task handed off from another project waits for the configured conductor before the hub offers it to anyone (#2498). Without a conductor nothing changes, and tasks already on the board are not held. Reminders for a waiting task need `task_sweep.enabled`, which is off by default.
+- The configured conductor can run an SDLC step or a handoff you instruct from a standby session or a session opened in another project. The hub that runs the step checks its own conductor role, and a message from a peer or the hub never counts as your instruction (#2702).
+
+Three features need a step from you:
+
+- To resolve a conflict on a managed task branch, the owner or conductor calls `hub_task_merge`. Restart agent sessions so they load the new tool ([start a project](operations.md#start-a-project), #2698).
+- To keep spent Pi continuation slots across restarts, set `pi.continuation_recovery` to `true` and restart the hub ([Pi](operations.md#pi-with-dgx-and-mlx), #2507). It is off by default.
+- To see a task's execution lineage or the criteria that still lack an execution pass, use **Read lineage** or **Read evidence** in the Guidance panel ([execution lineage](operations.md#execution-lineage-1220-t2), #1632, #2509). Both need a console that supports these reads, such as agent-console 0.4.4.
+
+Rolling back to 0.75.0 keeps the board readable: no table and no protocol change. Before rolling back:
+
+- Remove `pi.continuation_recovery` from `.agenthub/config.json` and `.agenthub/config.local.json`. 0.75.0 starts with the key but refuses configuration reloads and settings writes that validate those files.
+- Inspect the Pi holds that `ahub status` lists. 0.75.0 does not read them.
+- Finish or undo every merge prepared with `hub_task_merge`. 0.75.0 does not have the tool and would commit the prepared files with one parent, without the merge.
+- Decide every handed-off task that waits for the conductor. 0.75.0 offers it like any other proposal.
+
+After a rollback, run `ahub init` with the 0.75.0 CLI. 0.75.0 admits an instructed step only from the project's own conductor session. It also takes the owner of the task that starts an AREV review as the implementer and keeps no record of who filed which head, so a head filed while it runs must be filed again after the next upgrade.
 
 ## Upgrading to 0.75.0
 
@@ -825,8 +856,8 @@ The normal lifecycle is:
 3. **Person:** read the linked issue, then run
    `ahub sdlc accept <task> --issue <n>` (add `--repo owner/repo` if needed).
    This is a person-only command, never a live-test delegation; the one
-   configured conductor may run it in its own session on your explicit
-   instruction (#2269).
+   configured conductor may run it on your explicit instruction under the
+   managed AGENTS.md rule (#2269, #2702).
    An eligible replacement may reuse existing consent as described below.
 4. **Planner:** read `hub_planner_groom`, then record `hub_plan_review` with the
    `revision` equal to the current `planningRevision`, a reason and appropriate

@@ -71,7 +71,7 @@ The Claude instruction hook records a pending hash and prompt ID for a matching 
 
 Exact instructed control is available to a managed Claude session through `/agent-hub:ahub run` followed by a supported exact command. The skill invokes `ahub instructed run`; the daemon reads and confirms the person's transcript, parses without a shell, closes the receipt, then runs the admitted operation directly or through its own installed CLI over an inherited Bun IPC channel. The generic exact request supplies only the session id. Exact conductor claims, assignments, escalations and handoffs run directly in the daemon. A handoff can include operands that the daemon matches against the transcript. The current explicitly classified forms cover task assignment and unassignment, backlog pull and return, model set and clear, peer stop, pause and resume, and the listed task spending settings. Exact backlog creation accepts the title the person typed, and exact study approval uses an existing public campaign and revision. Exact backlog pin and pull-ready accept the person-typed reason. Exact title changes require a named hub-local session and return a terminal undo for the screened prior title; unnamed and native Pi sessions are refused. Exact backlog plan remains closed because its JSON fields require quotes. The daemon screens the instruction, operands and study contract before an effect; private or inconclusive results are refused. Screening does not declassify agent-authored text, so creation from intent remains closed. Exact backlog split remains closed because its JSON operand needs quotes that the exact tokenizer refuses; the person can run it in a terminal. File-backed configuration stays closed because its contents can change after the prompt, other free-text operations stay closed to protect the prompt, and structural settings stay closed because their effects are not yet classified. All other forms remain closed until proven. The mode is a host-retained witness in hub.db, and the person changes it from a terminal with `ahub settings set instructed.mode off`, `ahub settings set instructed.mode exact` or `ahub settings set instructed.mode intent`. The local config file holds a display copy; when the witness is first created, an `off` or `exact` copy seeds that narrower mode. Later file edits cannot change the retained witness. Turning off commits the witness before writing the copy; turning on commits it only after that write succeeds. Permission, trust, execution paths, irreversible deletion, release publication and merge, identity, PII tasks and private turns remain closed. For [task-bound AREV reviews](#a-task-and-its-arev-review), `resolve` and `decide` each require a matching one-use instruction in the attested Claude conductor session. Board releases have [separate exact forms](#board-release-instructions-2257). The audit names the peer and receipt, and task history identifies the actor for each form. An installed runtime inside a checkout or peer write root is refused.
 
-In intent mode the person writes the desired result after `/agent-hub:ahub`; the agent chooses a supported command and supplies its arguments to `ahub instructed run`. The daemon confirms the same session's receipt for each operation and admits at most ten operations before the receipt closes. A person verdict requires the item's literal id in the person's instruction; a claim verdict requires both task id and slot. These verdicts are an exception to reversibility and have no undo. The agent must perform only what the person requested. A fresh witness defaults to `intent`; retained `off` and `exact` choices remain in force. Spending, permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns stay closed in intent mode. The generic instructed child and agent-selected intent cannot create or sync a cross-project handoff. For an exact person-typed handoff the origin daemon directly checks the conductor, session, one-use receipt, registered targets and privacy through dispatch (#2252). The target owns work already sent and cannot observe later revocation. Intent free-text commands, file-backed claims and study approval remain closed under their existing privacy and provenance boundaries. The one roadmap form admitted is `roadmap state <id> done` or `dropped` with the milestone id literally in the person's instruction; it is a final verdict with no undo, the milestone history records that it was instructed, and a recovery target must then advertise `roadmap_instructed`. In exact mode the person's own `roadmap import-github --apply` records the same provenance on the milestone it creates and the issue links it adds, under the separate `roadmap_import_instructed` feature that recovery must advertise while such a row is retained.
+In intent mode the person writes the desired result after `/agent-hub:ahub`; the agent chooses a supported command and supplies its arguments to `ahub instructed run`. The daemon confirms the same session's receipt for each operation and admits at most ten operations before the receipt closes. A person verdict requires the item's literal id in the person's instruction; a claim verdict requires both task id and slot. These verdicts are an exception to reversibility and have no undo. The agent must perform only what the person requested. A fresh witness defaults to `intent`; retained `off` and `exact` choices remain in force. Spending, permission, trust, execution paths, irreversible deletion, release and merge, identity, PII tasks and private turns stay closed in intent mode. The generic instructed child (`ahub instructed run`) cannot create or sync a cross-project handoff. On a hub with `handoff_step` the configured conductor runs `ahub task handoff` itself on the person's direct instruction. For an exact person-typed handoff the origin daemon directly checks the conductor, session, one-use receipt, registered targets and privacy through dispatch (#2252). The target owns work already sent and cannot observe later revocation. Intent free-text commands, file-backed claims and study approval remain closed under their existing privacy and provenance boundaries. The one roadmap form admitted is `roadmap state <id> done` or `dropped` with the milestone id literally in the person's instruction; it is a final verdict with no undo, the milestone history records that it was instructed, and a recovery target must then advertise `roadmap_instructed`. In exact mode the person's own `roadmap import-github --apply` records the same provenance on the milestone it creates and the issue links it adds, under the separate `roadmap_import_instructed` feature that recovery must advertise while such a row is retained.
 
 To record your review in a project with a conductor, check `ahub task show 7` for the filed commit. In the conductor's managed Claude session, use intent mode and type `/agent-hub:ahub record approved for task 7 at <full SHA>`, replacing the example ID and SHA. To request changes, use `changes_requested` in place of `approved`. The agent supplies `review 7 approved --head <full SHA>` or the corresponding request for changes. Use a fresh instruction for each verdict.
 
@@ -516,14 +516,18 @@ stays as it was. The request is refused, with the next step, while a run is in f
 once a record that counts exists, or while the hub still retries by itself. `hub_review`
 stays the override (#2124).
 
-A PR's tasks stay in review without another run in two cases (#2693). The notice says which:
+A PR's tasks stay in review without another run in these cases (#2693). The notice says which:
 
 - The implementer of the head is unknown. AREV reviews for the peer that filed the PR head
   as the change, so name the full 40-character commit in `refs.commit` of every
   `hub_task_done`. File the task the notice names. A filing that gave only a branch is filed
   again with this head. Only if that task was already filed
   or reviewed at this full head, push a new commit and file its full SHA. Work that was in review before the upgrade to this
-  rule needs the same.
+  rule is held too: file the same head again if the card does not already hold it in full,
+  otherwise push a new commit. If two peers each filed this head as the change, push a new commit and
+  file it from one task, or give the verdict through `hub_review`.
+- The origin of the task's checkout is not the repository the task names. Correct origin or the
+  task's repository link; the hub checks again on its next pass.
 - The newest record is not independent of that peer, or names no implementer. The notice
   lists the independent hosts that are refused now and why. Use
   `arev host cooldown <host> --until <duration>` or `--clear` to change which host the
@@ -2023,7 +2027,8 @@ requests the normal review using the existing slot and attempt limit. Its status
 is `started`, `running`, `recorded`, `held` (the record is not independent of the
 implementer) or `attempted`. If the task is still in review
 without a hold, `record` takes the current head and base plus `--record <digest>`
-to apply an existing result through the normal verdict checks.
+to apply an existing result through the normal verdict checks. It refuses a record
+whose status is `held`.
 
 For an exact acceptance or stop decision, the person uses the
 [one-use instruction forms](specs/2026-12-17-arev-conductor-contract.md) in the
@@ -2441,7 +2446,7 @@ One configured conductor can carry a piece of work from a milestone to a closed 
    ahub arev 1 show --json
    ```
 
-   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes. If `show` returns a record and the task is still in review without a hold, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event.
+   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes, unless it is not independent of the implementer. If `show` returns a record and the task is still in review without a hold, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event.
 
 6. Settle an accepted finding, then read the gate. The [AREV command contract](specs/2026-12-17-arev-conductor-contract.md) has the `resolve` and `decide` forms.
 
@@ -5548,14 +5553,37 @@ compatibility window uses that date, so an earlier date would end support early.
 | 14 | v0.12.16 | 2026-10-09 | v0.12.16 | 2026-10-09 |
 | 15 | v0.12.17 | 2026-10-09 | v0.12.19 | 2026-10-09 |
 | 16 | v0.12.20 | 2026-10-09 | v0.25.0 | 2026-11-01 |
-| 17 | v0.26.0 | 2026-11-01 | v0.75.0 | 2026-12-30 |
+| 17 | v0.26.0 | 2026-11-01 | v0.76.0 | 2027-01-02 |
 
-Through 2026-12-30, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
+Through 2027-01-02, the default accepted window is 16–17. Protocol 15 or older needs a fresh session.
 
 <!-- BRIDGE_PROTOCOL_RELEASES:END -->
 
 Release N-1 is counted in minor versions, separately from this protocol window
-(#1164, family contract entelecheia/ai-workspace#70). For 0.75.x, N-1 is 0.74.0,
+(#1164, family contract entelecheia/ai-workspace#70). For 0.76.x, N-1 is 0.75.0,
+the latest published patch of 0.75.x. Both declare `@staix/agent-mem`
+`>=0.70.0 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`, and the fixture
+pins agent-mem 0.70.0. Both use protocol 17 with descriptor floor 16 and the same
+board tables. MCP gains one tool, `hub_task_merge`, and the configuration gains one
+key, `pi.continuation_recovery`. 0.75.0 starts with that key but refuses
+configuration reloads and settings writes that validate the configuration files
+while it is present. It does not read `pi-continuations.json`, so a spent Pi
+allowance and an uncertain send are no longer held after a rollback: inspect the
+holds that `ahub status` lists first. Finish or undo every merge prepared with
+`hub_task_merge` before rolling back: 0.75.0 would commit the prepared files with
+one parent, without the merge.
+0.75.0 records no filing fact (#2693) and takes the owner of the task that starts an
+AREV review as the implementer. A head filed while it runs is held after the next upgrade until it is filed
+again with its full commit.
+A handed-off task that still waits for the conductor (#2498) is offered by a 0.75.0
+daemon like any other proposal, so decide those before rolling back.
+A 0.76.0 CLI with a 0.75.0 daemon has two limits. An instructed step or handoff
+follows the 0.75.0 rule, which admits only the project's own conductor session
+(#2702), and **Read evidence** in the Guidance panel asks you to upgrade the hub.
+After a rollback, run `ahub init` with the 0.75.0 CLI to restore its managed block.
+See the [upgrade notes](quickstart.md#upgrading-to-0760).
+
+For 0.75.x, N-1 is 0.74.0,
 the latest published patch of 0.74.x. Both declare `@staix/agent-mem`
 `>=0.70.0 <1.0.0` and `@staix/agent-review` `>=0.37.0 <1.0.0`, and the fixture
 pins agent-mem 0.70.0. Both use protocol 17 with descriptor floor 16 and the same
@@ -9440,7 +9468,7 @@ ahub task handoff --project <root|id> [<class>] <title...> [--path <p>]... [--is
 - `--path` names files in the other project, repository-relative (no absolute path, `~` or `..`). `--task` names your own task this comes from, so a `[pii]` one is refused.
 - The person creates or syncs in a terminal. A configured planner independently uses `hub_task_handoff` to create a proposal. Every agent can read `ahub task handoff --list --json`, `hub_task_handoffs` or `ahub board --handoffs`.
 - On the person's direct instruction under the [managed AGENTS.md rule](../AGENTS.md#agent-hub), the origin project's conductor runs `ahub task handoff --project <destination> <class> <title>` or `ahub task handoff --sync` there. The first command proposes work in the destination. The second refreshes the origin's outgoing handoffs. Neither requires peer takeover. The receiving project's conductor handles any later person step there.
-- An older hub without `handoff_step` still takes the exact form. In intent mode, give the desired result after `/agent-hub:ahub` and the conductor supplies the handoff command. A recent typed `run` stays on the exact route, even after use or Stop. If the last prompt came from an older hook or its order is unclear, use a fresh instruction. Check `ahub task handoff --list` before retrying. In the configured conductor's managed Claude session, the person can type `/agent-hub:ahub run task handoff --project /work/dev/other implement Raise the amem pin`. The matching CLI command is `ahub task handoff --project /work/dev/other implement Raise the amem pin`. Supply `--issue` with the target repository's issue number for a behavior change. The exact form takes space-separated words without shell quoting.
+- On a hub with `handoff_step`, in intent mode, give the desired result after `/agent-hub:ahub` and the conductor supplies the handoff command. An older hub still takes only the exact form. A recent typed `run` stays on the exact route, even after use or Stop. If the last prompt came from an older hook or its order is unclear, use a fresh instruction. Check `ahub task handoff --list` before retrying. In the configured conductor's managed Claude session, the person can type `/agent-hub:ahub run task handoff --project /work/dev/other implement Raise the amem pin`. The matching CLI command is `ahub task handoff --project /work/dev/other implement Raise the amem pin`. Supply `--issue` with the target repository's issue number for a behavior change. The exact form takes space-separated words without shell quoting.
 - To sync in the exact form, use a fresh `/agent-hub:ahub run task handoff --sync` instruction and `ahub task handoff --sync`. A changed destination, revoked role or expired receipt stops further sends. Check the list before retrying an uncertain outcome.
 - Presentation options such as `--json` and `--color=never` can appear at either end of the handoff arguments. The operation, target and all other operands must still match.
 - A missing conductor role at admission leaves the receipt unused. If the audit fails after consumption, use a new instruction after checking the list. A private or missing source task blocks instructed sync. The person can run `ahub task handoff --sync` in the origin terminal without disclosing the source to the agent.
