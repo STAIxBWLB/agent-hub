@@ -21,11 +21,13 @@ interface DaemonHandoffRuntimeScope {
 }
 
 export function createDaemonHandoffRuntime(scope: DaemonHandoffRuntimeScope) {
-  async function handoffStateByKey(target: { id: string; stateDir: string; root: string }, projectRoot: string, key: string | undefined): Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number } | undefined> {
+  async function handoffStateByKey(target: { id: string; stateDir: string; root: string }, projectRoot: string, key: string | undefined, current?: () => void): Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number } | undefined> {
     if (key === undefined) return undefined;
     try {
+      current?.();
       const client = await ControlClient.connect(target.stateDir, { role: "console", projectRoot }, HANDOFF_LOOKUP_CONNECT_MS);
       try {
+        current?.();
         const reply = await client.request({ t: "task_handoff_by_key", projectId: scope.projectId, key }, HANDOFF_LOOKUP_REQUEST_MS);
         return reply.ok === true && reply.found === true && Number.isSafeInteger(reply.task) && typeof reply.state === "string" ? { task: reply.task, state: reply.state, ...(Number.isSafeInteger(reply.pr) ? { pr: reply.pr } : {}), ...(typeof reply.head === "string" ? { head: reply.head } : {}), ...(Number.isSafeInteger(reply.seq) ? { seq: reply.seq } : {}) } : undefined;
       } finally { client.close(); }

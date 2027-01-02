@@ -4,7 +4,7 @@ import { parseReleaseGuardArgv, parseReleasePushUpdates } from "../../cli/sdlc-r
 import { VERSION } from "../../version.ts";
 import type { Task } from "../board.ts";
 import { conductorPeer } from "../conductor.ts";
-import { USER, sanitize } from "../envelope.ts";
+import { CONVERSATION_ROUTE, USER, sanitize } from "../envelope.ts";
 import { DepartureGrantEnded } from "../plan-departure.ts";
 import { hubGitSync } from "../git.ts";
 import { runSdlcCheck } from "../sdlc-check.ts";
@@ -16,6 +16,8 @@ import { loadSdlc, readSpecEdit, sdlcGh } from "../sdlc.ts";
 import type { SdlcGh } from "../sdlc.ts";
 import { readbackAcceptField } from "../spec-readback.ts";
 import { githubOriginRepository } from "../task-repository.ts";
+import { isGitHubRepository } from "../spec-read.ts";
+import { shellQuote } from "../../primitives.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ControlMessage, DaemonScope } from "./scope.ts";
@@ -299,14 +301,23 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
     // #2248: spec and plan-departure acceptance are the person's steps, also run by the one configured conductor on the person's instruction.
     const step = msg.op === "step" && typeof msg.tool === "string" && Object.hasOwn(PERSON_STEP_TOOLS, msg.tool) ? PERSON_STEP_TOOLS[msg.tool] : undefined;
     const personStep = msg.op === "accept" || msg.op === "accept-departure" || msg.op === "step";
-    const stepAsker = c.role === "console" ? USER : personStep && c.role === "tools" && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
+    const stepAsker = c.role === "console" ? USER : personStep && c.role === "tools" && !c.externalOwner && c.peer && conductorPeer(scope.config.roles) === c.peer && !c.toolsOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer) ? c.peer : undefined;
     const stepCurrent = () => {
       if (stepAsker === USER) { if (sock.data !== c || sock.readyState !== WebSocket.OPEN || c.role !== "console") throw new Error("person session changed"); return; }
-      if (!stepAsker || c.peer !== stepAsker || conductorPeer(scope.config.roles) !== stepAsker) throw new Error("conductor session changed");
+      if (!stepAsker || c.externalOwner || c.toolsOwner || c.peer !== stepAsker || scope.turns.get(stepAsker)?.private || conductorPeer(scope.config.roles) !== stepAsker) throw new Error("conductor session changed");
       scope.operationalCurrent(sock)();
     };
     if (!stepAsker) {
       if (!personStep) return void reply({ ok: false, error: "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
+      if (msg.op === "accept") {
+        const fallback = "If unavailable, ask the person to run it in a terminal.";
+        if (c.role === "tools" && c.peer && !c.toolsOwner && !c.externalOwner && conductorPeer(scope.config.roles) === c.peer && (scope.turns.get(c.peer)?.private || scope.contextPii(c.peer)))
+          return void reply({ ok: false, error: CONVERSATION_ROUTE + " Private work is active. Finish it and retry in a public turn. " + fallback });
+        const command = c.role === "tools" && c.peer && !c.toolsOwner && !c.externalOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer)
+          && Number.isSafeInteger(msg.id) && msg.id > 0 && Number.isSafeInteger(msg.issue) && msg.issue > 0 && (msg.repo === undefined || isGitHubRepository(msg.repo))
+          ? `\n\ncd ${shellQuote(scope.opts.cwd)} && ahub sdlc accept ${msg.id} --issue ${msg.issue}${msg.repo ? " --repo " + msg.repo : ""}` : "";
+        return void reply({ ok: false, error: CONVERSATION_ROUTE + " Access is restricted because only the console user or the configured conductor may run this SDLC step. " + fallback + command });
+      }
       const admitted = msg.op !== "step" || step !== undefined;
       return void reply({ ok: false, error: admitted
         ? `only the console user or the configured conductor may run this SDLC step. ${PERSON_STEP_ROUTE} If unavailable, ask the person to run it in a terminal.`

@@ -1282,7 +1282,13 @@ async function runConductorCommand(): Promise<void> {
       // #933: a form that runs in this process is admitted and audited once here (`admit`), after its arguments pass; any other form's own request admits it.
       if(conductorLocalOperation(operation))LOCAL_OPERATION_ARGS[operation]?.();
       try {result=await hub.request({t:"conductor_operational",op:conductorLocalOperation(operation)?"admit":"authorize",command:operation},3000);} catch {fail(unavailable,false,undefined,preview);}
-      if(result.ok!==true)fail(result.authorityRefused===true || result.authorityRefused===false?String(result.error??unavailable):unavailable,result.refusalAudited===true,result.authorityRefused,preview);
+      if (result.ok !== true) {
+        const { shellQuote } = await import("../primitives.ts");
+        // The role check runs before a create request can be screened. Never echo its free text or source task.
+        const next = result.authorityScope === "conductor" && (operation === "task handoff" || operation === "task handoff sync")
+          ? `cd ${shellQuote(cwd)} && ahub task handoff ${operation === "task handoff sync" ? "--sync" : "--list"}` : preview;
+        fail(result.authorityRefused===true || result.authorityRefused===false?String(result.error??unavailable):unavailable,result.refusalAudited===true,result.authorityRefused,next);
+      }
       if(!hub.instanceId)fail(unavailable,false,undefined,preview);
       // Recovery replaces its source instance. Its own per-project proofs fence every later connection.
       if (!conductorPeer || !["restart", "upgrade", "recovery"].includes(cmd)) release=ControlClient.pinInstance(stateDir,hub.instanceId);

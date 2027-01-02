@@ -1,3 +1,4 @@
+import { CONVERSATION_ROUTE } from "./envelope.ts";
 import { parseArevArgs } from "./arev-command.ts";
 import type { SettingDef } from "./settings.ts";
 import type { InstructedTaskOperation } from "./instructed-exact.ts";
@@ -141,6 +142,8 @@ export class OperationalAuthorityError extends Error {
 
 export const OPERATIONAL_PERSON_GUIDANCE="the person runs it in ahub console or a terminal";
 export function operationalRefusal(peer:string,command:string):string {
+  if (command === "task handoff" || command === "task handoff sync")
+    return CONVERSATION_ROUTE + " " + peer + " cannot run ahub " + command + ". This operation requires the explicit conductor role. If unavailable, ask the person to run it in a terminal.";
   return `${peer} cannot run ahub ${command}; ${OPERATIONAL_PERSON_GUIDANCE}; this operation requires the explicit conductor role`;
 }
 /** #2252: only these parsed transcript operations may pass the native own-task classification.

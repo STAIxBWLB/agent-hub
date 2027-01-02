@@ -133,7 +133,7 @@ export interface DaemonScope {
   readonly initJcodeHome: () => Promise<import("../../adapters/definitions/jcode-provision.ts").HomeReason | undefined>;
   readonly activeRouting: () => Routing;
   readonly admit: (env: Envelope, parent?: string) => string | undefined;
-  readonly admitOperational: (sock: Sock, command: string, instructionReceipt?: string) => () => void;
+  readonly admitOperational: (sock: Sock, command: string, instructionReceipt?: string | true) => () => void;
   readonly arevReviewer?: import("../arev-review.ts").ArevReviewer;
   readonly board: Board;
   readonly boundedSafe: (text: string) => boolean;
@@ -177,7 +177,7 @@ export interface DaemonScope {
   readonly handoffCatchUp: (only?: ReadonlySet<string>, wait?: boolean, guard?: () => void) => Promise<void>;
   readonly handoffFailures: Map<string, { cause: string; at: number; }>;
   readonly handoffLog: (target: string, cause: string, line: string) => void;
-  readonly handoffStateByKey: (target: { id: string; stateDir: string; root: string; }, projectRoot: string, key: string | undefined) => Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number; } | undefined>;
+  readonly handoffStateByKey: (target: { id: string; stateDir: string; root: string; }, projectRoot: string, key: string | undefined, current?: () => void) => Promise<{ task: number; state: string; pr?: number; head?: string; seq?: number; } | undefined>;
   readonly holderReasons: (view: Record<string, unknown>) => { reviewerReason?: string | undefined; ownerReason?: string | undefined; plannerReason?: string | undefined; };
   readonly holdPeer: (action: "pause" | "resume", id: string) => Promise<{ ok: boolean; error?: string; state?: PeerState }>;
   readonly holdsPii: (peer: PeerId) => boolean;
@@ -207,7 +207,7 @@ export interface DaemonScope {
   readonly notify: (line: string) => void;
   readonly omni: OmniRoute;
   readonly onCampus: () => Promise<boolean>;
-  readonly operationalContext: AsyncLocalStorage<{ actor: string; current: () => void; } | undefined>;
+  readonly operationalContext: AsyncLocalStorage<{ actor: string; current: () => void; checkLookup?: () => void; } | undefined>;
   readonly operationalCurrent: (sock: Sock, acceptedAfterClose?: boolean, committedRecovery?: boolean) => () => void;
   readonly operationalFailure: (error: unknown, fallback?: string) => Record<string, unknown>;
   readonly operationalLogSubscribers: Map<Sock, () => void>;
