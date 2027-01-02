@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run as runTask } from "../src/cli/commands/task.ts";
+import { InstructionReceipts } from "../src/hub/instruction-receipt.ts";
+import { SCREEN_MAX_BYTES } from "../src/hub/inference.ts";
 import { Board } from "../src/hub/board.ts";
 import { personEnv } from "../src/hub/child-process.ts";
 import { ControlClient } from "../src/hub/control-client.ts";
@@ -153,6 +155,11 @@ for (const refusal of ["planner", "private", "live-test"]) test("#2702 AC4 no bo
   for (const args of [accept(origin), ["--project", origin.id, ...accept(origin)], send(dest), sync]) {
     const reply = await cli(origin, refusal === "live-test" ? ["--live-test", ...args] : args);
     expect(reply.code, reply.out).not.toBe(0);
+    if (refusal === "private" && args.includes("accept")) {
+      expect(reply.err).toContain("public turn");
+      expect(reply.err).not.toContain("private fixture");
+      expect(reply.err).not.toContain("owner/project");
+    }
     if (refusal === "planner") {
       expect(reply.err).toContain("configured conductor");
       expect(reply.err).toContain(route);
@@ -242,3 +249,72 @@ test("#2702 AC4 child, private and external-owner tools cannot enter the handoff
     expect(reply.error).toContain("configured conductor");
   }
 });
+
+test("#2702 handoff_step keeps used, closed and mismatched run instructions exact but accepts the next conversational request", async () => {
+  const root = home(), origin = await project(root, "origin"), dest = await project(root, "dest");
+  const session = crypto.randomUUID(), cwd = origin.cwd, config = process.env.CLAUDE_CONFIG_DIR!;
+  const folder = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(folder, { recursive: true });
+  const transcript = join(folder, session + ".jsonl");
+  const tools = await ControlClient.connect(origin.stateDir, { role: "tools", peer: "claude", projectRoot: cwd });
+  cleanup.push(() => tools.close());
+  // The fixture supplies a synthetic transcript only to prepare a consumed receipt.
+  // The daemon under test has no managed launch or attached session for this caller.
+  const store = new InstructionReceipts(join(origin.stateDir, "hub.db"), async () => ({ session, peer: "claude", home: config, cwd, transcript }));
+  cleanup.push(() => store.close());
+  const submit = async (args: string) => {
+    const promptId = crypto.randomUUID();
+    const hook = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "instruction-hook"], {
+      cwd, env: { ...personEnv(), CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: session, AGENTHUB_PEER_ID: "claude",
+        AGENTHUB_PROJECT_DIR: cwd, AGENTHUB_STATE_DIR: origin.stateDir },
+      stdin: Buffer.from(JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: session, prompt_id: promptId,
+        transcript_path: transcript, cwd, prompt: "/agent-hub:ahub " + args })), stdout: "pipe", stderr: "pipe",
+    });
+    const [out, err, code] = await Promise.all([new Response(hook.stdout).text(), new Response(hook.stderr).text(), hook.exited]);
+    expect(code).toBe(0);
+    expect(out + err).not.toContain(args);
+    const content = "<command-message>agent-hub:ahub</command-message>\n<command-name>/agent-hub:ahub</command-name>\n<command-args>" + args + "</command-args>";
+    writeFileSync(transcript, JSON.stringify({ type: "user", uuid: crypto.randomUUID(), sessionId: session, promptId,
+      version: "2.1.329", timestamp: new Date().toISOString(), cwd, isSidechain: false, origin: { kind: "human" }, message: { role: "user", content } }));
+  };
+  const sendStep = (handoff: string[]) => tools.request({ t: "handoff_step", session, handoff });
+  const create = ["--project", dest.id, "test", "New public work"];
+  await submit("run task handoff --sync");
+  expect((await sendStep(create)).ok).toBe(false);
+  const receipt = await store.forPeer("claude").confirmReceipt(session, Date.now());
+  expect(receipt?.args).toBe("run task handoff --sync");
+  expect(store.consumeExact(receipt!.id, Date.now())).toBe(true);
+  store.finishExact(receipt!.id);
+  expect((await sendStep(["--sync"])).ok).toBe(false);
+  await submit("run task handoff " + create.join(" "));
+  store.stop(session);
+  expect((await sendStep(create)).ok).toBe(false);
+  expect(dest.board.list()).toHaveLength(1);
+  expect(origin.board.handoffOutboundOpen()).toHaveLength(0);
+  const intent = "Send New public work to project " + dest.id;
+  await submit(intent);
+  const accepted = await sendStep(create);
+  expect(accepted.ok, accepted.error).toBe(true);
+  expect(dest.board.list()).toHaveLength(2);
+  expect(origin.board.handoffOutboundOpen()).toHaveLength(1);
+  // Conversational admission does not use the intent grant.
+  expect((await store.forPeer("claude").confirmReceipt(session, Date.now()))?.args).toBe(intent);
+  store.stop(session);
+  expect((await sendStep(["--sync"])).ok).toBe(true);
+}, 60000);
+
+test("#2702 oversized and unavailable screens explain distinct causes without echoing operands", async () => {
+  const root = home(), origin = await project(root, "origin", "claude", { screen: async () => { throw new Error("private screen detail"); } });
+  const dest = await project(root, "dest");
+  const oversized = await cli(origin, [...send(dest), "--detail", "가".repeat(2100)]);
+  expect(oversized.code).not.toBe(0);
+  expect(oversized.err).toContain(String(SCREEN_MAX_BYTES));
+  expect(oversized.err).not.toContain("가가");
+  const unavailable = await cli(origin, send(dest));
+  expect(unavailable.code).not.toBe(0);
+  expect(unavailable.err).toContain("screen is unavailable");
+  expect(unavailable.err).not.toContain("private screen detail");
+  expect(unavailable.err).not.toContain("New public work");
+  expect(origin.board.handoffOutboundOpen()).toHaveLength(0);
+  expect(dest.board.list()).toHaveLength(1);
+}, 30000);
