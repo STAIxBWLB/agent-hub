@@ -507,6 +507,24 @@ test("a change filed with a branch only is asked for the current head, not for a
   expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
 });
 
+test("a head that only hub_sdlc_record names does not block the filing the notice asks for (#2703 AC2)", async () => {
+  const r = await rig();
+  await r.tasks.recordSdlc("codex", CHANGE, { localHead: r.head, localResult: "passed" });
+  await r.file(CHANGE, { branch: "work" }); await r.file(VERIFIER); await r.pass();
+  expect(r.about(UNKNOWN)[0]).toContain(`File task #${CHANGE} again with hub_task_done and the full commit ${r.head} in refs.commit`);
+  await r.file(CHANGE); await r.pass();
+  expect(r.jobs).toEqual(["codex"]);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
+});
+
+test("a change filed with a branch only whose head was already reviewed is asked for a new commit (#2703 AC3)", async () => {
+  const r = await rig();
+  r.step(CHANGE, "done", { state: "in_review", refs: { branch: "work" }, sdlc: { repo: REPO, pr: 7, reviewedHead: r.head } });
+  await r.file(VERIFIER); await r.pass();
+  expect(r.about(UNKNOWN)[0]).toContain(`Push a new commit and file task #${CHANGE}`);
+  await expect(r.tasks.done("codex", CHANGE, "v1", { commit: r.head })).rejects.toThrow("re-file requires a different full head SHA");
+});
+
 test("a change held at this head without a filing fact is still asked for a new commit (#2703 AC3)", async () => {
   const r = await rig();
   r.step(CHANGE, "done", { state: "in_review", refs: { commit: r.head, branch: "work" } });
@@ -556,6 +574,28 @@ test("a run that fails after its dependent record was told reports the kept outp
   finish(); await r.settle(); await r.pass();
   expect(r.about(HELD)).toHaveLength(1);
   expect(r.about("Inspect the failed run at ")).toHaveLength(1);
+  expect(r.jobs).toHaveLength(1);
+});
+
+for (const told of [true, false]) test(`a requested run whose last PR read fails still reports the kept output once, hold told ${told} (#2703 AC5)`, async () => {
+  const r = await rig({ host: "codex" });
+  r.reviewer()["d"].failedRoot = () => reviewScratch(cleanups)("ahub-impl-failed-");
+  const live = r.reviewer()["d"].gh!;
+  for (const id of [CHANGE, VERIFIER]) await r.tasks.done(r.board.get(id)!.owner!, id, "v1", { commit: r.head });
+  r.state.run = async job => {
+    const out = job.argv[job.argv.indexOf("--out") + 1]!;
+    mkdirSync(out, { recursive: true }); writeFileSync(join(out, "transcript.txt"), "x");
+    r.record("codex");
+    if (told) { r.reviewer().request(r.board.get(VERIFIER)!); for (let i = 0; i < 200 && !r.about(HELD).length; i++) await Bun.sleep(10); }
+    r.reviewer()["d"].gh = async () => ({ code: 1, stdout: "" });
+    return { code: 1, stderr: "cleanup failed" };
+  };
+  expect(await r.command({ op: "run", id: CHANGE, head: r.head, base: r.base })).toMatchObject({ status: "started" });
+  await r.settle();
+  r.reviewer()["d"].gh = live;
+  await r.pass(); await r.pass();
+  expect(r.about("Inspect the failed run at ")).toHaveLength(1);
+  expect(r.about(HELD)).toHaveLength(1);
   expect(r.jobs).toHaveLength(1);
 });
 
