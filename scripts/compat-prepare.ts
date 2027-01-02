@@ -8,7 +8,7 @@ import { checkComparisons, publishedReceipt, type SourceComparison } from "./com
 import { autoAdmit, compatBranch, newestControl, MAX_COMPAT_IDS, planCompatPublish, upstreamIdentities, type CompatPullRequest, type CompatPublishPlan, type PublishedReceipt, type PublishCandidate, type PublishManifestEntry } from "./compat-publish.ts";
 import { SOURCES } from "./compat-sources.ts";
 import { parseDiagnostic } from "./compat-receipts/types.ts";
-import { COMPAT_TABLE, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
+import { COMPAT_TABLE, hasVerifiedCompatVersion, patchCompatSource, readCompatVerified } from "./compat-publish-files.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const JSON_CAP = 4 * 1024 * 1024, ASSET_CAP = 64 * 1024 * 1024, MAX_FILES = 64, MAX_PULLS = 64, MAX_DEPTH = 3, TOTAL_MS = 20 * 60_000;
@@ -214,7 +214,7 @@ function reconcileRetry(result: PreparedCompatArtifact, source: string, manifest
   const upstreams = ports.upstreams;
   if (result.rejectedBatch) return;
   const dropped = result.watch.candidates.filter(({ id, version }) =>
-    !manifest[id]!.observe && readCompatVerified(source, id).includes(version));
+    (!manifest[id]!.observe || autoAdmit(id, manifest[id]!)) && hasVerifiedCompatVersion(source, id, version));
   if (!dropped.length) return;
   const ids = new Set(dropped.map(row => row.id));
   result.watch.candidates = result.watch.candidates.filter(row => !ids.has(row.id));

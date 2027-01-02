@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { prepareCompatArtifacts, type CompatBuildContext, type PreparedBundleDescriptor } from "../scripts/compat-prepare.ts";
-import { readCompatVerified } from "../scripts/compat-publish-files.ts";
+import { hasVerifiedCompatVersion, readCompatVerified } from "../scripts/compat-publish-files.ts";
 import { planCompatPublish, type PublishedLeg } from "../scripts/compat-publish.ts";
 
 const roots: string[] = [];
@@ -265,6 +265,23 @@ test("#2466 retry with every candidate merged still prepares a tracker artifact"
   expect(result.artifacts).toEqual([]);
   expect(result.bundles).toEqual([]);
   expect(existsSync(join(f.out, "index.json"))).toBe(true);
+  expect(f.calls).toEqual([]);
+});
+
+for (const referenceOnly of [false, true]) test("#2473 observe retry distinguishes proof from an install reference: referenceOnly=" + referenceOnly, async () => {
+  const f = mergedCandidate(["pi"]);
+  const file = join(f.root, "scripts/compat-receipts/manifest.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.entries.pi.observe = true;
+  manifest.entries.pi.autoAdmit = !referenceOnly;
+  writeFileSync(file, JSON.stringify(manifest));
+  writeFileSync(join(f.root, SOURCE), f.source.replace('gate: "contract"', referenceOnly ? 'referenceOnly: true, gate: "observe"' : 'gate: "observe"'));
+  expect(hasVerifiedCompatVersion(readFileSync(join(f.root, SOURCE), "utf8"), "pi", "1.1.0")).toBe(!referenceOnly);
+  const result = await prepareCompatArtifacts(f.retry, { head: () => head, build: f.build });
+  expect(result.watch.verified).toEqual(referenceOnly ? [] : ["pi"]);
+  expect(result.watch.candidates).toEqual(referenceOnly ? [{ id: "pi", version: "1.1.0" }] : []);
+  expect(result.plan.actions).toMatchObject(referenceOnly ? [{ kind: "update-drift", cause: "policy" }] : []);
+  expect(result.bundles).toEqual([]);
   expect(f.calls).toEqual([]);
 });
 

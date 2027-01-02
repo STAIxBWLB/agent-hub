@@ -814,7 +814,7 @@ var init_compat = __esm(() => {
       gate: "observe",
       probe: ["kimi", "--version"],
       parse: (out) => plain(out.trim()),
-      trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+      trustNote: "Verification covers ACP initialize and session/new with a fixture model and no account. An unknown version is reported and never blocks launch. Capability listing has its own version check.",
       receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md"
     },
     "claude-channel": {

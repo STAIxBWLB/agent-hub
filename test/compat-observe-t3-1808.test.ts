@@ -20,10 +20,10 @@ test("the manifest marks exactly the observe entries of COMPAT, in both directio
   expect(Object.keys(manifest).filter(id => manifest[id]!.observe === true).sort()).toEqual([...WATCHED, "orca-cli"].sort());
 });
 
-test("the new entries are watch-only: observe gate, never auto-admitted, one source, and the id count is 16", () => {
+test("the observe entries never refuse, only Kimi ACP can open a PR, and the id count is 16", () => {
   for (const id of WATCHED) {
     expect(COMPAT[id].gate).toBe("observe");
-    expect(manifest[id]!.autoAdmit).toBe(false);
+    expect(manifest[id]!.autoAdmit, id).toBe(id === "kimi-acp");
     expect(SOURCES[id]).toBeDefined();
     expect(assessVersion(id, "99.0.0", [])).toMatchObject({ ok: true, state: "observed" });
     expect(assessVersion(id, undefined, [])).toMatchObject({ ok: true, state: "observed", version: "unknown" });
@@ -48,6 +48,14 @@ const causeOf = (id: string, legs: { cause: string; status: string }[], extra = 
   const action = planCompatPublish(input(id, legs, extra)).actions[0]!;
   return action.kind === "update-drift" ? action.cause : action.kind;
 };
+
+test("#2473 a passing handshake can propose verification without refusing another version", () => {
+  for (const id of WATCHED) {
+    const result = causeOf(id, [{ status: "pass", cause: "ok" }], { outcome: "pass" });
+    expect(result, id).toBe(id === "kimi-acp" ? "create-pr" : "policy");
+    expect(assessVersion(id, "9.9.9", [])).toMatchObject({ ok: true, state: "observed" });
+  }
+});
 
 test("AC4: a watch-only entry whose leg failed with proof-failed or timeout is contract drift", () => {
   for (const id of WATCHED) {

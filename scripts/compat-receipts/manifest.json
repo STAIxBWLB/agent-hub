@@ -2245,12 +2245,12 @@
         "metadataUrl": "https://github.com/MoonshotAI/kimi-code/releases/tag/%40moonshot-ai/kimi-code%402.3.2",
         "observedAt": "2026-11-30"
       },
-      "autoAdmit": false,
-      "autoAdmitReason": "The acp-handshake producer reuses the Kimi listing producer's isolation and was tested only with fake executables: no real candidate has been measured. This entry is watched only (gate observe): a failed leg adds a contract-drift row and a pass adds a drift row, never a PR, a verified version or a line.",
+      "autoAdmit": true,
+      "autoAdmitReason": "Five scheduled macOS arm64 handshakes passed across 2.11.1 and 2.12.0 (docs/verification/2027-01-02-kimi-acp-stability-2473.md). A passing candidate may join the verification PR for its Kimi release. The observe gate never refuses a launch.",
       "legs": [
         {
           "id": "acp-handshake",
-          "label": "The ACP initialize answer names Kimi Code CLI at the exact version with loadSession true and session/new returns a session id (producer tested only with fake executables, no real candidate measured)",
+          "label": "The ACP initialize answer names Kimi Code CLI at the exact version with loadSession true and session/new returns a session id",
           "category": "macos-runner",
           "runnerOS": [
             "macos"
