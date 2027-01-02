@@ -3059,6 +3059,12 @@ export class Tasks {
     }
   }
 
+  // Keep the proposal in the triage queue. A backlog pull is not a triage decision.
+  private requireHandoffTriage(task: Task): void {
+    if (handoffTriage(task, this.d.roles))
+      throw new PreEffectToolRefusal(`Task #${task.id} is ${TRIAGE_WAIT}. Check ahub task show ${task.id}.`);
+  }
+
   async returnUntouchedToBacklog(by: PeerId, input: { id: number; revision: number; reason: string; fields?: unknown }): Promise<Task> {
     this.backlogWriteAuthority(by);
     if (!Number.isSafeInteger(input.id) || input.id < 1 || !Number.isSafeInteger(input.revision) || input.revision < 0
@@ -3070,6 +3076,7 @@ export class Tasks {
     const validate = () => {
       const task = this.need(input.id, false, true);
       this.backlogWriteAuthority(by, task);
+      this.requireHandoffTriage(task);
       if (!["proposed", "in_progress"].includes(task.state) || (task.planningRevision ?? 0) !== input.revision || taskHasWorkEvidence(task)) throw new PreEffectToolRefusal("work has execution evidence or its planning revision changed");
       if (by !== USER && task.pinned) throw new PreEffectToolRefusal("pinned work requires the person");
       const release = task.release == null ? undefined : this.d.board.release(task.release);
@@ -3116,6 +3123,7 @@ export class Tasks {
     if (!task) throw new PreEffectToolRefusal(`no task #${n}`);
     if (pull && task.draft) throw new PreEffectToolRefusal(`task #${n} is an intake draft; approve it with ahub intake approve ${n} first`);
     if (task.state !== (pull ? "backlog" : "proposed") || task.owner) throw new PreEffectToolRefusal(`task #${n}: ${pull ? "only backlog may be pulled" : "only ownerless proposed work may return to backlog"}`);
+    if (!pull) this.requireHandoffTriage(task);
     if (!pull && taskHasStarted(task)) throw new PreEffectToolRefusal(`task #${n}: started work cannot return to backlog`);
     const pulled = task.history.findLast(entry => entry.event === "backlog pulled" || entry.event === "backlog returned");
     const restoreReservation = !pull && pulled?.planning?.pull && !task.history.slice(task.history.lastIndexOf(pulled) + 1).some(entry => entry.event === "reserved" || entry.planning?.fields.includes("reserved"));
@@ -4608,8 +4616,7 @@ export class Tasks {
 
   private mine(task: Task, by: PeerId, role: "owner" | "reviewer", preEffect = false): void {
     requireLocalTaskPeer(by);
-    if (role === "owner" && by !== USER && handoffTriage(task, this.d.roles))
-      throw new PreEffectToolRefusal(`Task #${task.id} is ${TRIAGE_WAIT}. Check ahub task show ${task.id}.`);
+    if (role === "owner" && by !== USER) this.requireHandoffTriage(task);
     if (by !== USER && task[role] !== by) throw new (preEffect ? PreEffectToolRefusal : Error)(`task #${task.id}: only its ${role} (${task[role] ?? "none"}) or the console user can do that`);
   }
 
@@ -8710,8 +8717,7 @@ export class Tasks {
     queueAssignment?.current();
     const task = this.need(id, role === "owner", preEffect);
     this.checkFlowRevision(task, expectedFlowRevision, preEffect);
-    if (role === "owner" && by !== USER && !conductorManual && handoffTriage(task, this.d.roles))
-      throw new PreEffectToolRefusal(`Task #${task.id} is ${TRIAGE_WAIT}. Check ahub task show ${task.id}.`);
+    if (role === "owner" && by !== USER && !conductorManual) this.requireHandoffTriage(task);
     if (role === "owner" && !instruction) requirePersonOwnerDecision(task, by, { owner: peer, reserved: peer });
     if (role === "reviewer" && peer === AREV_REVIEWER) return this.retryArev(task, by, preEffect, expectedFlowRevision);
     // #1176: routing hands a person-run leg to nobody, so naming an owner would only be a silent no-op plus a stall report. Refused for the conductor and planner (they are agents) and for the person alike: the person clears the mark first.
