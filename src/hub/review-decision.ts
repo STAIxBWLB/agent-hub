@@ -11,7 +11,7 @@ import { resolveReviewRange } from "./review-brief.ts";
 import { activeReviewStop, HOST_REVIEW_CONTROL, reviewHistory, ReviewStopMismatch, type ReviewControl } from "./review-stop.ts";
 import type { SdlcGh } from "./sdlc.ts";
 import { PostEffectFailure, PreEffectToolRefusal } from "./tool-refusal.ts";
-import { githubOriginRepository } from "./task-repository.ts";
+import { reviewRepository } from "./arev-implementer.ts";
 
 /** Both bases use the same provider write. Only a matched transcript may use core 3.2. */
 export function matchedCapable(api = core): boolean {
@@ -73,7 +73,7 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   const repo = task?.sdlc?.repo ?? task?.refs.repo, pr = task?.sdlc?.pr, head = task && filedDecisionHead(task);
   if (!task || !repo || !pr || !head) throw new PreEffectToolRefusal("Use hub_task_list to select an open public task with its filed PR and head.");
   if (!cwd) throw new PreEffectToolRefusal("Review checkout unavailable. Restore the task owner's execution root before retrying hub_review_decide.");
-  if (githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase())
+  if (reviewRepository(cwd) !== repo.toLowerCase())
     throw new PreEffectToolRefusal("The review checkout's origin does not identify the filed repository. Check the local Git remote before retrying hub_review_decide.");
   // Only synchronous read-only calls can prove that the decision has not been written.
   const preflight = <T>(read: () => T): T => {
@@ -99,7 +99,7 @@ export async function reportDecision(board: Board, by: PeerId, input: unknown, r
   const current = () => {
     const row = board.get(id);
     if (!row || root(row) !== cwd || row.updated !== task.updated || row.history.length !== task.history.length
-      || row.created !== task.created || githubOriginRepository(cwd)?.toLowerCase() !== repo.toLowerCase()) throw changed("Task or checkout changed");
+      || row.created !== task.created || reviewRepository(cwd) !== repo.toLowerCase()) throw changed("Task or checkout changed");
   };
   const pins = async () => {
     current();
@@ -213,7 +213,8 @@ export function matchedDecision(board: Board, task: Task, cwd: string, input: Ar
     ? e.record.packet.subject.pr === undefined && e.record.packet.subject.head === head
     : e.record.packet.subject.pr === pr));
   if (last?.type !== "record" || (last.record.packet.subject.head === head ? last.id : null) !== record
-    || record && last.record.reviewer.implementer !== task.owner) throw stale();
+    // #2693: one PR record serves every card at its head, whoever it names. Without a PR it belongs to one owner.
+    || record && pr === "none" && last.record.reviewer.implementer !== task.owner) throw stale();
   // The receipt itself is single-use. A fresh confirmation of the same snapshot after a lost
   // reply recovers its result. AREV also compares the actor and digest of every operand.
   const instruction = sha256Hex(JSON.stringify(["arev", project, task.id, task.created, pr, head, base, revision]));

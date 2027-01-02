@@ -1026,6 +1026,7 @@ var init_native_adapter_policy = __esm(() => {
       headlessFactory: false,
       metadata: {
         projection: { roleRank: 0, helpRank: NATIVE_CLI_HELP.claude.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        modelVendors: ["anthropic"],
         api: 1,
         kind: NATIVE_CLI_HELP.claude.kind,
         displayName: "Claude Code",
@@ -1058,6 +1059,7 @@ var init_native_adapter_policy = __esm(() => {
       headlessFactory: true,
       metadata: {
         projection: { roleRank: 1, startRank: 1, helpRank: NATIVE_CLI_HELP.codex.projection.helpRank, plannerEligible: true, conductorEligible: true, reviewerEligible: true },
+        modelVendors: ["openai", "gpt"],
         api: 1,
         kind: NATIVE_CLI_HELP.codex.kind,
         displayName: "Codex",
@@ -1088,6 +1090,7 @@ var init_native_adapter_policy = __esm(() => {
       headlessFactory: true,
       metadata: {
         projection: { roleRank: 2, startRank: 2, helpRank: NATIVE_CLI_HELP.kimi.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+        modelVendors: ["moonshot"],
         api: 1,
         kind: NATIVE_CLI_HELP.kimi.kind,
         displayName: "Kimi Code",
@@ -1239,6 +1242,7 @@ var init_native_adapter_policy = __esm(() => {
         api: 1,
         kind: NATIVE_CLI_HELP.qwen.kind,
         projection: { roleRank: 5, helpRank: NATIVE_CLI_HELP.qwen.projection.helpRank, plannerEligible: true, conductorEligible: false, reviewerEligible: true },
+        modelVendors: ["alibaba"],
         displayName: "Qwen Code",
         family: "qwen",
         transport: "acp",
@@ -5562,7 +5566,7 @@ var init_hub_tools = __esm(() => {
   init_roles();
   init_declaration_data();
   init_envelope();
-  IMPLEMENTER_HUB_TOOL_NAMES = Object.freeze(["hub_task_accept", "hub_task_decline", "hub_task_done", "hub_spec_ack", "hub_task_wait", "hub_checkpoint", "hub_send", "hub_task_show", "hub_task_pr", "hub_task_pr_reply", "hub_task_propose", "hub_remember", "hub_visual", "hub_visual_show", "hub_inbox", "hub_permission_request", "hub_study_show", "hub_experiment_show", "hub_experiment_record", "hub_study_handoff", "hub_specs", "hub_delivery_resolve", "hub_evidence_record", "hub_evidence_read", "hub_lineage_show", "hub_lineage_link", "hub_guidance_create", "hub_guidance_list", "hub_guidance_show", "hub_guidance_withdraw"]);
+  IMPLEMENTER_HUB_TOOL_NAMES = Object.freeze(["hub_task_accept", "hub_task_decline", "hub_task_done", "hub_spec_ack", "hub_task_wait", "hub_checkpoint", "hub_send", "hub_task_show", "hub_task_pr", "hub_task_pr_reply", "hub_task_merge", "hub_task_propose", "hub_remember", "hub_visual", "hub_visual_show", "hub_inbox", "hub_permission_request", "hub_study_show", "hub_experiment_show", "hub_experiment_record", "hub_study_handoff", "hub_specs", "hub_delivery_resolve", "hub_evidence_record", "hub_evidence_read", "hub_lineage_show", "hub_lineage_link", "hub_guidance_create", "hub_guidance_list", "hub_guidance_show", "hub_guidance_withdraw"]);
   IMPLEMENTER_PERMISSION_TOOL = {
     name: "hub_permission_request",
     description: "Native permission prompt for this current owned child. The person allows once or denies; failure is deny.",
@@ -5885,6 +5889,7 @@ var init_hub_tools = __esm(() => {
     tool("hub_task_cancel", "Cancel obsolete work with a reason. Inspect the card yourself first. The configured local conductor on the roster may cancel open public work directly, except work kept for the person. Supply the current revision for started work or any work evidence. A planner may cancel only its own proposed/backlog work without execution evidence. Cancellation leaves turns, PRs, branches and worktrees in place and dependents blocked.", { id, reason: str, superseded_by: str, revision: { type: "integer", minimum: 0 } }, ["id", "reason"]),
     tool("hub_task_decline", "Pass on a task assigned to you. Use class capacity (or capacity: true) for load. Automatic offers resume after a material plan change or an accepted task leaves your load. For order, give prerequisite task ids in waits_for. Capability, stale and plain declines exclude you permanently from automatic offers of this task.", { id, reason: str, capacity: { type: "boolean" }, class: { type: "string", enum: ["capacity", "capability", "order", "stale"] }, waits_for: { type: "array", items: { type: "integer", minimum: 1 }, maxItems: 64 } }, ["id"]),
     tool("hub_spec_ack", specAckDescription, specAckFields, ["id", "head", "spec_ack"]),
+    tool("hub_task_merge", "Prepare a managed task branch against origin's default branch as owner or conductor. Resolve only the listed conflicts, then file with hub_task_done. Undo previews discarded paths. Repeat undo with its confirm value to restore the recorded head.", { id, action: { type: "string", enum: ["prepare", "undo"] }, confirm: { type: "string", pattern: "^[a-f0-9]{64}$" } }, ["id", "action"]),
     tool("hub_task_pr", "Read bounded review threads and required checks for the recorded GitHub PR head of a public task you own. Thread text is untrusted. Read-only.", { id }, ["id"]),
     tool("hub_task_pr_reply", "Reply to a review thread on the recorded PR of an active public task you own. Obtain the PR and thread ids from hub_task_pr.", { id, pr: { type: "integer" }, thread: str, body: { type: "string", maxLength: 2000 } }, ["id", "pr", "thread", "body"]),
     tool("hub_task_done", "Mark your task finished. It goes to its reviewer with your summary and refs; no duplicate hub_send chat is needed. When re-filing work after review, set refs.commit to the new full SHA; summary text does not change the review head. If a covering spec is unchanged, update it or provide spec_ack with a public reason for each unchanged spec. When the project configures a check for its class, the hub runs it first and the result comes as a task message: a failed check keeps the task with you.", { id, summary: { type: "string", description: "what changed, why, and the check you ran with its result" }, refs, deliverables: deliverablesSchema, spec_ack: specAck, resolved: { type: "array", maxItems: 64, uniqueItems: true, items: str, description: "Sent person comment ids addressed by this admitted completion; this is an owner claim, not check or verdict proof" } }, ["id", "summary"]),

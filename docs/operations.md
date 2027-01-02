@@ -513,8 +513,21 @@ failure reason. After fixing the cause, run `ahub task assign <id> arev --role r
 (the conductor: `hub_task_assign` with peer `arev` and role `reviewer`) to start exactly
 one more run for that head. The task history records it as `arev retry`, and the reviewer
 stays as it was. The request is refused, with the next step, while a run is in flight,
-once a record exists, or while the hub still retries by itself. `hub_review` stays the
-override (#2124).
+once a record that counts exists, or while the hub still retries by itself. `hub_review`
+stays the override (#2124).
+
+A PR's tasks stay in review without another run in two cases (#2693). The notice says which:
+
+- The implementer of the head is unknown. AREV reviews for the peer that filed the PR head
+  as the change, so name the full 40-character commit in `refs.commit` of every
+  `hub_task_done`. File the task the notice names. If that task is already in review at
+  this head, push a new commit and file its full SHA. Work that was in review before the upgrade to this
+  rule needs the same.
+- The newest record is not independent of that peer, or names no implementer. The notice
+  lists the independent hosts that are refused now and why. Use
+  `arev host cooldown <host> --until <duration>` or `--clear` to change which host the
+  rotation picks, then run `ahub task assign <id> arev --role reviewer` for exactly one
+  more run.
 
 For a task with a PR, AREV reviews from the base commit the PR records on GitHub, which can
 be older than `origin/main`. If the hub cannot read that base, or the commit is not in the
@@ -1674,7 +1687,7 @@ routing, a reservation, `ahub task assign` and `hub_task_accept` all refuse it b
   authorized override verdict. The owner reads the PR's review threads and
   required checks at the recorded head with
   `hub_task_pr {id}` and replies to one thread with `hub_task_pr_reply {id, pr, thread, body}`; both run on the host,
-  thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote` and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
+  thread text comes back marked untrusted, and a private turn or PII task is refused (#2002). Only the network calls (that probe, the default-branch `ls-remote`, the explicit merge fetch and the push) keep the person's credential helper, so an HTTPS remote authenticates; every other git call clears it, and a repository config naming `credential.*`, `core.askpass`, `url.*.insteadof`, `url.*.pushinsteadof`, `remote.*.pushurl` or `remote.*.uploadpack` refuses the worktree (#2039, #1427). The two probes
   are bounded at 20 s rather than the push's 90 s, so a slow remote costs a probe. A branch that moved is accepted only when `git patch-id --stable` gives the recorded commit and the new tip the same patch, each against its own parent, and the new tip's parent is an ancestor of origin's default branch — the rebase onto that branch that resolved a conflict outside the change, so nothing was inserted below the tip — and the new tip is recorded then; any other move is refused naming both checks, and the hub never force-pushes. A failed git step
   leaves one log line naming the peer and the task, the step, its exit status and a category chosen for that step (#1427); git's own output
   never reaches a refusal or `hub.log`.
@@ -1686,6 +1699,19 @@ Such work is never offered to a hub-sandboxed peer on a project where the hub ca
 `ahub route explain` says `no worktree` and the cause; `test`, `summarize`, `triage`, `review` and `plan` get none,
 and neither does a PII task. The other flags are a person's or a planner's statement about the work, so an unflagged
 task can still reach a peer that cannot meet them.
+
+**Resolving a conflict on a managed branch (#2698)**
+
+1. Read the conflict notice. If it reports a pending push, retry `hub_task_done` first. Save any uncommitted work before preparing.
+2. The owner or conductor calls `hub_task_merge` with the task's `id` and `action: "prepare"`. The hub checks origin, fetches its default branch and writes the merge into the managed worktree. It returns the exact conflicted paths, including any renamed files. Leave HEAD and the index alone.
+3. Edit only those files. Remove the markers, then call `hub_task_done` as owner. For a clean merge, file directly. The hub commits with the recorded head first and the fetched commit second. A restart preserves both parents. If a push fails, repeat `hub_task_done`. Put any edits to other files in a later commit.
+4. To abandon the preparation, call `hub_task_merge` with the same `id` and `action: "undo"`. Inspect `discard`, then repeat with the returned `confirm` value to restore the recorded head. Undo preserves unrelated files. A change to the previewed snapshot requires another preview.
+
+Preparation stops if the default branch changes or removes an existing tracked symlink or if the incoming merge exceeds 512 paths. Leave the link and the managed branch intact. Ask the person or conductor to arrange a new task from the current default branch and carry over the task edits. Splitting the owner's edits cannot reduce the incoming path count.
+
+Pi records a refusal before checkout and shows the reason and next step. After correcting the cause, use a new call ID. Repeating the same call returns the recorded refusal. If Pi reports an uncertain outcome, stop and have the person inspect the managed worktree and the receipt before taking any further action.
+
+If you edit or delete an automatically merged file, save your changes elsewhere. Filing and undo both require that file to match the prepared tree exactly. Ask the person to run the `git restore` command in the refusal from the managed worktree, quoting each affected path separately after `--`. Use the tree ID from the refusal. The branch head still holds the pre-merge content. Move any new files aside before retrying.
 
 Network is off unless `local.bash_network` says otherwise. With `true` it goes
 only through the hub's egress proxy on a loopback port (0.11): commands get
@@ -1993,7 +2019,8 @@ missing or open gate. Read `held` separately for a review stop.
 
 On an unheld `in_review` task, `ahub arev <id> run --head <sha> --base <sha>`
 requests the normal review using the existing slot and attempt limit. Its status
-is `started`, `running`, `recorded` or `attempted`. If the task is still in review
+is `started`, `running`, `recorded`, `held` (the record is not independent of the
+implementer) or `attempted`. If the task is still in review
 without a hold, `record` takes the current head and base plus `--record <digest>`
 to apply an existing result through the normal verdict checks.
 

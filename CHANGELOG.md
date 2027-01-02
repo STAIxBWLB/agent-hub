@@ -3,7 +3,9 @@
 Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the previous repository, archived on 2026-09-30 when this repository's history was rewritten; the one exception is the open smoke-check issue, formerly #12, which moved here as #1. Numbers in newer entries refer to this repository. In newer entries and the docs, `#N` is only an issue or pull request of this repository; a hub board task is written `task N`, without `#` (#879).
 
 ## Unreleased
-- When alean skips deeply nested files, the hub keeps the reported PR symbols and call relationships as partial evidence. A missing symbol still counts as unknown (Refs #2652).
+- On a managed task branch, the owner or conductor can now prepare a merge with `hub_task_merge`. The owner edits only the listed conflicts and files with `hub_task_done`. Undo previews the files it would discard (Refs #2698).
+- AREV reviews a PR head for the peer that filed it as the change, whichever of the PR's tasks starts the run, and the tasks share one run (Refs #2693). When no single filing names that peer, or the newest record is not independent of it or names no implementer, the tasks stay in review, no run starts by itself and one notice names the next step. `ahub task assign <id> arev --role reviewer` then starts exactly one more run. Name the full commit in every `hub_task_done`: a PR head filed before this release, or without its full commit, is held until a new head is filed.
+- An accepted completion of a card with a linked PR now records who filed which full head, and whether it was a change or only evidence about one (Refs #2693). Planning again, a new owner, another PR or a later refused completion leaves that record unchanged. The PR is the one the card carries when the completion is accepted. A completion that does not name its full commit gets no record, so name the commit in every filing.
 - The read-only event export can say whether a spec was fresh, stale, unverified, on another history or undecided when a task notice first named it. Public `spec_read` rows gain the optional `specsFreshness` list of hashed ids and states, measured in the background so no proposal or acceptance waits. Older collectors and pushing clients refuse the field, so update agent-server and the `asrv` CLI on every machine that pushes to 0.7.8 or later before installing this release (Refs #2674).
 - A read-only projection joins, for one acceptance criterion, its covering rule or gap, the symbol structure, the executed verifier result and the review evidence as separate fields, and marks a result for another candidate stale (Refs #2504). No command or screen uses it yet.
 - A check receipt now reports what happened to it (ran, deferred, mismatch before launch, lost, cancelled, timed out, contradictory, late) apart from whether it counts as evidence, and a native remote receipt reads as identity incomplete (Refs #2505). A deferral (exit 75) costs no attempt and exit 78 stays a command result.
@@ -18,6 +20,8 @@ Issue and pull request numbers in the entries for 0.7.7 and earlier refer to the
 - Choose **Read evidence** in the Guidance panel to see which task criteria still lack a current execution pass. The view shows review and execution results separately and hides private details (Refs #2509).
 
 - The daemon log names two more sources of loop delay, `background:spec-check` and `background:lease-renewal`. A synthetic replay shows that each time a person or peer opens the roadmap, edits it or reads its unplaced list, a full spec check runs on the daemon's loop. Renewing eight leases in a fresh memory store takes about 45 ms at most (Refs #2287).
+
+- When alean skips deeply nested files, the hub keeps the reported PR symbols and call relationships as partial evidence. A missing symbol still counts as unknown (Refs #2652).
 
 ## 0.75.0
 

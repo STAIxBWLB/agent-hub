@@ -54,6 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
+import { filingFact } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -1164,7 +1165,7 @@ export class Tasks {
             recorded.push({ task: task.id, finding });
             if (finding.step === 1) {
               const root = this.d.executionRoot ? task.owner && this.d.executionRoot(task.owner) : this.d.cwd;
-              this.releaseNotice(root && carriedReviewCurrent(root, task, carried)
+              this.releaseNotice(root && carriedReviewCurrent(root, task, carried, (...at) => this.d.board.changeFilers(...at))
                 ? `Task #${task.id} needs your judgment. Earlier PR findings ${carried.ids.join(", ")} remain open at ${carried.head.slice(0, 12)}. Resolve each with evidence. The hub rechecks the existing record on its next review pass.`
                 : `Task #${task.id} is still in review. Check ahub sdlc status ${task.id} for current blockers.`);
             }
@@ -6080,7 +6081,7 @@ export class Tasks {
     if (config.githubReview !== "arev" || !evidence?.reviewAbsent || !receipt?.repo || !receipt.pr
       || receipt.reviewedHead !== evidence.head || this.isPii(task) || !task.owner) return false;
     const root = this.d.executionRoot ? this.d.executionRoot(task.owner) : this.d.cwd;
-    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
+    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead, this.d.board.changeFilers(receipt.repo, receipt.pr, evidence.head));
   }
 
   private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {
@@ -6546,6 +6547,33 @@ export class Tasks {
     return { pr, reply };
   }
 
+  /** Only the hub chooses the worktree and both parents. Recheck the calling session and owner across Git awaits. */
+  async worktreeMerge(by: PeerId, input: Record<string, unknown>, fence?: () => string | undefined): Promise<string> {
+    const { action, confirm } = input;
+    if (Object.keys(input).some(k => !["id", "action", "confirm"].includes(k)) || !Number.isSafeInteger(input.id)
+      || action !== "prepare" && action !== "undo" || confirm !== undefined && (action !== "undo" || typeof confirm !== "string" || !/^[a-f0-9]{64}$/.test(confirm)))
+      throw new PreEffectToolRefusal("hub_task_merge needs a task id and action prepare or undo. Only undo takes its preview confirmation");
+    const task = this.need(input.id, false, true), peer = task.owner, port = this.d.taskWorktree;
+    const check = this.requestCheck(by, fence), revision = task.history.length;
+    const current = () => {
+      try {
+        check();
+        const row = this.d.board.get(task.id);
+        return !!peer && (by === peer || by === conductorPeer(this.d.roles)) && !!row && row.owner === peer && row.created === task.created
+          && row.history.length === revision && row.state === task.state && ["in_progress", "changes_requested", "in_review", "approved"].includes(row.state)
+          && !row.signals.includes("pii") && !this.isPii(row) && !this.d.privateTurn?.(by) && !this.observerExcluded(by)
+          && !this.d.sweepHeld?.() && !this.d.bus.isRecoveryHeld && !this.d.bus.storageError && !this.isChecking(row.id)
+          && row.sdlc?.merge?.state !== "merged" && !!row.sdlc?.pr && !!port?.applies(peer) && !!port.describe(peer, task.id);
+      } catch { return false; }
+    };
+    if (!port?.merge || !peer || !current()) throw new PreEffectToolRefusal("hub_task_merge requires the owner or conductor and a current public managed task with a PR. Read hub_task_show");
+    const result = await port.merge({ peer, task: task.id, action, confirm, current });
+    const Refusal = !result.ok && result.preEffect ? PreEffectToolRefusal : Error;
+    if (!current()) throw new Refusal("task changed during hub_task_merge. Inspect the managed worktree before retrying");
+    if (!result.ok) throw new Refusal(result.reason);
+    return JSON.stringify(result);
+  }
+
   /** Commit the managed owner worktree for a check and bind its exact head through the board. */
   async worktreeForCheck(by: PeerId, id: number, current: () => boolean): Promise<Task | undefined> {
     const port = this.d.taskWorktree;
@@ -6553,7 +6581,7 @@ export class Tasks {
     const task = this.need(id, false, true);
     this.mine(task, by, "owner", true);
     if (task.state !== "in_progress" || this.isPii(task) || !current()) throw new PreEffectToolRefusal("check unavailable");
-    const result = await port.commitAndPush({ peer: by, task: id, title: task.title, current });
+    const result = await port.commitAndPush({ peer: by, task: id, title: task.title, current, forCheck: true });
     // A commit or push can have landed even when the request loses authority during an await.
     if (!result.ok) {
       const reason = `managed worktree check: ${result.reason.replaceAll("hub_task_done", "hub_check_start")}`;
@@ -6985,7 +7013,7 @@ export class Tasks {
     const seen = { events: pending.history.length, owner: pending.owner };
     this.pendingChecks++;
     this.checkQueue = this.checkQueue
-      .then(() => this.finishChecked(pending.id, by, summary, command, seen, withheld, specInspection, resolvedReviewComments, reviewObserverTurn, observerExcluded))
+      .then(() => this.finishChecked(pending.id, by, summary, command, seen, withheld, specInspection, resolvedReviewComments, reviewObserverTurn, observerExcluded, submittedCommit))
       .catch((e: Error) => {
         this.releaseNotice(`task #${pending.id}: its check result could not be recorded: ${e.message}`);
         this.releaseNotice(`task #${pending.id}: its owner retry notice could not be published`, () => {
@@ -7097,7 +7125,7 @@ export class Tasks {
     return { ...(key ? { checkKey: key } : {}), ...(match ? { missingKeys: Number(match[2]) } : {}) };
   }
 
-  private async finishChecked(id: number, by: PeerId, summary: string | undefined, command: string, seen: { events: number; owner: PeerId | null }, withheld: boolean, specInspection: PreparedSpecInspection, resolvedReviewComments?: string[], reviewObserverExcluded = false, evidenceObserverExcluded = false): Promise<void> {
+  private async finishChecked(id: number, by: PeerId, summary: string | undefined, command: string, seen: { events: number; owner: PeerId | null }, withheld: boolean, specInspection: PreparedSpecInspection, resolvedReviewComments?: string[], reviewObserverExcluded = false, evidenceObserverExcluded = false, filedCommit?: string): Promise<void> {
     const result = await this.d.runCheck!(command).catch((e: Error) => ({ code: null, timedOut: false, interrupted: false, tail: e.message }));
     const checkOwner = this.checking.get(id);
     this.checking.delete(id);
@@ -7126,7 +7154,7 @@ export class Tasks {
       this.d.board.update(id, HUB, "check passed", {}, `${outcome}\n${result.tail}`.trim(), { ...this.checkProvenance(task, result.tail), ...(withheld ? { withheld: true } : {}) });
       if (refileForSpecs) { this.requestSpecRefile(task); return; }
       // The output goes to the reviewer with the done note, not into shared memory: nobody screened it.
-      await this.complete(this.d.board.get(id)!, by, `${summary ?? ""}\nCheck: ${outcome}`.trim(), undefined, result.tail, withheld, undefined, undefined, undefined, undefined, undefined, undefined, specInspection, true, resolvedReviewComments, reviewObserverExcluded);
+      await this.complete(this.d.board.get(id)!, by, `${summary ?? ""}\nCheck: ${outcome}`.trim(), undefined, result.tail, withheld, undefined, undefined, undefined, undefined, undefined, undefined, specInspection, true, resolvedReviewComments, reviewObserverExcluded, filedCommit);
       return;
     }
     this.d.board.update(id, HUB, "check failed", {}, `${outcome}\n${result.tail}`.trim(), { ...this.checkProvenance(task, result.tail), ...(withheld ? { withheld: true } : {}) });
@@ -7137,8 +7165,8 @@ export class Tasks {
     this.tell(task, `Task #${id}: its check failed.\n$ ${outcome}${!evidenceObserverExcluded && result.tail ? `\n${result.tail}` : ""}\nFix it and call hub_task_done again.`, pii, "owner", this.reviewObserverTurn(by, id));
   }
 
-  /** `gated`: the transition `done()` already gated with no await since, so it is not read back twice (#382). */
-  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false): Promise<Task> {
+  /** `gated`: the transition `done()` already gated with no await since, so it is not read back twice (#382). `filedCommit`: the commit a checked filing named, which has no `refs` here. */
+  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filedCommit?: string): Promise<Task> {
     requestCheck();
     if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     // A check's completion carries the records its `done (checking)` bound: the same bytes the owner delivered, not a later read.
@@ -7190,7 +7218,8 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
+    const filing = this.isPii(task) ? undefined : filingFact(task, by, submittedCommit ?? filedCommit); // #2693: from the link this write stores
+    const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(filing ? { filing } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
     // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.
     if (next.state === "approved") {
@@ -7618,7 +7647,13 @@ export class Tasks {
     const recipients = headNotice ? [task.owner, conductor]
       : watch.phase === "approved" ? [task.reviewer, conductor] : watch.phase === "draft" ? [task.owner] : [task.owner, task.reviewer];
     const safeChecks = snapshot?.failedChecks?.filter(name => /^[a-z0-9 _().:/-]+$/i.test(name) && this.publicMetadataText(name));
-    const details = outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
+    const managed = outcome === "conflicting" && task.owner && this.d.taskWorktree?.applies(task.owner) && this.d.taskWorktree.describe(task.owner, task.id);
+    const recorded = managed && task.owner ? this.d.taskWorktree?.recordedHead?.(task.owner, task.id) : undefined;
+    const details = managed ? `PR #${watch.pr} conflicts with origin's default branch. GitHub runs no CI on it. ` + (
+      !recorded ? "Inspect the managed worktree record before continuing."
+      : recorded !== watch.head ? `The managed worktree head is ${recorded.slice(0, 12)}. Retry the pending push with hub_task_done before preparing a merge.`
+      : `The owner or conductor can call hub_task_merge {id: ${task.id}, action: "prepare"} at ${recorded.slice(0, 12)}. Resolve the listed files and call hub_task_done.`)
+      : outcome === "conflicting" ? `PR #${watch.pr} conflicts with main; GitHub runs no CI on it; rebase onto main and push once.`
       : outcome === "missing-run" ? `PR #${watch.pr} has no observed CI run for this head; check Actions and trigger CI for the current head.`
       : watch.phase === "approved" && outcome === "passed" ? `PR #${watch.pr} is merge ready; required checks passed and no review thread is unresolved.`
       : outcome === "failed" ? `PR #${watch.pr} failed ${safeChecks?.length ? safeChecks.join(", ") : "a required check"}.` : "";

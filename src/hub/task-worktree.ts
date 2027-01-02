@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { manageMerge, resolutionRefusal, validMerge, type PreparedMerge, type WorktreeMergeInput, type WorktreeMergeResult } from "./task-worktree-merge.ts";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,11 +39,12 @@ export function attemptTarget(root: string, peer: PeerId, task: number, attempt:
   return { path: taskWorktreePath(root, peer, task) + suffix, branch: taskWorktreeBranch(peer, task) + suffix };
 }
 
-interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: string; base: string; /** The hub's own last commit on the branch, once it made one. */ head?: string }
+interface TaskWorktreeEntry { peer: string; task: number; path: string; branch: string; base: string; /** The hub's own last commit on the branch, once it made one. */ head?: string; merge?: PreparedMerge }
 type TaskWorktreeAvailability = { ok: true } | { ok: false; reason: string; next: string };
 type TaskWorktreeResult = { ok: true; path: string; branch: string; base: string; created: boolean } | { ok: false; reason: string };
 // used-by: test/task-worktree-moved-branch-2002.test.ts
 export type TaskWorktreeCommit = { ok: true; commit: string; branch: string; pushed: boolean; note?: string } | { ok: false; reason: string; commit?: string; uncertain?: true };
+interface CommitInput { peer: PeerId; task: number; title: string; current?: () => boolean; forCheck?: boolean }
 interface TaskWorktreeRemoval { removed: boolean; branchDeleted: boolean; kept?: string }
 
 export interface TaskWorktreePort {
@@ -51,12 +53,14 @@ export interface TaskWorktreePort {
   available(): TaskWorktreeAvailability;
   create(input: { peer: PeerId; task: number }): TaskWorktreeResult;
   describe(peer: PeerId, task: number): Pick<TaskWorktreeEntry, "path" | "branch" | "base"> | undefined;
+  merge?(input: WorktreeMergeInput): Promise<WorktreeMergeResult>;
+  recordedHead?(peer: PeerId, task: number): string | undefined;
   /** Escalation needs to distinguish an empty registration from an unreadable registry. */
   registration?(task: number): "held" | "absent" | "unknown";
   prepareDependencies?(input: { peer: PeerId; task: number; current: () => boolean }): Promise<void>;
   preparesDependencies?(peer: PeerId): boolean;
   dependencyState?(peer: PeerId, task: number): DependencyPreparation | undefined;
-  commitAndPush(input: { peer: PeerId; task: number; title: string; current?: () => boolean }): Promise<TaskWorktreeCommit>;
+  commitAndPush(input: CommitInput): Promise<TaskWorktreeCommit>;
   remove(input: { peer: PeerId; task: number }): TaskWorktreeRemoval;
 }
 
@@ -172,8 +176,15 @@ export class TaskWorktrees implements TaskWorktreePort {
 
   /** `extra` is merged after the isolation, which strips GIT_INDEX_FILE: only the hub's own private index passes through it. */
   private git(args: string[], cwd = this.root, timeout = GIT_TIMEOUT_MS, extra: Record<string, string> = {}): Run {
-    const run = hubGitSync(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args], { encoding: "utf8", timeout, maxBuffer: 8 * 1024 * 1024, env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra } });
-    return { status: run.error ? null : run.status, stdout: String(run.stdout ?? ""), stderr: String(run.stderr ?? "") };
+    const run = hubGitSync(["-C", cwd, "-c", "gc.auto=0", "-c", "maintenance.auto=false", ...args], { encoding: "buffer", timeout, maxBuffer: 8 * 1024 * 1024, env: { ...hubGitEnv(childEnv(), { repositoryIsolation: true }), ...extra } });
+    // Path records must round-trip byte-for-byte. A replacement character could alias another filename.
+    const status = run.error ? null : run.status;
+    let stdout = "";
+    if (status === 0 || status === 1 && args.includes("merge-tree")) {
+      try { stdout = new TextDecoder("utf-8", { fatal: args.includes("-z"), ignoreBOM: true }).decode(run.stdout); }
+      catch { return { status: null, stdout: "", stderr: "" }; }
+    }
+    return { status, stdout, stderr: String(run.stderr ?? "") };
   }
   private gitAsync(args: string[], cwd: string, timeoutMs: number, extra: Record<string, string> = {}, credentials = false, input?: string): Promise<Run> {
     return new Promise(resolve => {
@@ -202,7 +213,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     }
     try {
       const parsed = JSON.parse(text) as Record<string, TaskWorktreeEntry>;
-      for (const entry of Object.values(parsed)) if (!PEER.test(entry.peer) || !Number.isSafeInteger(entry.task) || !SHA.test(entry.base) || (entry.head !== undefined && !SHA.test(entry.head))) throw new Error("bad record");
+      for (const entry of Object.values(parsed)) if (!PEER.test(entry.peer) || !Number.isSafeInteger(entry.task) || !SHA.test(entry.base) || (entry.head !== undefined && !SHA.test(entry.head)) || (entry.merge !== undefined && !validMerge(entry.merge, entry.head, MAX_PATHS))) throw new Error("bad record");
       return parsed;
     } catch { throw new Error("the task worktree record file is malformed; the person can delete it after checking .worktrees"); }
   }
@@ -236,6 +247,7 @@ export class TaskWorktrees implements TaskWorktreePort {
   private configProblem(cwd: string): string | undefined {
     const scopes: string[][] = [["--local"]];
     const extension = this.git(["config", "--local", "--type=bool", "--get", "extensions.worktreeConfig"], cwd);
+    if (extension.status !== 0 && extension.status !== 1) return "the repository configuration could not be read";
     if (extension.status === 0 && extension.stdout.trim() === "true") scopes.push(["--worktree"]);
     for (const scope of scopes) {
       const found = this.git(["config", ...scope, "--get-regexp", CONFIG_REFUSED], cwd);
@@ -386,14 +398,97 @@ export class TaskWorktrees implements TaskWorktreePort {
     return { ok: true, path, branch, base, created: true };
   }
 
+  recordedHead(peer: PeerId, task: number): string | undefined {
+    try { return this.readRecords()[this.key(peer, task)]?.head; } catch { return undefined; }
+  }
+
+  private originUrls(path: string): string[] | undefined {
+    const urls: string[] = [];
+    for (const flags of [[], ["--push"]]) {
+      const answer = this.git(["remote", "get-url", ...flags, "--all", "origin"], path);
+      if (answer.status !== 0) return;
+      const lines = answer.stdout.replace(/\n$/, "").split("\n");
+      if (lines.some(url => !url.trim())) return;
+      urls.push(...lines);
+    }
+    return urls;
+  }
+
+  merge(input: WorktreeMergeInput): Promise<WorktreeMergeResult> {
+    const next = this.chain.then(() => this.mergeWorktree(input));
+    this.chain = next.catch(() => undefined);
+    return next.catch(() => ({ ok: false, reason: "the managed merge state could not be read or written. Inspect the worktree before retrying" }));
+  }
+
+  private async mergeWorktree(input: WorktreeMergeInput): Promise<WorktreeMergeResult> {
+    const { peer, task } = input, key = this.key(peer, task);
+    const entry = this.readRecords()[key];
+    const fail = (reason: string): WorktreeMergeResult => ({ ok: false, reason, preEffect: true });
+    if (!entry?.head || entry.peer !== peer || entry.task !== task || !input.current())
+      return fail("the managed task has no current recorded head. Read hub_task_show and finish any pending push");
+    const { path, branch, head } = entry;
+    const current = () => {
+      if (!input.current() || path !== taskWorktreePath(this.root, peer, task) || branch !== taskWorktreeBranch(peer, task)
+        || realPath(path) !== path || this.tip(branch) !== head || this.recordedHead(peer, task) !== head) return false;
+      const symbolic = this.git(["symbolic-ref", "-q", "HEAD"], path);
+      const listed = this.git(["worktree", "list", "--porcelain", "-z"]);
+      return symbolic.status === 0 && symbolic.stdout.trim() === "refs/heads/" + branch && listed.status === 0
+        && listed.stdout.split("\0\0").some(block => {
+          const fields = block.split("\0");
+          return fields.includes("worktree " + path) && fields.includes("branch refs/heads/" + branch)
+            && !fields.some(field => field.startsWith("prunable"));
+        });
+    };
+    if (!current()) return fail("the managed branch or task changed. Read hub_task_show before retrying");
+    // The configuration diagnostic may contain a local helper value. Never copy it to a Pi receipt.
+    if (this.configProblem(path)) return fail("cannot verify the repository configuration for a managed merge. Ask the person to check the local Git configuration");
+    // The worktree index is not a source of content. Even an index-only edit must veto preparation.
+    if (input.action === "prepare" && !entry.merge && this.git(["diff-index", "--quiet", "--cached", "--no-ext-diff", "--no-textconv", head, "--"], path).status !== 0)
+      return fail("the worktree has staged changes or an unreadable index. Save the work and retry");
+    // A merge must never invoke a repository-selected driver, including one inherited from the checkout.
+    if (this.git(["config", "--get-regexp", "^merge\\..*\\.driver$"], path).status !== 1)
+      return fail("cannot rule out a custom merge driver. Check Git configuration before preparing the merge");
+    let checked: string[] | undefined;
+    const sameOrigin = () => {
+      const now = this.originUrls(path);
+      return !!now && now.length === checked?.length && now.every((url, i) => url === checked?.[i]) && this.o.pushAllowed?.(now) === true;
+    };
+    const fetch = async () => {
+      const urls = this.originUrls(path);
+      if (!urls || this.o.pushAllowed?.(urls) !== true || await this.remoteHead(path, branch, input) !== head || !current()) return;
+      checked = urls;
+      if (!sameOrigin()) return;
+      const probe = await this.gitAsync(["ls-remote", "--symref", "origin", "HEAD"], path, this.probeBound(), {}, true);
+      if (probe.status !== 0 || !current() || !sameOrigin()) return;
+      const target = /^ref: (refs\/heads\/\S+)\tHEAD\n([a-f0-9]{40})\tHEAD\n?$/.exec(probe.stdout);
+      if (!target) return;
+      const fetched = await this.gitAsync(["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin", target[2]!], path, PUSH_TIMEOUT_MS, {}, true);
+      if (fetched.status !== 0 || !current() || !sameOrigin()) return;
+      return target[2];
+    };
+    const index = join(dirname(this.o.stateFile), "task-merge-" + randomUUID()), own = { GIT_INDEX_FILE: index };
+    try {
+      const result = await manageMerge(input, { path, head, merge: entry.merge, current: () => current() && (!checked || sameOrigin()), fetch,
+        git: args => this.git(args, path, GIT_TIMEOUT_MS, own),
+        add: () => this.gitAsync(["add", "-A", "--", "."], path, GIT_TIMEOUT_MS, own),
+        save: merge => this.mutate(records => { records[key] = { ...entry, merge }; }),
+        limit: MAX_PATHS, deny: this.o.deny(), protect: this.o.protectInstructions() });
+      // Undo restores content via a private index. Refresh only the worktree's
+      // stat cache so an immediate decline sees clean files without git status.
+      if (input.action === "undo" && input.confirm && result.ok && this.git(["update-index", "-q", "--refresh"], path).status !== 0)
+        return { ok: false, reason: "undo restored the files but could not refresh the worktree index. Inspect the worktree before declining" };
+      return result;
+    } finally { rmSync(index, { force: true }); }
+  }
+
   /** One hub commit at a time per worktree: a repeated or parallel check or `hub_task_done` queues behind the first. */
-  commitAndPush(input: { peer: PeerId; task: number; title: string; current?: () => boolean }): Promise<TaskWorktreeCommit> {
+  commitAndPush(input: CommitInput): Promise<TaskWorktreeCommit> {
     const next = this.chain.then(() => this.commit(input), () => this.commit(input));
     this.chain = next.catch(() => undefined);
     return next;
   }
 
-  private async commit(input: { peer: PeerId; task: number; title: string; current?: () => boolean }): Promise<TaskWorktreeCommit> {
+  private async commit(input: CommitInput): Promise<TaskWorktreeCommit> {
     const { peer, task } = input;
     const current = () => !input.current || input.current();
     let uncertain = false;
@@ -414,6 +509,16 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (mine.find(f => f.startsWith("branch "))?.slice(7) !== `refs/heads/${branch}`) return fail(`the worktree is no longer on ${branch} (HEAD was changed); the hub will not commit it. Decline the task so the hub clears it`);
     if (this.git(["symbolic-ref", "-q", "HEAD"], path).stdout.trim() !== `refs/heads/${branch}`) return fail(`HEAD of the worktree is not ${branch}; the hub will not commit it. Decline the task so the hub clears it`);
     let tip = this.tip(branch), expected = expectedTip;
+    const merge = entry.merge;
+    if (merge?.updating) return fail("merge checkout was interrupted. Inspect the worktree and preview undo with hub_task_merge");
+    if (merge && input.forCheck) return fail("finish or undo the prepared merge before starting a check");
+    if (merge?.landing && tip === merge.landing) {
+      // Restart after update-ref, before the normal registry update. Only the exact host-made commit can land.
+      if (!current() || this.configProblem(path)) return fail("inspect the task and origin before retrying the merge push");
+      this.mutate(records => { records[this.key(peer, task)] = { ...entry, head: tip, merge: undefined }; });
+      return this.push(path, branch, tip, { peer, task }, current);
+    }
+    if (merge && tip !== expectedTip) return fail("the branch moved during a prepared merge. Restore the recorded tip before filing");
     if (tip !== expectedTip) {
       // #2002 S2: a moved branch is accepted only when the move added nothing of its own. The tip must carry the same patch as the commit the hub
       // recorded (`git patch-id --stable`, each against its own parent) and its base must already be on origin's default branch, which is the
@@ -432,7 +537,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     // adds the working tree to that, hashes it with write-tree, and validates and commits that exact tree. Swapping the worktree's index after the check cannot change what is committed.
     const index = join(dirname(this.o.stateFile), `task-index-${randomUUID()}`), own = { GIT_INDEX_FILE: index };
     try {
-      if (this.git(["read-tree", expected], path, GIT_TIMEOUT_MS, own).status !== 0) return fail("the hub's private index could not be built from the recorded commit");
+      if (this.git(["read-tree", merge?.tree ?? expected], path, GIT_TIMEOUT_MS, own).status !== 0) return fail("the hub's private index could not be built from the recorded commit");
       const added = await this.gitAsync(["add", "-A", "--", "."], path, GIT_TIMEOUT_MS, own);
       if (added.status !== 0) {
         this.logged("stage", added, { peer, task });
@@ -441,14 +546,18 @@ export class TaskWorktrees implements TaskWorktreePort {
       }
       const written = this.git(["write-tree"], path, GIT_TIMEOUT_MS, own), tree = written.stdout.trim();
       if (written.status !== 0 || !SHA.test(tree)) return fail("the staged tree could not be written");
+      if (merge) {
+        const reason = resolutionRefusal(args => this.git(args, path, GIT_TIMEOUT_MS, own), merge, tree);
+        if (reason) return fail(reason);
+      }
       const raw = this.git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", expected, tree], path);
       if (raw.status !== 0) return fail("the staged change could not be listed");
       const parts = raw.stdout.split("\0").filter(Boolean), changed: { mode: string; path: string }[] = [];
       for (let i = 0; i + 1 < parts.length; i += 2) { const meta = /^:(\d{6}) (\d{6}) /.exec(parts[i]!); if (!meta) return fail("the staged change has an unreadable entry"); changed.push({ mode: meta[2]!, path: parts[i + 1]! }); }
       if (!current()) return fail("task authority changed before the worktree commit");
       // Nothing new since the hub's own commit: this is a retry after a failed push, so push the commit it already made.
-      if (!changed.length && entry.head) return this.push(path, branch, expected, { peer, task }, current);
-      if (!changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
+      if (!merge && !changed.length && entry.head) return this.push(path, branch, expected, { peer, task }, current);
+      if (!merge && !changed.length) return fail(`no changes under ${path}: edit files there, then call hub_task_done again`);
       if (changed.length > MAX_PATHS) return fail(`${changed.length} paths changed, more than the ${MAX_PATHS} the hub commits for a sandboxed peer; split the work into smaller tasks`);
       // 3. The same path policy a person's grant uses: the denylist, the agent and hub write names, and (when the policy is on) the instruction files.
       const deny = this.o.deny(), protect = this.o.protectInstructions();
@@ -459,17 +568,18 @@ export class TaskWorktrees implements TaskWorktreePort {
       // 4. The commit object is made from the validated tree by the hub (no hook, no signing, no index read), and the branch moves to it only if it still sits at the recorded tip.
       const title = shown(input.title, 200) || `task ${task}`;
       uncertain = true; // Git may have written an object or moved the branch even if a later step fails.
-      const made = this.git(["-c", `user.name=${peer}`, "-c", `user.email=${peer}@agent-hub.invalid`, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", expected, "-m", title, "-m", `Task #${task} by ${peer}. Committed by the hub for a sandboxed peer.`], path), commit = made.stdout.trim();
+      const made = this.git(["-c", `user.name=${peer}`, "-c", `user.email=${peer}@agent-hub.invalid`, "-c", "commit.gpgSign=false", "commit-tree", tree, "-p", expected, ...(merge ? ["-p", merge.second] : []), "-m", title, "-m", `Task #${task} by ${peer}. Committed by the hub for a sandboxed peer.`], path), commit = made.stdout.trim();
       if (made.status !== 0 || !SHA.test(commit)) {
         this.logged("commit", made, { peer, task });
         return fail(`the hub could not make the commit (git commit-tree exited ${made.status ?? "none"}); nothing was committed. Call hub_task_done again; if it repeats, decline the task and ask the person to read hub.log`);
       }
+      if (merge) this.mutate(records => { records[this.key(peer, task)] = { ...entry, merge: { ...merge, landing: commit } }; });
       if (this.git(["update-ref", `refs/heads/${branch}`, commit, expected], path).status !== 0) return fail(`${branch} moved while the hub was committing; nothing was kept. Decline the task so the hub clears it`);
       if (this.tip(branch) !== commit || this.git(["rev-parse", `${commit}^{tree}`], path).stdout.trim() !== tree) return fail("the commit did not land on the task branch as expected; the hub will not push it");
       // The worktree's own index (peer-writable) is brought in line with the new HEAD, and refreshed (read-tree leaves no stat data, so diff-index would call every file modified), so `git status`
       // there is clean and `remove` can tell finished work from uncommitted work. Nothing is ever committed from it.
       this.git(["read-tree", commit], path); this.git(["update-index", "-q", "--refresh"], path);
-      try { this.mutate(current => { current[this.key(peer, task)] = { ...(current[this.key(peer, task)] ?? entry), head: commit }; }); } catch { return fail("the commit was made but the hub could not record it; call hub_task_done again", commit); }
+      try { this.mutate(current => { current[this.key(peer, task)] = { ...(current[this.key(peer, task)] ?? entry), head: commit, merge: undefined }; }); } catch { return fail("the commit was made but the hub could not record it; call hub_task_done again", commit); }
       return this.push(path, branch, commit, { peer, task }, current);
     } finally { rmSync(index, { force: true }); }
   }
@@ -479,8 +589,9 @@ export class TaskWorktrees implements TaskWorktreePort {
     const fail = (reason: string, sha?: string): TaskWorktreeCommit => ({ ok: false, reason, ...(sha ? { commit: sha } : {}), uncertain: true });
     if (!current()) return fail("task authority changed after the worktree commit; the commit was kept", commit);
     if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`);
-    const urls = [...this.git(["remote", "get-url", "--push", "--all", "origin"], path).stdout.trim().split("\n"), ...this.git(["remote", "get-url", "--all", "origin"], path).stdout.trim().split("\n")].filter(Boolean);
-    const verdict = this.o.pushAllowed?.(urls);
+    const urls = this.originUrls(path);
+    const verdict = this.o.pushAllowed?.(urls ?? []);
+    if (!urls && verdict !== undefined) return fail("origin URLs could not be read. Check origin and retry hub_task_done", commit);
     // No GitHub origin was configured when the hub started (a local repository, or another host): the commit is the result, and `hub_task_done` carries it without a push.
     // An origin that is not this project's repository (changed since startup, or two URLs that disagree) is refused with the commit kept.
     if (verdict === undefined) return { ok: true, commit, branch, pushed: false, note: "the project has no GitHub origin the hub trusts, so the branch was committed but not pushed" };
@@ -491,6 +602,11 @@ export class TaskWorktrees implements TaskWorktreePort {
     // Authority and the local tip are re-read after the probe's await: the worktree can be refused or the task reassigned while it runs.
     if (!current()) return fail("task authority changed after the worktree commit; the commit was kept", commit);
     if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`);
+    if (urls) {
+      const now = this.originUrls(path);
+      if (!now || now.length !== urls.length || !now.every((url, i) => url === urls[i]) || this.o.pushAllowed?.(now) !== true)
+        return fail("origin changed during the probe. Check origin before retrying hub_task_done", commit);
+    }
     if (remote === commit) return { ok: true, commit, branch, pushed: true, note: "origin already had the commit, so the hub pushed nothing" };
     // The validated commit by SHA, never a ref name: what moves on the remote is exactly the commit the hub checked, whatever the local branch does next.
     const pushed = await this.gitAsync(["-c", "push.followTags=false", "-c", "remote.origin.mirror=false", "-c", "push.recurseSubmodules=no", "-c", "push.gpgSign=false", "push", "--no-verify", "origin", `${commit}:refs/heads/${branch}`], path, PUSH_TIMEOUT_MS, {}, true);
