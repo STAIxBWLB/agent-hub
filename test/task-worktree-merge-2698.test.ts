@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, symlinkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskOpPart1 } from "../src/hub/control/task-ops.ts";
@@ -371,4 +371,96 @@ test("#2698 staged-only work blocks preparation without consuming the index", as
   expect(read(f)).toBe(original);
   expect(f.recorded()).toBe(first);
   expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 review: a rename/rename conflict lists the absent original as well as both destinations", async () => {
+  const f = rig();
+  await f.start();
+  rmSync(join(f.path, "secret.txt"));
+  writeFileSync(join(f.path, "task-name"), "old\n");
+  expect((await f.file()).ok).toBe(true);
+  const first = f.recorded();
+  rmSync(join(f.cwd, "secret.txt"));
+  const second = f.advanceMain({ "main-name": "old\n" });
+  const result = await f.prepare();
+  if (!result.ok) throw new Error(result.reason);
+  for (const name of ["secret.txt", "main-name", "task-name"]) expect(result.conflicts).toContain(name);
+  expect(existsSync(join(f.path, "secret.txt"))).toBe(false);
+  rmSync(join(f.path, "main-name"));
+  resolve(f);
+  expect(await f.file()).toMatchObject({ ok: true, pushed: true });
+  expect(read(f, "task-name")).toBe("old\n");
+  parents(f, first, second);
+}, 20000);
+
+test("#2698 review: undo can remove a symlink introduced by the merge without writing through it", async () => {
+  const f = rig(), first = await f.start();
+  const outside = join(f.dir, "outside");
+  writeFileSync(outside, "keep\n");
+  symlinkSync(outside, join(f.cwd, "incoming-link"));
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  const link = join(f.path, "incoming-link");
+  expect(readlinkSync(link)).toBe(outside);
+  const preview = await f.undo();
+  if (!preview.ok || !preview.confirm) throw new Error(JSON.stringify(preview));
+  expect(preview.discard).toContain("incoming-link");
+  expect(readlinkSync(link)).toBe(outside);
+  expect((await f.undo(preview.confirm)).ok).toBe(true);
+  expect(readFileSync(outside, "utf8")).toBe("keep\n");
+  expect(existsSync(link)).toBe(false);
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 review: an existing seven-equals underline can stay, but an additional separator cannot", async () => {
+  const f = rig(), suffix = "\n- first\nHeading\n=======\n";
+  const first = await f.start({ "CHANGELOG.md": "- task entry" + suffix });
+  const second = f.advanceMain({ "CHANGELOG.md": "- main entry" + suffix });
+  expect((await f.prepare()).ok).toBe(true);
+  expect(read(f).split("\n").filter(line => line === "=======")).toHaveLength(2);
+  writeFileSync(join(f.path, "CHANGELOG.md"), "combined\n=======" + suffix);
+  expect(refused(await f.file())).toContain("CHANGELOG.md");
+  writeFileSync(join(f.path, "CHANGELOG.md"), "combined" + suffix);
+  expect(await f.file()).toMatchObject({ ok: true });
+  parents(f, first, second);
+}, 20000);
+
+test("#2698 review: the clean worktree can be removed immediately after undo without git status", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  const preview = await f.undo();
+  if (!preview.ok || !preview.confirm) throw new Error(JSON.stringify(preview));
+  expect((await f.undo(preview.confirm)).ok).toBe(true);
+  expect(f.worktrees.remove({ task: TASK, peer: "pi" })).toMatchObject({ removed: true, branchDeleted: false });
+  expect(f.git(f.cwd, "rev-parse", BRANCH)).toBe(first);
+}, 20000);
+
+test("#2698 review: preparation keeps an ignored file at an incoming path and leaves no preparation", async () => {
+  const f = rig(), first = await f.start({ ".gitignore": ".worktrees/\n.agenthub/\nprivate.txt\n" });
+  writeFileSync(join(f.path, "private.txt"), "keep me");
+  const original = read(f);
+  f.advanceMain({ "private.txt": "incoming\n" });
+  refused(await f.prepare());
+  expect(read(f, "private.txt")).toBe("keep me");
+  expect(read(f)).toBe(original);
+  expect(f.recorded()).toBe(first);
+  expect(refused(await f.undo())).toContain("no prepared merge");
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 review: ordinary filing and preparation accept multiple URLs only for the same trusted origin", async () => {
+  const f = rig((urls, origin) => urls.length > 0 && urls.every(url => url === origin));
+  f.git(f.cwd, "config", "--add", "remote.origin.url", f.origin);
+  const first = await f.start();
+  expect(f.remoteTip()).toBe(first);
+  const second = f.advanceMain();
+  f.git(f.cwd, "config", "--add", "remote.origin.url", join(f.dir, "other.git"));
+  expect(refused(await f.prepare())).toContain("origin");
+  f.git(f.cwd, "config", "--unset-all", "remote.origin.url", "other.git");
+  expect((await f.prepare()).ok).toBe(true);
+  resolve(f);
+  expect((await f.file()).ok).toBe(true);
+  parents(f, first, second);
 }, 20000);
