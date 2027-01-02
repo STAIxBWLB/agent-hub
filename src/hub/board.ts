@@ -268,6 +268,31 @@ export class Board {
     return (rows as Record<string, unknown>[]).map(parse);
   }
 
+  private filerReads = { stamp: "", rows: new Map<string, PeerId[]>() };
+  /**
+   * #2693: every peer whose accepted filing named this full head of this PR as a change. Cards in any state count, and the console user is no
+   * implementer. One review asks several times, so an answer is kept until any write to the database.
+   */
+  // ponytail: a miss scans every history, about 45 ms for 2,000 cards of 27 KB. Give filings their own table if a loop-stall log names it.
+  changeFilers(repo: string, pr: number, head: string): PeerId[] {
+    const { stamp } = this.db.query("SELECT total_changes() || ':' || data_version AS stamp FROM pragma_data_version").get() as { stamp: string };
+    if (stamp !== this.filerReads.stamp) this.filerReads = { stamp, rows: new Map() };
+    const key = `${repo.toLowerCase()}#${pr}:${head}`, known = this.filerReads.rows.get(key);
+    if (known) return [...known];
+    const peers = (this.db.query(`SELECT DISTINCT json_extract(e.value, '$.filing.by') AS peer FROM tasks, json_each(tasks.history) e
+      WHERE instr(tasks.history, ?1) > 0 AND json_extract(e.value, '$.filing.head') = ?1 AND json_extract(e.value, '$.filing.pr') = ?2
+        AND lower(json_extract(e.value, '$.filing.repo')) = ?3 AND json_extract(e.value, '$.filing.kind') = 'change' AND peer <> ?4 ORDER BY peer`)
+      .all(head, pr, repo.toLowerCase(), USER) as { peer: PeerId }[]).map(row => row.peer);
+    this.filerReads.rows.set(key, peers);
+    return [...peers];
+  }
+
+  /** The tasks linked to one PR, cancelled ones apart. */
+  prCards(repo: string, pr: number): Task[] {
+    const rows = this.db.query(`${TASK_SELECT} WHERE state <> 'cancelled' AND json_extract(sdlc, '$.pr') = ? AND lower(json_extract(sdlc, '$.repo')) = ? ORDER BY id`).all(pr, repo.toLowerCase());
+    return (rows as Record<string, unknown>[]).map(parse);
+  }
+
   /** Keep verifier order across pages. Do not deserialize bodies or histories to match a head. */
   riskCards(): RiskCard[] {
     const rows = this.db.query("SELECT id, class, state, owner, refs, json_extract(sdlc, '$.repo') AS linkedRepo, json_extract(sdlc, '$.pr') AS pr FROM tasks WHERE class='test' AND state='approved' AND owner IS NOT NULL ORDER BY id")

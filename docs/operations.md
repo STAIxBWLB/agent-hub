@@ -513,8 +513,21 @@ failure reason. After fixing the cause, run `ahub task assign <id> arev --role r
 (the conductor: `hub_task_assign` with peer `arev` and role `reviewer`) to start exactly
 one more run for that head. The task history records it as `arev retry`, and the reviewer
 stays as it was. The request is refused, with the next step, while a run is in flight,
-once a record exists, or while the hub still retries by itself. `hub_review` stays the
-override (#2124).
+once a record that counts exists, or while the hub still retries by itself. `hub_review`
+stays the override (#2124).
+
+A PR's tasks stay in review without another run in two cases (#2693). The notice says which:
+
+- The implementer of the head is unknown. AREV reviews for the peer that filed the PR head
+  as the change, so name the full 40-character commit in `refs.commit` of every
+  `hub_task_done`. File the task the notice names. If that task is already in review, push
+  a new commit and file its full SHA. Work that was in review before the upgrade to this
+  rule needs the same.
+- The newest record is not independent of that peer, or names no implementer. The notice
+  lists the independent hosts that are refused now and why. Use
+  `arev host cooldown <host> --until <duration>` or `--clear` to change which host the
+  rotation picks, then run `ahub task assign <id> arev --role reviewer` for exactly one
+  more run.
 
 For a task with a PR, AREV reviews from the base commit the PR records on GitHub, which can
 be older than `origin/main`. If the hub cannot read that base, or the commit is not in the
@@ -1993,7 +2006,8 @@ missing or open gate. Read `held` separately for a review stop.
 
 On an unheld `in_review` task, `ahub arev <id> run --head <sha> --base <sha>`
 requests the normal review using the existing slot and attempt limit. Its status
-is `started`, `running`, `recorded` or `attempted`. If the task is still in review
+is `started`, `running`, `recorded`, `held` (the record is not independent of the
+implementer) or `attempted`. If the task is still in review
 without a hold, `record` takes the current head and base plus `--record <digest>`
 to apply an existing result through the normal verdict checks.
 

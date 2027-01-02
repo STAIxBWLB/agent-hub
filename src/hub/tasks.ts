@@ -1165,7 +1165,7 @@ export class Tasks {
             recorded.push({ task: task.id, finding });
             if (finding.step === 1) {
               const root = this.d.executionRoot ? task.owner && this.d.executionRoot(task.owner) : this.d.cwd;
-              this.releaseNotice(root && carriedReviewCurrent(root, task, carried)
+              this.releaseNotice(root && carriedReviewCurrent(root, task, carried, (...at) => this.d.board.changeFilers(...at))
                 ? `Task #${task.id} needs your judgment. Earlier PR findings ${carried.ids.join(", ")} remain open at ${carried.head.slice(0, 12)}. Resolve each with evidence. The hub rechecks the existing record on its next review pass.`
                 : `Task #${task.id} is still in review. Check ahub sdlc status ${task.id} for current blockers.`);
             }
@@ -6081,7 +6081,7 @@ export class Tasks {
     if (config.githubReview !== "arev" || !evidence?.reviewAbsent || !receipt?.repo || !receipt.pr
       || receipt.reviewedHead !== evidence.head || this.isPii(task) || !task.owner) return false;
     const root = this.d.executionRoot ? this.d.executionRoot(task.owner) : this.d.cwd;
-    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead);
+    return !!root && arevApproval(root, receipt.repo, evidence.head, receipt.pr, evidence.baseHead, this.d.board.changeFilers(receipt.repo, receipt.pr, evidence.head));
   }
 
   private async lifecycleGate(task: Task, transition: "review" | "approval", reviewedHead?: string, findings?: readonly ReviewFindingSet[], refileHead?: RefileHeadGuard, securityPass?: SecurityPassRecord): Promise<PrEvidence | undefined> {

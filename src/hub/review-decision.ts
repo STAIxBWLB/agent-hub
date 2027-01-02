@@ -213,7 +213,8 @@ export function matchedDecision(board: Board, task: Task, cwd: string, input: Ar
     ? e.record.packet.subject.pr === undefined && e.record.packet.subject.head === head
     : e.record.packet.subject.pr === pr));
   if (last?.type !== "record" || (last.record.packet.subject.head === head ? last.id : null) !== record
-    || record && last.record.reviewer.implementer !== task.owner) throw stale();
+    // #2693: one PR record serves every card at its head, whoever it names. Without a PR it belongs to one owner.
+    || record && pr === "none" && last.record.reviewer.implementer !== task.owner) throw stale();
   // The receipt itself is single-use. A fresh confirmation of the same snapshot after a lost
   // reply recovers its result. AREV also compares the actor and digest of every operand.
   const instruction = sha256Hex(JSON.stringify(["arev", project, task.id, task.created, pr, head, base, revision]));
