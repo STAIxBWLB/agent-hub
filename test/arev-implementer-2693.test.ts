@@ -315,7 +315,7 @@ test("two cards of one head cannot both ask for a retry, in flight or still owed
   const gate = new Promise<void>(resolve => { open = resolve; });
   r.state.run = async () => { await gate; return { code: 1, stderr: "No selected reviewer executable is available" }; };
   await r.tasks.assignTo(CHANGE, "arev", USER, true, "reviewer");
-  await expect(r.retry(VERIFIER)).rejects.toThrow("already requested for PR #7");
+  await expect(r.retry(VERIFIER)).rejects.toThrow("an AREV run is in flight");
   open(); await r.settle();
   await expect(r.retry(VERIFIER)).rejects.toThrow("already requested for PR #7");
   await expect(r.retry(CHANGE)).rejects.toThrow("already requested for PR #7");
@@ -408,6 +408,7 @@ test("the run command's answer: a run of the head first, then the record, then a
     const run = name === "a held record" ? r.retry(CHANGE) : void r.reviewer().request(r.board.get(CHANGE)!);
     await started;
     expect([name, await answers()]).toEqual([name, ["running", "running"]]);
+    for (const id of [CHANGE, VERIFIER]) await expect(r.retry(id)).rejects.toThrow("an AREV run is in flight");
     finish(); await run; await r.settle(); await r.pass();
     expect([name, r.states(CHANGE, VERIFIER)]).toEqual([name, ["approved", "approved"]]);
   }

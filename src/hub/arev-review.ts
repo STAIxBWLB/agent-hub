@@ -521,7 +521,7 @@ export class ArevReviewer {
     const stop = activeReviewStop(task);
     if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true, root, this.d.decisionAvailable?.(task))}`);
     const key = `${task.id}:${head}`;
-    if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
+    if (this.inflight.has(key) || this.running.has(this.attempts(task, head))) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     const filed = this.filed(task), { peer: implementer, unknown } = this.author(task, head);
     if (unknown) throw new Error(`task #${task.id}: ${unknown.reason}`);
     const foreign = this.foreign(task, this.d.root(task));
