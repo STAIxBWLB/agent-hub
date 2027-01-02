@@ -48,9 +48,12 @@ export function filedImplementer(filing: FilingLookup, task: Task, head: string)
   if (by.length) return { unknown: { key, card: task, reason: `${held}${by.join(" and ")} each filed this head as the change, and a filing is never rewritten. Push a new commit and file it from one task, or give the verdict through hub_review.` } };
   const cards = repo && pr ? filing.cards(repo, pr).filter(card => filingKind(card) === "change") : [];
   const filed = (card: Task) => card.state === "in_review" || card.state === "approved";
+  // The hub accepts another full head for a filed task, so a new commit is needed only when it already holds this one.
+  const elsewhere = (card: Task) => /^[a-f0-9]{40}$/.test(card.refs.commit ?? "") && ![card.refs.commit, card.sdlc?.localHead, card.sdlc?.reviewedHead].includes(head);
   const card = cards.find(card => card.refs.commit === head) ?? cards.find(card => !filed(card)) ?? cards[0];
   const next = !repo ? `task #${task.id} has no linked repository. Record it with hub_sdlc_record, then file the task with a new full commit in refs.commit, or give the verdict through hub_review.`
     : !card ? "no task of this PR files a change. Link the task that made the change to the PR and file it with hub_task_done and the full commit in refs.commit, or give the verdict through hub_review."
+    : filed(card) && elsewhere(card) ? `task #${card.id} is filed at ${card.refs.commit}, not at this head. File task #${card.id} again with hub_task_done and the full commit ${head} in refs.commit, or give the verdict through hub_review.`
     : filed(card) ? `task #${card.id} was filed without naming the full commit, or before the hub recorded filings. Push a new commit and file task #${card.id} with its full commit in refs.commit, or give the verdict through hub_review.`
     : `task #${card.id} has not filed it. File task #${card.id} with hub_task_done and the full commit ${head} in refs.commit.`;
   return { unknown: { key, card: card ?? task, reason: `${held}its implementer is unknown, because ${next}` } };
@@ -73,16 +76,19 @@ export function reviewRepository(root: string): string | undefined {
  * knows that commit, so it is read through the hub's one gh call site, from the repository `origin` names, as AREV does.
  */
 // used-by: test/arev-review-2004.test.ts
-export async function prBaseOf(root: string, pr: number, signal?: AbortSignal, gh: SdlcGh = sdlcGh): Promise<string | undefined> {
+export const prBaseOf = (root: string, pr: number, signal?: AbortSignal, gh?: SdlcGh) => prCommit(root, pr, "baseRefOid", signal, gh);
+
+/** One commit GitHub records for a PR of AREV's own repository. `git ls-remote origin` is no substitute: global Git config may rewrite that URL. */
+export async function prCommit(root: string, pr: number, field: "baseRefOid" | "headRefOid", signal?: AbortSignal, gh: SdlcGh = sdlcGh): Promise<string | undefined> {
   const repository = reviewRepository(root);
   if (!repository || signal?.aborted) return undefined;
   let stop: (() => void) | undefined;
   // A daemon stop does not wait for gh; the call ends by itself at its own 10 s bound.
   const stopped = new Promise<undefined>(done => { stop = () => done(undefined); signal?.addEventListener("abort", stop, { once: true }); });
   try {
-    const read = await Promise.race([gh(["pr", "view", String(pr), "--repo", repository, "--json", "baseRefOid"], 10_000, undefined, 1024), stopped]);
-    const base: unknown = read?.code === 0 ? (JSON.parse(read.stdout) as { baseRefOid?: unknown } | null)?.baseRefOid : undefined;
-    return typeof base === "string" && /^[a-f0-9]{40}$/.test(base) ? base : undefined;
+    const read = await Promise.race([gh(["pr", "view", String(pr), "--repo", repository, "--json", field], 10_000, undefined, 1024), stopped]);
+    const sha: unknown = read?.code === 0 ? (JSON.parse(read.stdout) as Record<string, unknown> | null)?.[field] : undefined;
+    return typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha) ? sha : undefined;
   } catch { return undefined; }
   finally { if (stop) signal?.removeEventListener("abort", stop); }
 }

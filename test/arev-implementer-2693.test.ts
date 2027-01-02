@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendPacketEvent, buildPacket, conductorSnapshot, gateReport, packetSettings, readLedger, recordReview, reviewProjectId } from "@staix/agent-review/core";
+import { prCommit } from "../src/hub/arev-implementer.ts";
 import { ArevReviewer, arevApproval, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import type { TaskPlan, TaskRefs } from "../src/hub/board-types.ts";
 import { Board, type Task } from "../src/hub/board.ts";
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 
 type Run = NonNullable<ArevReviewDeps["run"]>;
-interface Options { host?: string; policy?: string; slot?: ArevReviewDeps["slot"] }
+interface Options { host?: string; policy?: string; stopAfter?: number; slot?: ArevReviewDeps["slot"] }
 const REPO = "example/repo", CHANGE = 1, VERIFIER = 2;
 
 /** Task 1 (owner codex) makes the change and task 2 (owner claude) verifies it, both linked to PR 7 and neither filed. `host` reviews. */
@@ -34,7 +35,7 @@ async function rig(options: Options = {}) {
   const dir = scratch("ahub-impl-repo-"), git = reviewGit(dir, "throw");
   git("init", "-q", "-b", "main");
   mkdirSync(join(dir, "src"));
-  writeFileSync(join(dir, "REVIEW.md"), "# Review\n" + (options.policy ? `\n[gate] same_family = "${options.policy}"\n` : ""));
+  writeFileSync(join(dir, "REVIEW.md"), "# Review\n" + (options.stopAfter ? `\n[review] stop_after = ${options.stopAfter}\n` : "") + (options.policy ? `\n[gate] same_family = "${options.policy}"\n` : ""));
   writeFileSync(join(dir, "src/a.ts"), "export const a = 0;\n");
   git("add", "."); git("commit", "-qm", "base");
   git("update-ref", "refs/remotes/origin/main", "main");
@@ -49,11 +50,11 @@ async function rig(options: Options = {}) {
 
   const jobs: string[] = [], argv: string[][] = [], hostReads: string[] = [];
   const state = { host: options.host ?? "kimi", run: undefined as Run | undefined, onApply: undefined as (() => void) | undefined };
-  const record = (implementer: string | undefined, reviewer = state.host, more: { finding?: boolean } & Record<string, unknown> = {}) => {
-    const { finding, ...shown } = more, bundle = buildPacket(dir, { kind: "range", base: "origin/main", head, pr: 7 });
+  const record = (implementer: string | undefined, reviewer = state.host, more: { finding?: string; at?: string } & Record<string, unknown> = {}) => {
+    const { finding, at = head, ...shown } = more, bundle = buildPacket(dir, { kind: "range", base: "origin/main", head: at, pr: 7 });
     appendPacketEvent(dir, bundle, packetSettings(dir, bundle));
-    const findings = finding ? [{ id: "bugs:parser", term: "bugs", severity: "blocking", text: "src/a.ts: the parser drops a case", disposition: "open", origin: "introduced", path: "src/a.ts" }] : [];
-    recordReview(dir, { v: 1, packet: { id: bundle.packet.id, subject: { head, pr: 7 } },
+    const findings = finding ? [{ id: finding, term: "bugs", severity: "blocking", text: "src/a.ts: the parser drops a case", disposition: "open", origin: "introduced", path: "src/a.ts" }] : [];
+    recordReview(dir, { v: 1, packet: { id: bundle.packet.id, subject: { head: at, pr: 7 } },
       reviewer: { id: reviewer, modelFamily: reviewer, started: "self", sameFamilyFallback: false, ...(implementer ? { implementer } : {}), ...shown },
       coverage: { reviewed: bundle.packet.units.map(unit => unit.path), skipped: [] }, findings, verdict: finding ? "changes_requested" : "approved", call: { ok: true } } as never, { label: "test" });
     return readLedger(dir).findLast(event => event.type === "record")!.id;
@@ -244,7 +245,7 @@ for (const host of ["kimi", "codex"]) test(`an explicit retry starts exactly one
 
 test("an independent record with a blocking finding returns the filed task, as before (#2693 AC10)", async () => {
   const r = await rig();
-  r.record("codex", "kimi", { finding: true });
+  r.record("codex", "kimi", { finding: "bugs:parser" });
   await r.file(CHANGE);
   expect(r.jobs).toEqual([]);
   expect(r.verdicts).toEqual([[CHANGE, "changes_requested"]]);
@@ -374,6 +375,70 @@ for (const held of [false, true]) test(`a card left at the head reports the stop
   expect(r.states(CHANGE)).toEqual(["approved"]);
 });
 
+test("a run requested on the verifier answers running while the change card's run has the head (#2693)", async () => {
+  let finish!: () => void, begun!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; }), started = new Promise<void>(resolve => { begun = resolve; });
+  const r = await rig(), pins = { head: r.head, base: r.base };
+  await r.file(VERIFIER); // its own pass ends on the unknown implementer
+  await r.tasks.done("codex", CHANGE, "v1", { commit: r.head });
+  r.state.run = async () => { begun(); await gate; r.record("codex"); return { code: 0, stderr: "" }; };
+  r.reviewer().request(r.board.get(CHANGE)!); await started;
+  expect(await r.command({ op: "run", id: VERIFIER, ...pins })).toMatchObject({ status: "running" });
+  r.reviewer().request(r.board.get(VERIFIER)!); // a second card waits while the first finishes
+  finish(); await r.settle(); await r.pass();
+  expect(r.jobs).toEqual(["codex"]);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
+  expect(r.reviewer()["running"].size).toBe(0);
+});
+
+test("a retry from a fork's checkout names the fork, not its round decision (#2693)", async () => {
+  const r = await rig({ host: "codex", stopAfter: 1 });
+  await r.file(CHANGE);
+  const earlier = ["one", "two"].map(name => r.git("commit-tree", `${r.head}^{tree}`, "-p", r.base, "-m", name));
+  const latch = () => { for (const at of [...earlier, r.head]) r.record("codex", "kimi", { finding: `bugs:at-${at.slice(0, 8)}`, at }); };
+  r.git("remote", "set-url", "origin", "https://github.com/example/fork.git");
+  latch();
+  await expect(r.retry(CHANGE)).rejects.toThrow("is not example/repo");
+  r.git("remote", "set-url", "origin", "https://github.com/example/repo.git");
+  latch();
+  await expect(r.retry(CHANGE)).rejects.toThrow("rounds stop latched"); // the control: the same stop in the right repository
+});
+
+test("the PR head and base are read from AREV's repository, whatever global Git config rewrites (#2693)", async () => {
+  const r = await rig(), file = join(reviewScratch(cleanups)("ahub-impl-git-"), "config"), saved = process.env.GIT_CONFIG_GLOBAL, asked: string[][] = [];
+  writeFileSync(file, '[url "https://github.com/example/fork"]\n\tinsteadOf = https://github.com/example/repo\n');
+  process.env.GIT_CONFIG_GLOBAL = file;
+  try {
+    for (const field of ["headRefOid", "baseRefOid"] as const)
+      expect(await prCommit(r.dir, 7, field, undefined, async args => { asked.push(args); return { code: 0, stdout: JSON.stringify({ [field]: r.head }) }; })).toBe(r.head);
+  } finally { if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = saved; }
+  expect(asked).toEqual(["headRefOid", "baseRefOid"].map(field => ["pr", "view", "7", "--repo", "example/repo", "--json", field]));
+});
+
+test("a change filed at an older head is asked to file this one, without another push, and that works (#2693 AC4)", async () => {
+  const r = await rig(), older = "a".repeat(40);
+  await r.tasks.done("codex", CHANGE, "v1", { commit: older });
+  await r.file(VERIFIER);
+  expect(r.about(UNKNOWN)[0]).toContain(`task #${CHANGE} is filed at ${older}, not at this head. File task #${CHANGE} again with hub_task_done and the full commit ${r.head}`);
+  await r.file(CHANGE); await r.pass();
+  expect(r.jobs).toEqual(["codex"]);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
+});
+
+test("a restart forgets a retry that no host took; the head is held again and a new request works (#2693)", async () => {
+  const r = await rig({ host: "codex" });
+  await r.file(CHANGE);
+  r.state.run = async () => ({ code: 1, stderr: "No selected reviewer executable is available" });
+  await r.retry(CHANGE);
+  r.state.run = undefined; r.state.host = "kimi"; r.restart();
+  const jobs = r.jobs.length;
+  await r.pass();
+  expect(r.jobs).toHaveLength(jobs);
+  expect(r.about(HELD)).toHaveLength(2);
+  await r.retry(CHANGE);
+  expect(r.states(CHANGE)).toEqual(["approved"]);
+});
+
 test("a card that waited for the slot applies a sibling's record before any PR read (#2693 behavior 10)", async () => {
   let open!: () => void, asked!: () => void;
   const gate = new Promise<void>(resolve => { open = resolve; }), waiting = new Promise<void>(resolve => { asked = resolve; });
@@ -422,7 +487,7 @@ test("a retry is refused without an implementer, and for a record that counts (#
 });
 
 test("a manual record without an implementer changes no card, and show and gate return it with the cause (#2693 AC9)", async () => {
-  const r = await rig(), id = r.record(undefined, "kimi", { finding: true });
+  const r = await rig(), id = r.record(undefined, "kimi", { finding: "bugs:parser" });
   await r.file(CHANGE); await r.file(VERIFIER); await r.pass();
   expect(r.jobs).toEqual([]);
   for (const card of [CHANGE, VERIFIER]) {
@@ -434,7 +499,7 @@ test("a manual record without an implementer changes no card, and show and gate 
 });
 
 test("resolve works on a record without an implementer, and a stale range does not (#2693 behavior 9)", async () => {
-  const r = await rig(), record = r.record(undefined, "kimi", { finding: true });
+  const r = await rig(), record = r.record(undefined, "kimi", { finding: "bugs:parser" });
   await r.file(CHANGE); await r.file(VERIFIER);
   const resolve = (base: string, revision = conductorSnapshot(r.dir).revision) => {
     const input = { id: CHANGE, op: "resolve" as const, head: r.head, base, record, revision, pr: 7, finding: "bugs:parser", as: "accepted" as const, rationale: "Known limit" };

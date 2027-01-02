@@ -22,7 +22,7 @@ import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
 import { activeReviewStop, roundsAction } from "./review-stop.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { arevGateCause, carriedBlockingIds } from "./arev-carried.ts";
-import { filedImplementer, foreignOrigin, heldNotice, hostLine, incompleteFiling, independentOf, prBaseOf, readHosts, recordHold, reviewRepository, type FilingLookup } from "./arev-implementer.ts";
+import { filedImplementer, foreignOrigin, heldNotice, hostLine, incompleteFiling, independentOf, prBaseOf, prCommit, readHosts, recordHold, reviewRepository, type FilingLookup } from "./arev-implementer.ts";
 import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
 import type { Board, HistoryEntry, Task } from "./board.ts";
 export { prBaseOf };
@@ -140,7 +140,7 @@ export interface ArevReviewDeps {
   baseOf?: (root: string, pr: number, signal?: AbortSignal) => Promise<string | undefined>;
 }
 
-/** One bounded git call that never blocks the daemon's event loop (the ls-remote can take its whole timeout). Undefined on any failure. */
+/** One bounded git call that never blocks the daemon's event loop. Undefined on any failure. */
 // used-by: test/arev-review-2004.test.ts
 export function gitOut(args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string | undefined> {
   return childOutput(hubGitArgv(args), { cwd, env: hubGitEnv(process.env, { repositoryIsolation: true }) }, timeoutMs, signal);
@@ -148,9 +148,7 @@ export function gitOut(args: string[], cwd: string, timeoutMs: number, signal?: 
 
 async function defaultHeadOf(root: string, pr: number | undefined, signal?: AbortSignal): Promise<string | undefined> {
   if (pr !== undefined) {
-    // git, not gh: the hub keeps one trusted gh call site. The remote's pull ref is the PR head GitHub shows.
-    const sha = ((await gitOut(["ls-remote", "origin", `refs/pull/${pr}/head`], root, 20_000, signal)) ?? "").trim().split(/\s+/)[0] ?? "";
-    return sha && FULL.test(sha) ? sha : undefined;
+    return prCommit(root, pr, "headRefOid", signal);
   }
   return ((await gitOut(["rev-parse", "HEAD"], root, 5000, signal)) ?? "").trim() || undefined;
 }
@@ -354,6 +352,8 @@ interface CommandLaunch {
 
 export class ArevReviewer {
   private readonly inflight = new Map<string, Promise<void>>();
+  /** How many cards of each head wait for the slot or hold it: a run is running for every card of its PR head, not only the one that started it (#2693). */
+  private readonly running = new Map<string, number>();
   /** (task, head, reason) a notice was already sent for: one conductor notice per cause, not one per retry pass. */
   private readonly told = new Set<string>();
   private readonly failures = new Map<string, number>();
@@ -468,9 +468,8 @@ export class ArevReviewer {
       const held = !!activeReviewStop(task) || !!(pr && localLatchedRounds(root, head, pr)?.latched);
       if (op === "run") {
         if (held || task.state !== "in_review") throw changed();
-        const key = id + ":" + head;
-        if (read || this.inflight.has(key) || this.failures.has(this.attempts(task, head)))
-          return { ...subject, status: hold ? "held" : read ? "recorded" : this.inflight.has(key) ? "running" : "attempted" };
+        const key = this.attempts(task, head), running = this.inflight.has(id + ":" + head) || this.running.has(key);
+        if (read || running || this.failures.has(key)) return { ...subject, status: hold ? "held" : read ? "recorded" : running ? "running" : "attempted" };
         // Hand off only after the live session and pins survive the slot wait. After launch
         // the regular daemon job owns the result, even if the requesting CLI disconnects.
         const started = await new Promise<boolean>(resolve => {
@@ -519,14 +518,14 @@ export class ArevReviewer {
     if (this.d.isPrivate(task)) throw new Error(`task #${task.id} is private, so AREV does not review it; a person gives the verdict through hub_review`);
     const stop = activeReviewStop(task);
     if (stop) throw new Error(`task #${task.id} is held by the AREV rounds stop at ${stop.head.slice(0, 12)} (record ${stop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, true, root, this.d.decisionAvailable?.(task))}`);
-    const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
-    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false, undefined, this.d.decisionAvailable?.(task))}`);
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     const filed = this.filed(task), { peer: implementer, unknown } = this.author(task, head);
     if (unknown) throw new Error(`task #${task.id}: ${unknown.reason}`);
     const foreign = this.foreign(task, this.d.root(task));
     if (foreign) throw new Error(`task #${task.id}: ${foreign}, then ask again`);
+    const localStop = task.sdlc?.pr === undefined ? undefined : localLatchedRounds(this.d.root(task), head, task.sdlc.pr);
+    if (localStop?.latched) throw new Error(`task #${task.id} has an AREV rounds stop latched in its execution root for PR #${task.sdlc!.pr} (record ${localStop.record?.slice(0, 8) ?? "unavailable"}). ${roundsAction(task, false, undefined, this.d.decisionAvailable?.(task))}`);
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(this.d.root(task), head, task.sdlc?.pr, task.owner ?? undefined); }
     catch (error) { throw new Error(`task #${task.id}: the AREV gate cannot answer for ${head} (${oneLine(error)}), so no retry starts; hub_review is the override`); }
@@ -641,6 +640,7 @@ export class ArevReviewer {
       let out: string | undefined;
       let result: ArevJobResult;
       let release: (() => void) | undefined;
+      this.running.set(key, (this.running.get(key) ?? 0) + 1);
       try {
         try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
@@ -649,7 +649,7 @@ export class ArevReviewer {
         if (filed && !launch && changed()) return this.execute(id, head);
         const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the head check awaited: the state or head may have moved
-        if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
+        if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : pr === undefined ? "unreadable" : "unreadable (check that gh can read the PR)"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
         const base = pr === undefined ? undefined : await (this.d.baseOf ?? prBaseOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the base read awaited too
         // The screened range and the pinned base are the same commit: the PR's own base, or the default branch without a PR.
@@ -723,6 +723,8 @@ export class ArevReviewer {
         }
       } finally {
         release?.();
+        const left = this.running.get(key)! - 1;
+        if (left) this.running.set(key, left); else this.running.delete(key);
         if (out && !kept) try { rmSync(out, { recursive: true, force: true }); } catch { /* scratch only */ }
       }
       if (result.code !== 0) {
