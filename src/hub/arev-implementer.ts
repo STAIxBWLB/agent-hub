@@ -6,6 +6,7 @@ import type { Task } from "./board-types.ts";
 import { childOutput } from "./child-output.ts";
 import type { PeerId } from "./envelope.ts";
 import { filingKind } from "./filing-fact.ts";
+import { githubOriginRepository } from "./task-repository.ts";
 
 /** The board reads behind a PR review. `filers`: the peers whose accepted filings named this full head as a change. `cards`: the PR's tasks. */
 export interface FilingLookup {
@@ -55,31 +56,42 @@ export function filedImplementer(filing: FilingLookup, task: Task, head: string)
   return { unknown: { key, card: card ?? task, reason: `${held}its implementer is unknown, because ${next}` } };
 }
 
-/** The notice of a held record. `hosts` is what `arev host` says about the next run. */
-export function heldNotice(task: Task, head: string, record: { id: string; record: ReviewRecordV1 }, hold: RecordHold, implementer: string, hosts: string): string {
+export function incompleteFiling(task: Task): string {
+  return `AREV cannot review task #${task.id} for PR #${task.sdlc?.pr}: its filing names no full commit, so the implementer of the PR head is unknown. File it again with hub_task_done and the PR's full 40-character head commit in refs.commit.`;
+}
+
+/** The filing names a repository, and AREV reads and reviews the one origin names. Another one has another ledger and another PR. */
+export function foreignOrigin(task: Task, root: string): string | undefined {
+  const { repo, pr } = task.sdlc ?? {};
+  return repo && githubOriginRepository(root) === repo.toLowerCase() ? undefined
+    : `the origin of the task's checkout is not ${repo ?? "a linked repository"}, which the task names, so AREV would review another PR #${pr}. Correct origin or the task's repository link`;
+}
+
+/** The notice of a held record. `hosts` is what `arev host` says about the next run. `next`: a round decision the retry has to wait for. */
+export function heldNotice(task: Task, head: string, record: { id: string; record: ReviewRecordV1 }, hold: RecordHold, implementer: string, hosts: string, next?: string): string {
   const pr = task.sdlc?.pr, { reviewer } = record.record;
   const why = hold.cause === "unnamed" ? `names no implementer (reviewer.implementer is missing), so nobody can tell whether its reviewer ${reviewer.id} is independent of ${implementer}, who filed the change`
     : `is by ${reviewer.id}, which AREV cannot accept as independent of ${hold.of}${hold.of === implementer ? ", who filed the change" : `, whom the record names. ${implementer} filed the change`}`;
   return `PR #${pr} stays in review at ${head}: the AREV record ${record.id.slice(0, 8)} ${why}. It gives no task on this head a verdict, and the hub starts no other run by itself. ${hosts}`
-    + ` To start exactly one more run, the person runs ahub task assign ${task.id} arev --role reviewer, or the conductor calls hub_task_assign with peer arev and role reviewer. hub_review is the override.`;
+    + `${next ? ` The AREV rounds stop is latched too, so a retry is refused until a person decides it. ${next} After that, to` : " To"} start exactly one more run, the person runs ahub task assign ${task.id} arev --role reviewer, or the conductor calls hub_task_assign with peer arev and role reviewer. hub_review is the override.`;
 }
 
-/** Read `arev host --json` into one line. Only known words leave it: host ids, two reasons and a time. */
+/** Read `arev host --worktree --json` into one line. Only known words leave it: host ids, two reasons and a time. */
 export function hostLine(stdout: string | undefined, pr: number, implementer: string): string {
   const change = " arev host cooldown <host> --until <duration> skips a host, and --clear brings it back.";
   try {
-    const answer = JSON.parse(stdout ?? "") as { host?: unknown; considered?: unknown }, parts: string[] = [];
+    const answer = JSON.parse(stdout ?? "") as { host?: unknown; considered?: unknown; preview?: { run?: unknown } }, parts: string[] = [];
     const known = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
     for (const row of Array.isArray(answer.considered) ? answer.considered as Record<string, unknown>[] : []) {
       if (!known(row?.host) || row.host === implementer || modelVendorOf(row.host) !== undefined && modelVendorOf(row.host) === modelVendorOf(implementer)) continue;
-      if (row.skipped === "unavailable") parts.push(`${row.host} is not installed`);
+      if (row.skipped === "unavailable") parts.push(`${row.host} is not installed outside this worktree`);
       if (row.skipped === "cooldown") parts.push(`${row.host} is in a quota cooldown${typeof row.until === "string" && /^[0-9T:.-]{10,30}Z$/.test(row.until) ? ` until ${row.until}` : ""}`);
     }
-    return `${parts.length ? `Refused independent hosts: ${parts.join(", ")}.` : "No independent host is refused now."} The next run would use ${known(answer.host) ? answer.host : "no host"}.${change}`;
-  } catch { return `The host check gave no answer; arev host --pr ${pr} --implementer ${implementer} shows which hosts are refused.${change}`; }
+    return `${parts.length ? `Refused independent hosts: ${parts.join(", ")}.` : "No independent host is refused now."} The next run would ${known(answer.host) ? answer.preview?.run === "refused" ? `be refused, because ${answer.host} finds no installed arev command` : `use ${answer.host}` : "find no host"}.${change}`;
+  } catch { return `The host check gave no answer; arev host --pr ${pr} --implementer ${implementer} --worktree shows which hosts are refused.${change}`; }
 }
 
-/** `arev host` starts no reviewer and writes nothing. */
+/** `arev host` starts no reviewer and writes nothing. It exits nonzero with the same JSON when no host can run. */
 export async function readHosts(executable: string | undefined, argv0: string, cwd: string, pr: number, implementer: string, signal: AbortSignal): Promise<string | undefined> {
-  return executable && childOutput([executable, "host", "--pr", String(pr), "--implementer", implementer, "--json"], { argv0, cwd }, 10_000, signal);
+  return executable && childOutput([executable, "host", "--pr", String(pr), "--implementer", implementer, "--worktree", "--json"], { argv0, cwd, anyExit: true }, 10_000, signal);
 }

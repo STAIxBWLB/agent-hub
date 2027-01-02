@@ -23,7 +23,7 @@ import { activeReviewStop, roundsAction } from "./review-stop.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 import { githubOriginRepository } from "./task-repository.ts";
 import { arevGateCause, carriedBlockingIds } from "./arev-carried.ts";
-import { filedImplementer, heldNotice, hostLine, independentOf, readHosts, recordHold, type FilingLookup } from "./arev-implementer.ts";
+import { filedImplementer, foreignOrigin, heldNotice, hostLine, incompleteFiling, independentOf, readHosts, recordHold, type FilingLookup } from "./arev-implementer.ts";
 import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
 import type { Board, HistoryEntry, Task } from "./board.ts";
 
@@ -388,8 +388,8 @@ export class ArevReviewer {
   request(task: Task): void {
     if (this.stopped || task.state !== "in_review") return;
     const head = task.refs.commit;
-    if (!head || !FULL.test(head)) return;
     if (this.d.isPrivate(task)) return;
+    if (!head || !FULL.test(head)) return void (this.filed(task) && this.tellPr(task, `${task.id}:incomplete-filing`, () => incompleteFiling(task)));
     const key = `${task.id}:${head}`;
     if (this.inflight.has(key)) return;
     void this.start(task.id, head);
@@ -400,6 +400,7 @@ export class ArevReviewer {
   private author(task: Task, head: string): ReturnType<typeof filedImplementer> {
     return this.filed(task) ? filedImplementer(this.d.filing!, task, head) : { peer: task.owner ?? undefined };
   }
+  private foreign(task: Task, root: string): string | undefined { return this.filed(task) ? foreignOrigin(task, root) : undefined; }
   private attempts(task: Task, head: string): string {
     return this.filed(task) ? `${task.sdlc?.repo?.toLowerCase()}#${task.sdlc!.pr}:${head}` : `${task.id}:${head}`;
   }
@@ -541,12 +542,16 @@ export class ArevReviewer {
     if (this.inflight.has(key)) throw new Error(`task #${task.id}: an AREV run is in flight for ${head}; wait for its result`);
     const filed = this.filed(task), { peer: implementer, unknown } = this.author(task, head);
     if (unknown) throw new Error(`task #${task.id}: ${unknown.reason}`);
+    const foreign = this.foreign(task, this.d.root(task));
+    if (foreign) throw new Error(`task #${task.id}: ${foreign}, then ask again`);
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(this.d.root(task), head, task.sdlc?.pr, task.owner ?? undefined); }
     catch (error) { throw new Error(`task #${task.id}: the AREV gate cannot answer for ${head} (${oneLine(error)}), so no retry starts; hub_review is the override`); }
     const hold = filed && read && recordHold(this.d.root(task), read.record, implementer!);
     if (read && !hold) throw new Error(`task #${task.id}: the AREV record ${read.id.slice(0, 8)} exists for ${head}; the hub applies it on its next pass, and hub_review is the override`);
     const counted = this.attempts(task, head), failed = this.failures.get(counted) ?? 0;
+    // The request belongs to the PR head, so a second card cannot ask for the same run while it is owed or in flight.
+    if (hold && this.retries.get(counted) === read!.seq && failed < (this.limits.get(counted) ?? ATTEMPTS)) throw new Error(`task #${task.id}: one more AREV run is already requested for PR #${task.sdlc!.pr} at ${head}; wait for its result`);
     if (!hold && failed < (this.limits.get(counted) ?? ATTEMPTS)) throw new Error(`task #${task.id}: AREV has not stopped for ${head}; the hub starts the run itself on its next pass, within five minutes`);
     return () => {
       this.limits.set(counted, failed + 1);
@@ -582,10 +587,11 @@ export class ArevReviewer {
     try { if (!this.stopped && !this.abort.signal.aborted) this.d.notice(task, line, true); } catch { /* a notice failure never stops the review */ }
   }
 
-  private tellHeld(task: Task, head: string, root: string, read: NonNullable<ReturnType<typeof readArevRecord>>, hold: NonNullable<ReturnType<typeof recordHold>>, implementer: string): Promise<void> {
+  private tellHeld(task: Task, head: string, root: string, read: NonNullable<ReturnType<typeof readArevRecord>>, hold: NonNullable<ReturnType<typeof recordHold>>, implementer: string, keptNote = ""): Promise<void> {
     const pr = task.sdlc!.pr!, hosts = this.d.hosts ?? ((...at) => readHosts(this.d.executable(), ARGV0, ...at, this.abort.signal));
+    const next = localLatchedRounds(root, head, pr)?.latched ? roundsAction(task, false, undefined, this.d.decisionAvailable?.(task)) : undefined;
     return this.tellPr(task, `${this.attempts(task, head)}:held:${read.seq}`, async () =>
-      heldNotice(task, head, read, hold, implementer, hostLine(await hosts(root, pr, implementer).catch(() => undefined), pr, implementer)));
+      heldNotice(task, head, read, hold, implementer, hostLine(await hosts(root, pr, implementer).catch(() => undefined), pr, implementer), next) + keptNote);
   }
 
   private current(id: number, head: string): Task | undefined {
@@ -610,6 +616,8 @@ export class ArevReviewer {
       return;
     }
     if (unknown) return await this.tellPr(unknown.card, unknown.key, () => unknown.reason);
+    const foreign = this.foreign(task, root);
+    if (foreign) return this.tell(task, head, "origin", `Task #${id} stays in_review: ${foreign}. The hub checks again on its next pass; hub_review is the override.`);
     let read: ReturnType<typeof readArevRecord>;
     try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
     catch (error) {
@@ -685,7 +693,7 @@ export class ArevReviewer {
         if (!(task = stillCurrent()) || this.stopped) return;
         // #2693: another card's run may have recorded or failed while this one waited. Two cards at one head pay for one run.
         if (filed && !launch && changed()) return this.execute(id, head);
-        if ((this.failures.get(key) ?? 0) !== failed) return;
+        if ((this.failures.get(key) ?? 0) !== failed || this.foreign(task, root)) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
           this.tell(task, head, "rounds-held", `Task #${id} stays in_review: the AREV rounds stop is latched. ${roundsAction(task, boardHeld, this.d.projectRoot, this.d.decisionAvailable?.(task))}`);
@@ -732,11 +740,14 @@ export class ArevReviewer {
       try { read = readArevRecord(root, head, pr, task.owner ?? undefined); }
       catch (error) { gateError = oneLine(error); read = undefined; }
       if (read?.seq === before) read = undefined; // the record this run was to replace is not its result
-      if (!(task = stillCurrent()) || this.stopped) return;
+      if (this.stopped) return;
+      // The host-selection refusal happens before AREV starts a reviewer.
+      const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
+      const row = stillCurrent();
+      // A paid run of a PR head counts for the head, also when the card that started it has left the review (#2693).
+      if (!read && !unavailable && (filed || row)) this.failures.set(key, failed + 1);
+      if (!(task = row)) return;
       if (!read) {
-        // The host-selection refusal happens before AREV starts a reviewer.
-        const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
-        if (!unavailable) this.failures.set(key, failed + 1);
         const reason = gateError ? `the gate could not read the result (${gateError})`
           : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
         // #2109: this reaches a daemon of this release or later that a newer launcher has left behind. One from before this release runs its own old code: there the `daemonRestart` row of a newer `ahub status` names the restart.
@@ -757,13 +768,12 @@ export class ArevReviewer {
     const latest = stillCurrent();
     if (!latest || this.stopped || launch && activeReviewStop(latest)) return;
     const dependent = holds(read);
-    if (dependent) return await this.tellHeld(latest, head, root, read, dependent, implementer!);
+    if (dependent) return await this.tellHeld(latest, head, root, read, dependent, implementer!, keptNote);
     const verdict = verdictOf(latest, head, root, read);
-    const strict = launch || verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head);
-    if (strict || filed) {
+    if (launch || filed || verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head)) {
       const original = read;
       verdict.currentRecord = () => {
-        if (this.stopped || !stillCurrent() || (strict && pr !== undefined && (!repository || githubOriginRepository(root) !== repository.toLowerCase()))) return false;
+        if (this.stopped || !stillCurrent() || (pr !== undefined && (!repository || githubOriginRepository(root) !== repository.toLowerCase()))) return false;
         try {
           const confirmed = readArevRecord(root, head, pr, owner ?? undefined);
           return !!confirmed && confirmed.id === original.id && confirmed.ok === original.ok

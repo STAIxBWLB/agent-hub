@@ -299,6 +299,67 @@ test("a retry that fails is used up, and the old record is not its result (#2693
   expect(r.jobs).toHaveLength(3);
 });
 
+test("a retry whose card is cancelled during the run still counts for the PR head (#2693 AC7)", async () => {
+  const r = await rig({ host: "codex" });
+  await r.file(CHANGE); await r.file(VERIFIER);
+  r.state.run = async () => { r.step(VERIFIER, "withdrawn", { state: "cancelled" }); return { code: 1, stderr: "the reviewer failed" }; };
+  await r.retry(VERIFIER); await r.pass(); await r.pass();
+  expect(r.jobs).toHaveLength(2);
+});
+
+test("two cards of one head cannot both ask for a retry, in flight or still owed (#2693 AC7)", async () => {
+  const r = await rig({ host: "codex" }), retries = (id: number) => r.board.get(id)!.history.filter(entry => entry.event === "arev retry").length;
+  await r.file(CHANGE); await r.file(VERIFIER);
+  let open!: () => void;
+  const gate = new Promise<void>(resolve => { open = resolve; });
+  r.state.run = async () => { await gate; return { code: 1, stderr: "No selected reviewer executable is available" }; };
+  await r.tasks.assignTo(CHANGE, "arev", USER, true, "reviewer");
+  await expect(r.retry(VERIFIER)).rejects.toThrow("already requested for PR #7");
+  open(); await r.settle();
+  await expect(r.retry(VERIFIER)).rejects.toThrow("already requested for PR #7");
+  await expect(r.retry(CHANGE)).rejects.toThrow("already requested for PR #7");
+  expect([retries(CHANGE), retries(VERIFIER)]).toEqual([1, 0]);
+});
+
+test("a checkout of another repository gets no run, no retry and no verdict (#2693)", async () => {
+  const r = await rig({ host: "codex" });
+  await r.file(CHANGE);
+  r.git("remote", "set-url", "origin", "https://github.com/example/fork.git");
+  await expect(r.retry(CHANGE)).rejects.toThrow("is not example/repo");
+  r.record("codex", "kimi");
+  await r.pass(); await r.pass();
+  expect(r.jobs).toHaveLength(1);
+  expect(r.states(CHANGE)).toEqual(["in_review"]);
+  expect(r.about("is not example/repo")).toHaveLength(1);
+  r.git("remote", "set-url", "origin", "https://github.com/example/repo.git");
+  r.record("codex", "kimi"); // the ledger belongs to origin, so the fork's record does not count here
+  await r.pass();
+  expect(r.states(CHANGE)).toEqual(["approved"]);
+});
+
+test("a filing that names only a branch is explained once, and the step it names works (#2693 AC4)", async () => {
+  const r = await rig();
+  await r.file(CHANGE, { branch: "work" }); await r.pass(); await r.pass();
+  expect(r.jobs).toEqual([]);
+  expect(r.about("its filing names no full commit")).toHaveLength(1);
+  await r.file(CHANGE);
+  expect(r.jobs).toEqual(["codex"]);
+});
+
+test("the hold notice keeps a retained run and a latched round decision (#2693 AC6)", async () => {
+  const { heldNotice } = await import("../src/hub/arev-implementer.ts");
+  const r = await rig({ host: "codex" }), id = r.record("claude"), event = readLedger(r.dir).findLast(row => row.type === "record")! as never as { record: Parameters<typeof heldNotice>[2]["record"] };
+  const notice = (next?: string) => heldNotice(r.board.get(CHANGE)!, r.head, { id, record: event.record }, { cause: "dependent", of: "codex" }, "codex", "", next);
+  expect(notice()).not.toContain("rounds stop");
+  expect(notice("The person decides.")).toContain("refused until a person decides it. The person decides. After that, to start exactly one more run");
+  const fresh = await rig({ host: "codex" });
+  fresh.state.run = async job => { const out = job.argv[job.argv.indexOf("--out") + 1]!; mkdirSync(out, { recursive: true }); writeFileSync(join(out, "transcript.txt"), "x"); fresh.record("codex"); return { code: 1, stderr: "cleanup failed" }; };
+  fresh.reviewer()["d"].failedRoot = () => reviewScratch(cleanups)("ahub-impl-failed-");
+  await fresh.file(CHANGE);
+  expect(fresh.about(HELD)).toHaveLength(1);
+  expect(fresh.about(HELD)[0]).toContain("Inspect the failed run at ");
+});
+
 test("a retry is refused without an implementer, and for a record that counts (#2693)", async () => {
   const r = await rig();
   await r.file(VERIFIER);
@@ -457,11 +518,14 @@ test("the host line keeps only known words, and the real reader runs arev host (
   const { hostLine, readHosts } = await import("../src/hub/arev-implementer.ts");
   expect(hostLine("not json", 7, "codex")).toContain("arev host --pr 7 --implementer codex");
   const line = hostLine(JSON.stringify({ host: "claude; rm", considered: [{ host: "kimi", skipped: "unavailable" }, { host: "gpt", skipped: "cooldown" }, { host: "<x>", skipped: "cooldown" }, null] }), 7, "codex");
-  expect(line).toContain("Refused independent hosts: kimi is not installed.");
-  expect(line).toContain("The next run would use no host.");
+  expect(line).toContain("Refused independent hosts: kimi is not installed outside this worktree.");
+  expect(line).toContain("The next run would find no host.");
   const dir = reviewScratch(cleanups)("ahub-impl-host-"), exe = join(dir, "arev");
   writeFileSync(exe, "#!/bin/sh\necho \"$@\"\n"); chmodSync(exe, 0o755);
-  expect((await readHosts(exe, "arev", dir, 7, "codex", new AbortController().signal))?.trim()).toBe("host --pr 7 --implementer codex --json");
+  expect((await readHosts(exe, "arev", dir, 7, "codex", new AbortController().signal))?.trim()).toBe("host --pr 7 --implementer codex --worktree --json");
+  writeFileSync(exe, `#!/bin/sh\necho '{"reason":"blocked","considered":[{"host":"kimi","skipped":"cooldown","until":"2027-01-07T07:30:00.000Z"},{"host":"claude","skipped":"unavailable"}]}'\nexit 1\n`);
+  expect(hostLine(await readHosts(exe, "arev", dir, 7, "codex", new AbortController().signal), 7, "codex"))
+    .toContain("kimi is in a quota cooldown until 2027-01-07T07:30:00.000Z, claude is not installed outside this worktree. The next run would find no host.");
   expect(await readHosts(join(dir, "missing"), "arev", dir, 7, "codex", new AbortController().signal)).toBeUndefined();
 });
 
