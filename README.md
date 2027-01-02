@@ -5,7 +5,7 @@ Code, Codex, Kimi Code, Pi and a hub-owned local worker (plus Qwen Code, Jcode a
 Antigravity if you want them) share a message bus, a task board and a memory, each
 connected through its own native interface.
 
-Status: 0.75.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
+Status: 0.76.0, control protocol 17 (accepts 16). Bun + TypeScript, one loopback daemon per
 project. Site: [agent-hub.staix.net](https://agent-hub.staix.net).
 
 Inspect bounded task and attempt metadata with `ahub lineage show`; admit external
@@ -186,8 +186,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   a write, type an [exact release instruction](docs/operations.md#board-release-instructions-2257)
   in its managed Claude session. Recording shipment on the board grants no
   permission to tag or publish.
-  On the person's instruction that conductor may also run the person's SDLC steps
-  in its own session (`ahub sdlc accept`, `accept-departure`, `record`,
+  On the person's instruction, under the managed `AGENTS.md` rule, that conductor may
+  also run the person's SDLC steps (`ahub sdlc accept`, `accept-departure`, `record`,
   `release-assign`, `train` (not `report`) and `plan-review`), recorded under the
   conductor's name. `record`, `release-assign`, `train cut`, `train configure` and
   `plan-review` need a hub which announces `sdlc_person_steps`; on an older one
