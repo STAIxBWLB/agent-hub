@@ -10,6 +10,9 @@ export async function run({ args, caller, connect, liveTest }: CommandContext) {
       const message = parseInstructionHook(input, process.env);
       if (!message) return;
       const hub = await connect(2000);
-      try { await hub.request(message, 2000); } finally { hub.close(); }
+      try {
+        if (message.op === "pending" && !hub.features.includes("handoff_step")) delete message.intent;
+        await hub.request(message, 2000);
+      } finally { hub.close(); }
     } catch { /* Hook failure never alters the native prompt or reveals it. */ }
   }

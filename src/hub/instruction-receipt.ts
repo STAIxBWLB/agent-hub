@@ -22,12 +22,17 @@ export function canonicalInstruction(prompt: unknown): string | undefined {
   if (/[<>&]/u.test(args) || Buffer.from(args).includes(0)) return;
   return args;
 }
+/** The hook and the confirmed command must agree on what counts as a typed run. */
+export function typedRun(args: string): boolean {
+  return /^run(?:\s|$)/u.test(args);
+}
 export function instructionHash(args: string): string {
   return createHash("sha256").update(INSTRUCTION_PREFIX).update(Buffer.from([0])).update(args).digest("hex");
 }
 // used-by: test/instruction-receipt.test.ts
 export interface PendingInstruction {
   session: string; promptId: string; transcript: string; home: string; cwd: string; project: string; hash: string; peer?: string;
+  intent?: true;
 }
 interface Row {
   id: string; session: string; prompt_id: string; transcript: string; home: string; cwd: string; project: string; hash: string; peer: string | null; created: number; state: string; uses: number; record_uuid: string | null;
@@ -70,7 +75,10 @@ function commandRecord(raw: unknown, row: Row, now: number): { uuid: string; arg
   const match = /^<command-message>agent-hub:ahub<\/command-message>\n<command-name>\/agent-hub:ahub<\/command-name>\n<command-args>([\s\S]*)<\/command-args>$/.exec(message.content);
   if (!match) return;
   const args = canonicalInstruction(`${INSTRUCTION_PREFIX} ${match[1]!}`);
-  if (args === undefined || instructionHash(args) !== row.hash) return;
+  if (args === undefined) return;
+  const digest = instructionHash(args);
+  // An intent tag cannot confirm a run. Untagged hashes include receipts written by older hooks.
+  if (row.hash !== digest && (typedRun(args) || row.hash !== "intent:" + digest)) return;
   return { uuid: record.uuid.toLowerCase(), args };
 }
 
@@ -111,7 +119,7 @@ export class InstructionReceipts {
     this.db.query("INSERT INTO instructed_mode(id, mode) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET mode = excluded.mode").run(value);
   }
   pending(value: PendingInstruction, now: number): boolean {
-    if (!UUID.test(value.session) || !UUID.test(value.promptId)
+    if (!UUID.test(value.session) || !UUID.test(value.promptId) || value.intent !== undefined && value.intent !== true
       || !/^[0-9a-f]{64}$/.test(value.hash) || !Number.isSafeInteger(now) || now < 0 || !isAbsolute(value.home) || !isAbsolute(value.cwd) || !isAbsolute(value.project) || !isAbsolute(value.transcript)
       || [value.home, value.cwd, value.project, value.transcript].some(path => path.length > 4096 || /[\p{Cc}\p{Cf}]/u.test(path))
       || value.peer !== undefined && !/^[a-z][a-z0-9_-]{0,63}$/.test(value.peer)) return false;
@@ -121,14 +129,15 @@ export class InstructionReceipts {
       const count = this.db.query("SELECT COUNT(*) AS n FROM instruction_receipts").get() as { n: number };
       if (count.n >= MAX_RECEIPTS) return false;
       return this.db.query("INSERT OR IGNORE INTO instruction_receipts(id, session, prompt_id, transcript, home, cwd, project, hash, peer, created, state) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')")
-        .run(randomUUID(), value.session, value.promptId, value.transcript, value.home, value.cwd, value.project, value.hash, value.peer ?? null, now).changes === 1;
+        .run(randomUUID(), value.session, value.promptId, value.transcript, value.home, value.cwd, value.project, value.intent ? "intent:" + value.hash : value.hash, value.peer ?? null, now).changes === 1;
     })();
   }
-  /** Route a session with a recent instruction, even an already used one, to
-   * the exact handler. This test grants no authority and consumes nothing. */
-  hasRecentInstruction(session: string): boolean {
-    return !!this.db.query("SELECT 1 FROM instruction_receipts WHERE session = ? AND created > ? LIMIT 1")
-      .get(session, this.clock() - MAX_AGE_MS);
+  /** Routing only. Never read a transcript named by a hook to decide this.
+   * A used or stopped run, an older hook, or ambiguous ordering stays exact. */
+  requiresExactHandoff(session: string): boolean {
+    const [latest, previous] = this.db.query("SELECT created, hash FROM instruction_receipts WHERE session = ? AND created > ? ORDER BY created DESC LIMIT 2")
+      .all(session, this.clock() - MAX_AGE_MS) as Pick<Row, "created" | "hash">[];
+    return !!latest && (previous?.created === latest.created || !/^intent:[0-9a-f]{64}$/.test(latest.hash));
   }
   forPeer(peer: string): { confirmReceipt(session: string, now: number): Promise<ConfirmedInstruction | undefined>; confirmIntent(session: string, now: number): Promise<ConfirmedInstruction | undefined> } {
     return { confirmReceipt: (session, now) => this.confirmForPeer(session, now, peer).catch(() => undefined), confirmIntent: (session, now) => this.confirmForPeer(session, now, peer, true).catch(() => undefined) };

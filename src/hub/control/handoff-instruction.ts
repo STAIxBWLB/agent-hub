@@ -125,7 +125,7 @@ export function conversationalHandoff(scope: DaemonScope, m: ControlMessage, exa
     if (personOrConductor(peer, ports, step, command) !== "conductor") return refuse(denied);
     const live = scope.operationalCurrent(sock);
     live();
-    if (msg.session && scope.instructionReceipts.hasRecentInstruction(msg.session))
+    if (msg.session && scope.instructionReceipts.requiresExactHandoff(msg.session))
       return exact(scope, { ...m, msg: { ...msg, t: "instruction_execute" } });
     const argv = ["task", "handoff", ...msg.handoff];
     const handoff = exactHandoff(argv);
@@ -138,17 +138,20 @@ export function conversationalHandoff(scope: DaemonScope, m: ControlMessage, exa
       live();
       if (sock.data !== c || c.peer !== peer || c.toolsOwner || c.externalOwner || c.closed || !grant.current()
         || scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld
-        || msg.session && scope.instructionReceipts.hasRecentInstruction(msg.session)) throw new HandoffRefusal("no_authority", `${denied} Verify the conductor with ahub roles.`);
+        || msg.session && scope.instructionReceipts.requiresExactHandoff(msg.session)) throw new HandoffRefusal("no_authority", `${denied} Verify the conductor with ahub roles.`);
       targets();
       const task = handoff.taskId !== undefined ? scope.board.get(handoff.taskId) : undefined;
+      if (inputs.some(text => Buffer.byteLength(text) > SCREEN_MAX_BYTES))
+        throw new HandoffRefusal("invalid", `Handoff arguments exceed the ${SCREEN_MAX_BYTES}-byte privacy screen limit. Shorten the arguments and check ahub task handoff --list before retrying.`);
       if (handoff.taskId !== undefined && (!task || scope.tasks.isPii(task) || task.signals.includes("pii_path") || task.signals.includes("pii"))
-        || inputs.some(text => Buffer.byteLength(text) > SCREEN_MAX_BYTES || !scope.tasks.publicMetadataText(text))) throw privacy();
+        || inputs.some(text => !scope.tasks.publicMetadataText(text))) throw privacy();
     };
     const run = async () => {
       current();
       for (const text of inputs) {
         const clear = await clearInstructionInput(scope, text);
         current();
+        if (clear === undefined) throw new HandoffRefusal("pii_task", "The privacy screen is unavailable or timed out. Check ahub status and restore screening before retrying.");
         if (!clear) throw privacy();
       }
       const admitted = scope.admitOperational(sock, handoff.command, true);

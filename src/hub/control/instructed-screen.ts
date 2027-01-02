@@ -18,7 +18,7 @@ export function screenInputs(args: string, form: ExactForm, context?: string) {
 }
 
 /** Shared time bound for each public instruction input. An unavailable verdict never clears it. */
-export async function clearInstructionInput(scope: DaemonScope, input: string): Promise<boolean> {
+export async function clearInstructionInput(scope: DaemonScope, input: string): Promise<boolean | undefined> {
   const screen = scope.opts.piiScreen ?? ((text: string) => screenPii(text, {
     ...(scope.config.mlx.enabled === false ? {} : { device: () => ensureMlx(scope.config.mlx) }),
     onCampus: scope.onCampus, omni: scope.omni, fixedModel: () => scope.activeRouting().local.fixed_model,
@@ -28,7 +28,7 @@ export async function clearInstructionInput(scope: DaemonScope, input: string): 
     screen(input).catch(() => undefined),
     new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), SCREEN_TIMEOUT_MS); }),
   ]).finally(() => clearTimeout(timer));
-  return verdict?.label === "clear";
+  return verdict?.label === "clear" ? true : verdict?.label === "pii" ? false : undefined;
 }
 
 /** Recheck the live session and the original instruction after screening each input. */

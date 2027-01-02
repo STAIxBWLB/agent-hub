@@ -311,6 +311,8 @@ export function sdlcMessage(scope: DaemonScope, m: ControlMessage): void {
       if (!personStep) return void reply({ ok: false, error: "SDLC readback is console only; task owners record ids through hub_sdlc_record" });
       if (msg.op === "accept") {
         const fallback = "If unavailable, ask the person to run it in a terminal.";
+        if (c.role === "tools" && c.peer && !c.toolsOwner && !c.externalOwner && conductorPeer(scope.config.roles) === c.peer && (scope.turns.get(c.peer)?.private || scope.contextPii(c.peer)))
+          return void reply({ ok: false, error: CONVERSATION_ROUTE + " Private work is active. Finish it and retry in a public turn. " + fallback });
         const command = c.role === "tools" && c.peer && !c.toolsOwner && !c.externalOwner && !scope.turns.get(c.peer)?.private && !scope.contextPii(c.peer)
           && Number.isSafeInteger(msg.id) && msg.id > 0 && Number.isSafeInteger(msg.issue) && msg.issue > 0 && (msg.repo === undefined || isGitHubRepository(msg.repo))
           ? `\n\ncd ${shellQuote(scope.opts.cwd)} && ahub sdlc accept ${msg.id} --issue ${msg.issue}${msg.repo ? " --repo " + msg.repo : ""}` : "";
