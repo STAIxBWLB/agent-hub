@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { autoAdmit, type PublishManifestEntry } from "../scripts/compat-publish.ts";
+import { autoAdmit, planCompatPublish, SOURCE_LEGS, upstreamIdentities, type PublishManifestEntry } from "../scripts/compat-publish.ts";
 import { SOURCES, type WatchSource } from "../scripts/agent-compat-watch.ts";
 
-// #1808: one published CLI release must open at most one compatibility PR, because the bundles of two PRs edit the same compat.ts and server.js from one base.
-// So no two ids that can open a PR may share an upstream package or repository. An id can open one when the real auto-admit rule of the publisher allows it
-// (the manifest flag, the codex-review and agy exclusions, and no required account or TUI leg), read from the real manifest.
+// #1808, #2473: count planned PRs per upstream release. Several eligible ids can share a PR.
 const ROOT = resolve(import.meta.dir, "..");
 const manifestFile = (): Record<string, PublishManifestEntry> => (JSON.parse(readFileSync(resolve(ROOT, "scripts/compat-receipts/manifest.json"), "utf8")) as { entries: Record<string, PublishManifestEntry> }).entries;
 const capable = (manifest: Record<string, PublishManifestEntry>): string[] => Object.entries(manifest).filter(([id, entry]) => autoAdmit(id, entry)).map(([id]) => id).sort();
@@ -18,11 +16,35 @@ const duplicates = (ids: string[]): string[] => {
 };
 
 test("the PR-capable ids are the ones the policy names, so the set cannot grow unnoticed", () => {
-  expect(capable(manifestFile())).toEqual(["claude-implementer", "jcode", "kimi-review", "pi", "qwen"]);
+  expect(capable(manifestFile())).toEqual(["claude-implementer", "jcode", "kimi-acp", "kimi-review", "pi", "qwen"]);
 });
 
-test("no two PR-capable ids share an upstream package or repository, so one CLI release opens at most one PR", () => {
-  expect(duplicates(capable(manifestFile()))).toEqual([]);
+// Use the real manifest, including the review-only legs that make a shared PR a draft.
+function planned(manifest: Record<string, PublishManifestEntry>, upstreams = upstreamIdentities(SOURCES)) {
+  const ids = capable(manifest), version = "9.9.9";
+  const artifacts = ids.map(id => {
+    const entry = manifest[id]!, method = entry.install.method;
+    const integrity = method === "npm-exact" ? "sha512-" + Buffer.alloc(64).toString("base64") : "sha256:" + "a".repeat(64);
+    const legs = entry.legs.map(leg => {
+      const cause = !leg.runnerOS.includes("macos") ? "platform" : SOURCE_LEGS.has(leg.id) ? "source-review-required" : "ok";
+      return { id: leg.id, requiredForAdmission: leg.requiredForAdmission, status: cause === "ok" ? "pass" : "not-run", cause, reason: "", nextStep: "" };
+    });
+    return { schemaVersion: 1, id, version, procedureReceipt: entry.receipt, runnerOS: "macos", architecture: "arm64", generatedAt: "2027-01-02T00:00:00Z",
+      bounds: { totalMs: 100, legMs: 50, cleanupMs: 10, outputMs: 10 }, elapsedMs: 1, ownedStopConfirmed: true, processCleanup: "unproven", processCleanupReason: "",
+      containment: "disposable-runner-lifetime", autoAdmit: false, eligible: false, artifact: { method, integrity }, integrity,
+      installation: { status: "pass", cause: "ok", reason: "", nextStep: "" }, legs,
+      outcome: legs.some(l => l.requiredForAdmission && l.status !== "pass") ? "not-run" : "pass" };
+  });
+  const { actions } = planCompatPublish({ manifest, upstreams, candidates: ids.map(id => ({ id, version })), artifacts, existingPullRequests: [], dryRun: false });
+  const prs = actions.flatMap(a => a.kind === "create-group-pr" ? [a.ids] : a.kind === "create-pr" ? [[a.id]] : []);
+  expect(prs.flat().sort()).toEqual(ids);
+  return prs;
+}
+
+test("one planned PR per upstream release covers every eligible id, including both Kimi contracts", () => {
+  const prs = planned(manifestFile());
+  expect(duplicates(prs.map(ids => ids[0]!))).toEqual([]);
+  expect(prs).toContainEqual(["kimi-acp", "kimi-review"]);
 });
 
 test("codex-review and agy never open a PR even with the flag on and every measurable leg passing", () => {
@@ -34,13 +56,14 @@ test("codex-review and agy never open a PR even with the flag on and every measu
   expect(capable(manifest)).not.toContain("agy");
 });
 
-test("making kimi-capabilities PR-capable makes the check fail, because it shares kimi-review's package", () => {
+test("the check detects a separate PR for kimi-capabilities on the same Kimi release", () => {
   const manifest = manifestFile();
   expect(capable(manifest)).not.toContain("kimi-capabilities");
   manifest["kimi-capabilities"] = { ...manifest["kimi-capabilities"]!, autoAdmit: true };
   const ids = capable(manifest);
   expect(ids).toContain("kimi-capabilities");
-  const found = duplicates(ids);
+  const split = planned(manifest, { ...upstreamIdentities(SOURCES), "kimi-capabilities": "npm:split" });
+  const found = duplicates(split.map(group => group.at(-1)!));
   expect(found).toHaveLength(1);
   expect(found[0]).toContain("share npm:@moonshot-ai/kimi-code");
   expect(found[0]).toContain("kimi-capabilities");
@@ -50,7 +73,8 @@ test("making kimi-capabilities PR-capable makes the check fail, because it share
 test("the same holds for qwen-capabilities and for a fixture whose SOURCES identity differs", () => {
   const manifest = manifestFile();
   manifest["qwen-capabilities"] = { ...manifest["qwen-capabilities"]!, autoAdmit: true };
-  expect(duplicates(capable(manifest))).toHaveLength(1);
+  const split = planned(manifest, { ...upstreamIdentities(SOURCES), "qwen-capabilities": "npm:split" });
+  expect(duplicates(split.map(group => group[0]!))).toHaveLength(1);
   expect(identity(SOURCES["kimi-review"])).toBe(identity(SOURCES["kimi-capabilities"]));
   expect(identity(SOURCES["kimi-review"])).not.toBe(identity(SOURCES["qwen"]));
 });

@@ -268,6 +268,22 @@ test("#2466 retry with every candidate merged still prepares a tracker artifact"
   expect(f.calls).toEqual([]);
 });
 
+for (const referenceOnly of [false, true]) test("#2473 observe retry distinguishes proof from an install reference: referenceOnly=" + referenceOnly, async () => {
+  const f = mergedCandidate(["pi"]);
+  const file = join(f.root, "scripts/compat-receipts/manifest.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  manifest.entries.pi.observe = true;
+  manifest.entries.pi.autoAdmit = !referenceOnly;
+  writeFileSync(file, JSON.stringify(manifest));
+  writeFileSync(join(f.root, SOURCE), f.source.replace('gate: "contract"', referenceOnly ? 'referenceOnly: true, gate: "observe"' : 'gate: "observe"'));
+  const result = await prepareCompatArtifacts(f.retry, { head: () => head, build: f.build });
+  expect(result.watch.verified).toEqual(referenceOnly ? [] : ["pi"]);
+  expect(result.watch.candidates).toEqual(referenceOnly ? [{ id: "pi", version: "1.1.0" }] : []);
+  expect(result.plan.actions).toMatchObject(referenceOnly ? [{ kind: "update-drift", cause: "policy" }] : []);
+  expect(result.bundles).toEqual([]);
+  expect(f.calls).toEqual([]);
+});
+
 test("#2466 retry cannot hide a malformed merged candidate summary", async () => {
   const f = mergedCandidate(["pi", "qwen"]);
   writeFileSync(join(f.summariesDir, "compat-receipt-pi-1.1.0/summary.json"), '{"id":"pi","version":"1.1.0"}');
