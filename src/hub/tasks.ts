@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filingFact, linking, noteRelink, type Filing } from "./filing-fact.ts";
+import { filingFact } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -970,7 +970,6 @@ export class Tasks {
     d.board.trackPlanRevisions = () => (d.sdlc?.config().mode ?? "off") !== "off";
     this.repositories = new TaskRepositories(d.cwd, d.repository);
     d.board.onTaskCommitted = (task, previous) => {
-      for (const filing of this.filings) noteRelink(filing, task, previous);
       this.backlog.observeReadiness(task, previous);
       if (task.history.at(-1)?.event !== "ready held") this.entries.observe(task, previous);
     };
@@ -6758,8 +6757,6 @@ export class Tasks {
 
   /** Tasks whose check is queued or running, and the owner it was started for. */
   private readonly checking = new Map<number, PeerId | null>();
-  /** #2693: the completions under way, from the call to the write, a completion check included. */
-  private readonly filings = new Set<Filing>();
   private checkQueue: Promise<void> = Promise.resolve();
   private pendingChecks = 0;
   /** Checks queued or running, until their result is on the board: a recovery commit waits for them. */
@@ -6821,9 +6818,7 @@ export class Tasks {
   }
 
   async done(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
-    const filing: Filing = {};
-    this.filings.add(filing);
-    try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved, filing); }
+    try { return await this.doneWithHandoff(by, id, summary, refs, deliverables, specAck, resolved); }
     catch (error) {
       const handoff = (refs as ManagedHandoffRefs<typeof MANAGED_HANDOFF> | undefined)?.[MANAGED_HANDOFF];
       if (!handoff) throw error;
@@ -6848,14 +6843,12 @@ export class Tasks {
       }
       throw PostEffectFailure.completionRefused(error, true);
     }
-    finally { if (!filing.checking) this.filings.delete(filing); }
   }
 
-  private async doneWithHandoff(by: PeerId, id: unknown, summary: string | undefined, refs: TaskRefs | undefined, deliverables: unknown, specAck: unknown, resolved: unknown, filing: Filing): Promise<Task> {
+  private async doneWithHandoff(by: PeerId, id: unknown, summary?: string, refs?: TaskRefs, deliverables?: unknown, specAck?: unknown, resolved?: unknown): Promise<Task> {
     const observerExcluded = this.observerExcluded(by);
     const requestCheck = this.requestCheck(by);
     const initial = this.need(id, false, true);
-    filing.task = initial.id;
     this.mine(initial, by, "owner", true);
     this.offeredReviewCheck(initial, initial.owner ?? by);
     const reviewObserverTurn = observerExcluded || this.reviewObserverTurn(by, initial.id);
@@ -6919,15 +6912,13 @@ export class Tasks {
       if (handoff) { managedRevision = row.history.length; if (link) link.managedRevision = managedRevision; }
       return row;
     };
-    // #2693: with the PR just found for the card, if it had none. `onTaskCommitted` sees any other link the card gets before the write.
-    Object.assign(filing, { link: this.withLink(initial, link, refs).sdlc, head: submittedCommit });
     const current = () => stageHandoff(this.stagedSpec(by, this.withLink(valid(), link, refs), specCarry));
     task = current();
     const recordedReceipt = handoff ? this.d.board.get(task.id)?.sdlc : undefined;
     if (handoff?.repo && handoff.pr && task.sdlc &&
       (recordedReceipt?.pr !== handoff.pr || recordedReceipt?.localHead !== handoff.commit)) {
       const receipt = sdlcReceipt({ localHead: handoff.commit, localResult: "unknown" }, task.sdlc, this.d.sdlc?.config() ?? sdlcConfig(undefined));
-      const recorded = linking(filing, () => this.d.board.update(task.id, HUB, "lifecycle", { sdlc: receipt }));
+      const recorded = this.d.board.update(task.id, HUB, "lifecycle", { sdlc: receipt });
       managedRevision = recorded.history.length;
       if (link) link.managedRevision = managedRevision;
       if (refresh) refresh.revision = managedRevision;
@@ -6978,7 +6969,7 @@ export class Tasks {
     }
     if (task.state === "proposed" || task.state === "changes_requested") task = this.withLink(ownWrite(task.id, by, "accepted", { state: "in_progress" }, WITH_DONE), link, refs); // done without a separate accept
     const command = this.d.runCheck ? this.d.check?.(task.class, task) : undefined;
-    if (!command) return this.complete(task, by, summary, refs, "", withheld, "review", reviewAdmission, link, records, requestCheck, refresh, specInspection, false, resolvedReviewComments, reviewObserverTurn, filing);
+    if (!command) return this.complete(task, by, summary, refs, "", withheld, "review", reviewAdmission, link, records, requestCheck, refresh, specInspection, false, resolvedReviewComments, reviewObserverTurn);
     // The tool call returns now; a check can outlast an agent's tool timeout. The result decides what comes next.
     if (refresh?.state === "approved") { await this.unmergedForReopen(task, valid); task = current(); }
     this.checking.set(task.id, task.owner);
@@ -6988,15 +6979,14 @@ export class Tasks {
     const storedRefs = { ...task.refs, ...checkedRefs };
     this.warmRepository({ ...task, refs: { ...task.refs, ...checkedRefs } });
     this.assertSpecInspection(specInspection, { ...task, refs: storedRefs }, by);
-    const pending = linking(filing, () => write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS));
+    const pending = write(task.id, by, "done (checking)", { ...(refresh ? { state: "in_progress" as const } : {}), ...(refresh?.state === "approved" && !task.reviewer ? { reviewer: USER } : {}), codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), refs: checkedRefs, ...(task.sdlc ? { sdlc: task.sdlc } : {}) }, summary, { withheld: withheld || undefined, ...(records ? { deliverables: records } : {}), ...(specInspection.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     if (refresh) this.heldReviews.delete(pending.id);
     this.watchCi(pending);
     this.releaseNotice(`task ${this.publicTitle(pending)} done by ${by}; its check is queued or running: ${command}`);
     const seen = { events: pending.history.length, owner: pending.owner };
     this.pendingChecks++;
-    filing.checking = true;
     this.checkQueue = this.checkQueue
-      .then(() => this.finishChecked(pending.id, by, summary, command, seen, withheld, specInspection, resolvedReviewComments, reviewObserverTurn, observerExcluded, filing))
+      .then(() => this.finishChecked(pending.id, by, summary, command, seen, withheld, specInspection, resolvedReviewComments, reviewObserverTurn, observerExcluded, submittedCommit))
       .catch((e: Error) => {
         this.releaseNotice(`task #${pending.id}: its check result could not be recorded: ${e.message}`);
         this.releaseNotice(`task #${pending.id}: its owner retry notice could not be published`, () => {
@@ -7004,7 +6994,7 @@ export class Tasks {
           if (current?.state === "in_progress" && current.owner === seen.owner) this.tell(current, `Task #${current.id}: its check completion was refused. Call hub_task_done again when it is ready.`, this.isPii(current));
         });
       })
-      .finally(() => { this.pendingChecks--; this.filings.delete(filing); });
+      .finally(() => this.pendingChecks--);
     return pending;
   }
 
@@ -7108,7 +7098,7 @@ export class Tasks {
     return { ...(key ? { checkKey: key } : {}), ...(match ? { missingKeys: Number(match[2]) } : {}) };
   }
 
-  private async finishChecked(id: number, by: PeerId, summary: string | undefined, command: string, seen: { events: number; owner: PeerId | null }, withheld: boolean, specInspection: PreparedSpecInspection, resolvedReviewComments?: string[], reviewObserverExcluded = false, evidenceObserverExcluded = false, filed?: Filing): Promise<void> {
+  private async finishChecked(id: number, by: PeerId, summary: string | undefined, command: string, seen: { events: number; owner: PeerId | null }, withheld: boolean, specInspection: PreparedSpecInspection, resolvedReviewComments?: string[], reviewObserverExcluded = false, evidenceObserverExcluded = false, filedCommit?: string): Promise<void> {
     const result = await this.d.runCheck!(command).catch((e: Error) => ({ code: null, timedOut: false, interrupted: false, tail: e.message }));
     const checkOwner = this.checking.get(id);
     this.checking.delete(id);
@@ -7137,7 +7127,7 @@ export class Tasks {
       this.d.board.update(id, HUB, "check passed", {}, `${outcome}\n${result.tail}`.trim(), { ...this.checkProvenance(task, result.tail), ...(withheld ? { withheld: true } : {}) });
       if (refileForSpecs) { this.requestSpecRefile(task); return; }
       // The output goes to the reviewer with the done note, not into shared memory: nobody screened it.
-      await this.complete(this.d.board.get(id)!, by, `${summary ?? ""}\nCheck: ${outcome}`.trim(), undefined, result.tail, withheld, undefined, undefined, undefined, undefined, undefined, undefined, specInspection, true, resolvedReviewComments, reviewObserverExcluded, filed);
+      await this.complete(this.d.board.get(id)!, by, `${summary ?? ""}\nCheck: ${outcome}`.trim(), undefined, result.tail, withheld, undefined, undefined, undefined, undefined, undefined, undefined, specInspection, true, resolvedReviewComments, reviewObserverExcluded, filedCommit);
       return;
     }
     this.d.board.update(id, HUB, "check failed", {}, `${outcome}\n${result.tail}`.trim(), { ...this.checkProvenance(task, result.tail), ...(withheld ? { withheld: true } : {}) });
@@ -7148,8 +7138,8 @@ export class Tasks {
     this.tell(task, `Task #${id}: its check failed.\n$ ${outcome}${!evidenceObserverExcluded && result.tail ? `\n${result.tail}` : ""}\nFix it and call hub_task_done again.`, pii, "owner", this.reviewObserverTurn(by, id));
   }
 
-  /** `gated`: the transition `done()` already gated with no await since, so it is not read back twice (#382). */
-  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filed: Filing = {}): Promise<Task> {
+  /** `gated`: the transition `done()` already gated with no await since, so it is not read back twice (#382). `filedCommit`: the commit a checked filing named, which has no `refs` here. */
+  private async complete(task: Task, by: PeerId, summary?: string, refs?: TaskRefs, checkOutput = "", withheld = false, gated?: "review", admission?: ReviewReadiness, link?: IdentityLink, records?: DeliverableRecord[], requestCheck: () => void = () => {}, refresh?: CompletionRefresh, specInspection?: PreparedSpecInspection, asyncCheckCompletion = false, resolvedReviewComments?: string[], reviewObserverExcluded = false, filedCommit?: string): Promise<Task> {
     requestCheck();
     if (specInspection && asyncCheckCompletion && this.refreshAsyncSpecInspection(specInspection, task, by)) { this.requestSpecRefile(task); return task; }
     // A check's completion carries the records its `done (checking)` bound: the same bytes the owner delivered, not a later read.
@@ -7201,7 +7191,7 @@ export class Tasks {
     // tier is never read across heads; no `[risk]` table, no inventory for this head, or a head no gate read records none.
     // A done that `done()` already gated (#382) read that inventory once there, so its cached read is the one to classify (as the review request does).
     const risk = this.riskForFiling(reviewEvidence ?? this.planReads.get(task.id)?.evidence, requestHead);
-    const filing = this.isPii(task) ? undefined : filingFact(task, by, filed); // #2693
+    const filing = this.isPii(task) ? undefined : filingFact(task, by, submittedCommit ?? filedCommit); // #2693: from the link this write stores
     const next = this.d.board.update(task.id, by, "done", { codeSymbols: this.observedCodeSymbols({ ...task, refs: storedRefs }, true), state: reviewer ? "in_review" : "approved", ...(reviewer !== task.reviewer ? { reviewer: reviewer ?? null } : {}), ...(task.sdlc ? { sdlc: { ...withoutRisk(task.sdlc), stage: lifecycleStage(this.d.sdlc?.config() ?? sdlcConfig(undefined), reviewer ? "review" : "merge"), ...(risk ? { risk } : {}) } } : {}), refs: completedRefs }, checkOutput ? `${summary ?? ""}\n${checkOutput}`.trim() : summary, { ...(resolvedReviewComments?.length ? { resolvedReviewComments: this.reviewCommentResolve(by, task, resolvedReviewComments) } : {}), ...this.planObservation(task), withheld: withheld || undefined, ...(specInspection?.report ? { specReport: specInspection.report, specRefBinding: this.specRefBinding({ refs: storedRefs }) } : {}), ...(noWrites ? { noWrites: true as const } : {}), ...(reviewCost ? { reviewCost } : {}), ...(requestHead ? { requestHead } : {}), ...(filing ? { filing } : {}), ...(records ? { deliverables: records } : {}) }, task.history.length, HOST_CODE_SYMBOLS);
     this.reviewQuotaTaskChanged(next);
     // #554 H4a: a class without a reviewer approves directly, which is a first-pass outcome for the observer.
