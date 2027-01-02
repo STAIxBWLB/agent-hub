@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { isDenied } from "../local/deny.ts";
-import { grantablePath } from "./permission-paths.ts";
+import { grantablePath, isAgentConfigPath, isHubWritePath, isInstructionPath } from "./permission-paths.ts";
 
 /** Host state, never tool input. The tree contains the actual conflict markers and Git's chosen file/directory names. */
 export interface PreparedMerge {
@@ -76,32 +76,44 @@ function changes(git: Git, before: string, after: string): ChangeSet | undefined
 
 /** Called just before read-tree -u. Do not let even an ignored parent redirect a write.
  * Git does the actual transitions (including replacing a file with a directory) from a private index. */
-function checkoutRefusal(port: Port, changed: ChangeSet, conflicts: string[]): string | undefined {
+function checkoutRefusal(port: Port, changed: ChangeSet, conflicts: string[], preparedLinks: ReadonlySet<string>): string | undefined {
   const paths = new Set([...changed.keys(), ...conflicts]);
   if (paths.size > port.limit) return "the merge exceeds the " + port.limit + " path limit. Split the change";
+  const incoming: string[] = [];
   for (const name of paths) {
-    let at = port.path;
+    let at = port.path, prefix = "", replacingParent = false;
     for (const part of name.split("/")) {
       at = join(at, part);
+      prefix = prefix ? prefix + "/" + part : part;
       try {
         const st = lstatSync(at);
-        // Undo may unlink a previewed leaf from the private snapshot. A parent
-        // link would redirect the operation and must always stop checkout.
-        const delta = changed.get(name);
-        const unlink = port.merge && at === join(port.path, name) && delta?.before === "120000" && delta.after === "000000";
-        if (st.isSymbolicLink() && !unlink || st.isFile() && st.nlink > 1) return "merge path is linked. Inspect " + names([name]);
-        if (!st.isDirectory()) break;
+        if (st.isDirectory()) continue;
+        // Only undo may replace a link written by the saved merge. Git removes
+        // that entry before populating a directory. Never inspect below it.
+        const delta = changed.get(prefix);
+        if (st.isSymbolicLink() && !(preparedLinks.has(prefix) && delta?.before === "120000" && delta.after !== "120000")
+          || st.isFile() && st.nlink > 1) return "merge path is linked. Inspect " + names([prefix]);
+        if (prefix !== name) {
+          if (delta?.after !== "000000" || !(st.isFile() || st.isSymbolicLink()))
+            return "move the local file blocking the incoming path before retrying: " + names([prefix]);
+          replacingParent = true;
+        }
+        break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
         return "merge path could not be checked. Inspect the worktree";
       }
     }
-    if (isDenied(name, port.deny) || !grantablePath(port.path, join(port.path, name), name, port.protect))
-      return "protected merge path. Ask the person to review the change";
+    const denied = isDenied(name, port.deny);
+    if (denied || !grantablePath(port.path, at, name, port.protect)) {
+      const rule = denied ? "denylist" : isAgentConfigPath(name) ? "agent configuration" : isHubWritePath(name) ? "hub or Git metadata"
+        : port.protect && isInstructionPath(name) ? "protected instruction file" : "worktree path policy";
+      return "protected merge path (" + rule + ") " + names([name]) + ". Ask the person to review the change";
+    }
+    // The private snapshot omits ignored files. Check even ignored contents
+    // at incoming names, unless a tracked file still occupies their parent.
+    if (!replacingParent && changed.get(name)?.before === "000000") incoming.push(name);
   }
-  // The private index omits ignored files. Ask for all untracked entries under
-  // the incoming names without applying ignore rules, including directory contents.
-  const incoming = [...changed].filter(([, delta]) => delta.before === "000000").map(([name]) => name);
   if (incoming.length) {
     const local = port.git(["--literal-pathspecs", "ls-files", "-z", "--others", "--", ...incoming]);
     if (local.status !== 0) return "cannot check for local files at incoming paths. Inspect the worktree";
@@ -121,6 +133,11 @@ function prepare(git: Git, first: string, second: string): PreparedMerge | undef
   return { first, second, tree, conflicts };
 }
 
+function restoreAdvice(merge: PreparedMerge, paths: string[]): string {
+  return "Save edits elsewhere and move new files aside. Ask the person to restore the exact prepared content with GIT_LITERAL_PATHSPECS=1 git restore --source="
+    + merge.tree + " --worktree -- followed by the affected paths, then retry: " + names(paths);
+}
+
 export async function manageMerge(input: WorktreeMergeInput, port: Port): Promise<WorktreeMergeResult> {
   const { git, head, merge } = port;
   const undo = input.action === "undo";
@@ -134,6 +151,7 @@ export async function manageMerge(input: WorktreeMergeInput, port: Port): Promis
   if ((await port.add()).status !== 0) return fail("cannot stage a private snapshot. Inspect the worktree");
   const snapshot = value(git(["write-tree"]));
   if (!oid.test(snapshot) || !port.current()) return fail("task or worktree changed. Read hub_task_show");
+  const preparedLinks = new Set<string>();
   let target: string, prepared: PreparedMerge;
   if (merge) {
     const edited = changes(git, merge.tree, snapshot);
@@ -143,7 +161,9 @@ export async function manageMerge(input: WorktreeMergeInput, port: Port): Promis
     const affected = new Set([...automatic.keys(), ...merge.conflicts]);
     const outside = [...edited.keys()].filter(name => automatic.has(name) && !merge.conflicts.includes(name)
       && (!merge.updating || dirty.has(name)));
-    if (outside.length) return fail("save independent edits to merged paths before undoing: " + names(outside));
+    if (outside.length) return fail("Automatic merge paths changed. " + restoreAdvice(merge, outside));
+    // A diff against the staged snapshot checks both the link mode and its target.
+    for (const [name, delta] of automatic) if (delta.after === "120000" && !edited.has(name)) preparedLinks.add(name);
     // Rebuild only the affected part of a private snapshot. Never reset or clean the peer's checkout.
     const restore = [...dirty.keys()].filter(name => affected.has(name));
     if (restore.length && git(["--literal-pathspecs", "restore", "--staged", "--source=" + base, "--", ...restore]).status !== 0)
@@ -169,7 +189,7 @@ export async function manageMerge(input: WorktreeMergeInput, port: Port): Promis
   }
   const changed = changes(git, snapshot, target);
   if (!changed) return fail("cannot inspect the merge paths. Check for submodules and invalid UTF-8 names");
-  const refusal = checkoutRefusal(port, changed, prepared.conflicts);
+  const refusal = checkoutRefusal(port, changed, prepared.conflicts, preparedLinks);
   if (refusal) return fail(refusal);
   if (undo) {
     const discard = [...changed.keys()];
@@ -181,7 +201,7 @@ export async function manageMerge(input: WorktreeMergeInput, port: Port): Promis
   // refuses changes to affected files since staging. Never reset, clean or force a checkout.
   if (!port.current() || (await port.add()).status !== 0 || value(git(["write-tree"])) !== snapshot || !port.current())
     return fail("task or worktree changed. Inspect edits and retry");
-  const finalCheck = checkoutRefusal(port, changed, prepared.conflicts);
+  const finalCheck = checkoutRefusal(port, changed, prepared.conflicts, preparedLinks);
   if (finalCheck) return fail(finalCheck);
   port.save({ ...prepared, updating: true });
   if (git(["read-tree", "--no-sparse-checkout", "-m", "-u", snapshot, target]).status !== 0)
@@ -195,7 +215,7 @@ export function resolutionRefusal(git: Git, merge: PreparedMerge, tree: string):
   const edited = changes(git, merge.tree, tree);
   if (!edited) return "cannot inspect the staged resolution. Check UTF-8 names and submodules";
   const outside = [...edited.keys()].filter(name => !merge.conflicts.includes(name));
-  if (outside.length) return "only conflicted files may change. Revert " + names(outside) + " and file those edits separately";
+  if (outside.length) return "only conflicted files may change. " + restoreAdvice(merge, outside);
   if (!merge.conflicts.length) return;
   // A rename to two destinations lists the vanished source too. Only a
   // successful tree listing establishes absence. Blob read failures still block.

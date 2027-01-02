@@ -1692,7 +1692,9 @@ task can still reach a peer that cannot meet them.
 1. Read the conflict notice. If it reports a pending push, retry `hub_task_done` first. Save any uncommitted work before preparing.
 2. The owner or conductor calls `hub_task_merge` with the task's `id` and `action: "prepare"`. The hub checks origin, fetches its default branch and writes the merge into the managed worktree. It returns the exact conflicted paths, including any renamed files. Leave HEAD and the index alone.
 3. Edit only those files. Remove the markers, then call `hub_task_done` as owner. For a clean merge, file directly. The hub commits with the recorded head first and the fetched commit second. A restart preserves both parents. If a push fails, repeat `hub_task_done`. Put any edits to other files in a later commit.
-4. To abandon the preparation, call `hub_task_merge` with the same `id` and `action: "undo"`. Inspect `discard`, then repeat with the returned `confirm` value to restore the recorded head. Undo preserves unrelated files. Save any edits to automatically merged paths separately first. A change to the previewed snapshot requires another preview.
+4. To abandon the preparation, call `hub_task_merge` with the same `id` and `action: "undo"`. Inspect `discard`, then repeat with the returned `confirm` value to restore the recorded head. Undo preserves unrelated files. A change to the previewed snapshot requires another preview.
+
+If you edit or delete an automatically merged file, save your changes elsewhere. Filing and undo both require that file to match the prepared tree exactly. Ask the person to run the `git restore` command in the refusal from the managed worktree, quoting each affected path separately after `--`. Use the tree ID from the refusal. The branch head still holds the pre-merge content. Move any new files aside before retrying.
 
 Network is off unless `local.bash_network` says otherwise. With `true` it goes
 only through the hub's egress proxy on a loopback port (0.11): commands get

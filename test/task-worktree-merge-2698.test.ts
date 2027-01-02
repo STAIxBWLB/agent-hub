@@ -554,3 +554,38 @@ test("#2698 replacement: undo and filing identify the original tree for the pers
   expect((await f.undo(preview.confirm)).ok).toBe(true);
   expect(f.recorded()).toBe(first);
 }, 20000);
+
+for (const change of ["regular file", "different target"]) test("#2698 replacement: prepare leaves an existing link alone when main supplies a " + change, async () => {
+  const f = rig(), outside = join(f.dir, "outside"), source = join(f.cwd, "shortcut");
+  writeFileSync(outside, "keep\n");
+  symlinkSync(outside, source);
+  f.git(f.cwd, "add", "shortcut");
+  f.git(f.cwd, "commit", "-qm", "original link");
+  f.git(f.cwd, "push", "-q", "origin", "main");
+  const first = await f.start(), before = read(f);
+  rmSync(source);
+  if (change === "regular file") writeFileSync(source, "replacement\n");
+  else symlinkSync("a.txt", source);
+  f.advanceMain();
+  expect(refused(await f.prepare())).toContain("shortcut");
+  expect(refused(await f.undo())).toContain("no prepared merge");
+  expect(readlinkSync(join(f.path, "shortcut"))).toBe(outside);
+  expect(readFileSync(outside, "utf8")).toBe("keep\n");
+  expect(read(f)).toBe(before);
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 replacement: undo never removes a link created by the owner on a conflict", async () => {
+  const f = rig(), first = await f.start(), outside = join(f.dir, "outside"), link = join(f.path, "CHANGELOG.md");
+  writeFileSync(outside, "keep\n");
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  rmSync(link);
+  symlinkSync(outside, link);
+  expect(refused(await f.undo())).toContain("CHANGELOG.md");
+  expect(readlinkSync(link)).toBe(outside);
+  expect(readFileSync(outside, "utf8")).toBe("keep\n");
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+}, 20000);
