@@ -407,9 +407,9 @@ export class TaskWorktrees implements TaskWorktreePort {
     for (const flags of [[], ["--push"]]) {
       const answer = this.git(["remote", "get-url", ...flags, "--all", "origin"], path);
       if (answer.status !== 0) return;
-      const lines = answer.stdout.trimEnd().split("\n");
-      if (lines.length !== 1 || !lines[0]?.trim()) return;
-      urls.push(lines[0]);
+      const lines = answer.stdout.replace(/\n$/, "").split("\n");
+      if (lines.some(url => !url.trim())) return;
+      urls.push(...lines);
     }
     return urls;
   }
@@ -451,7 +451,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     let checked: string[] | undefined;
     const sameOrigin = () => {
       const now = this.originUrls(path);
-      return !!now && now.every((url, i) => url === checked?.[i]) && this.o.pushAllowed?.(now) === true;
+      return !!now && now.length === checked?.length && now.every((url, i) => url === checked?.[i]) && this.o.pushAllowed?.(now) === true;
     };
     const fetch = async () => {
       const urls = this.originUrls(path);
@@ -468,11 +468,16 @@ export class TaskWorktrees implements TaskWorktreePort {
     };
     const index = join(dirname(this.o.stateFile), "task-merge-" + randomUUID()), own = { GIT_INDEX_FILE: index };
     try {
-      return await manageMerge(input, { path, head, merge: entry.merge, current: () => current() && (!checked || sameOrigin()), fetch,
+      const result = await manageMerge(input, { path, head, merge: entry.merge, current: () => current() && (!checked || sameOrigin()), fetch,
         git: args => this.git(args, path, GIT_TIMEOUT_MS, own),
         add: () => this.gitAsync(["add", "-A", "--", "."], path, GIT_TIMEOUT_MS, own),
         save: merge => this.mutate(records => { records[key] = { ...entry, merge }; }),
         limit: MAX_PATHS, deny: this.o.deny(), protect: this.o.protectInstructions() });
+      // Undo restores content via a private index. Refresh only the worktree's
+      // stat cache so an immediate decline sees clean files without git status.
+      if (input.action === "undo" && input.confirm && result.ok && this.git(["update-index", "-q", "--refresh"], path).status !== 0)
+        return fail("undo restored the files but could not refresh the worktree index. Inspect the worktree before declining");
+      return result;
     } finally { rmSync(index, { force: true }); }
   }
 
@@ -599,7 +604,7 @@ export class TaskWorktrees implements TaskWorktreePort {
     if (this.tip(branch) !== commit) return fail(`${branch} no longer points at the hub's commit ${commit.slice(0, 12)}; the hub will not push it. Decline the task so the hub clears it`);
     if (urls) {
       const now = this.originUrls(path);
-      if (!now || !now.every((url, i) => url === urls[i]) || this.o.pushAllowed?.(now) !== true)
+      if (!now || now.length !== urls.length || !now.every((url, i) => url === urls[i]) || this.o.pushAllowed?.(now) !== true)
         return fail("origin changed during the probe. Check origin before retrying hub_task_done", commit);
     }
     if (remote === commit) return { ok: true, commit, branch, pushed: true, note: "origin already had the commit, so the hub pushed nothing" };

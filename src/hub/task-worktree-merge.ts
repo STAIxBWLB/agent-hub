@@ -59,23 +59,24 @@ function treeOf(git: Git, ref: string): string {
   return oid.test(tree) ? tree : "";
 }
 
-function changes(git: Git, before: string, after: string) {
+type ChangeSet = Map<string, { before: string; after: string }>;
+function changes(git: Git, before: string, after: string): ChangeSet | undefined {
   const run = git(["diff-tree", "-r", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", before, after]);
   if (run.status !== 0) return;
   const fields = run.stdout.split("\0");
   if (fields.pop() !== "" || fields.length % 2) return;
-  const paths = new Map<string, string>();
+  const paths: ChangeSet = new Map();
   for (let i = 0; i < fields.length; i += 2) {
     const match = /^:([0-7]{6}) ([0-7]{6}) /.exec(fields[i]!), name = fields[i+1]!;
     if (!match || !pathName(name) || match[1] === "160000" || match[2] === "160000") return;
-    paths.set(name, match[2]!);
+    paths.set(name, { before: match[1]!, after: match[2]! });
   }
   return paths;
 }
 
 /** Called just before read-tree -u. Do not let even an ignored parent redirect a write.
  * Git does the actual transitions (including replacing a file with a directory) from a private index. */
-function checkoutRefusal(port: Port, changed: Map<string, string>, conflicts: string[]): string | undefined {
+function checkoutRefusal(port: Port, changed: ChangeSet, conflicts: string[]): string | undefined {
   const paths = new Set([...changed.keys(), ...conflicts]);
   if (paths.size > port.limit) return "the merge exceeds the " + port.limit + " path limit. Split the change";
   for (const name of paths) {
@@ -84,7 +85,11 @@ function checkoutRefusal(port: Port, changed: Map<string, string>, conflicts: st
       at = join(at, part);
       try {
         const st = lstatSync(at);
-        if (st.isSymbolicLink() || st.isFile() && st.nlink > 1) return "merge path is linked. Inspect " + names([name]);
+        // Undo may unlink a previewed leaf from the private snapshot. A parent
+        // link would redirect the operation and must always stop checkout.
+        const delta = changed.get(name);
+        const unlink = port.merge && at === join(port.path, name) && delta?.before === "120000" && delta.after === "000000";
+        if (st.isSymbolicLink() && !unlink || st.isFile() && st.nlink > 1) return "merge path is linked. Inspect " + names([name]);
         if (!st.isDirectory()) break;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
@@ -93,6 +98,14 @@ function checkoutRefusal(port: Port, changed: Map<string, string>, conflicts: st
     }
     if (isDenied(name, port.deny) || !grantablePath(port.path, join(port.path, name), name, port.protect))
       return "protected merge path. Ask the person to review the change";
+  }
+  // The private index omits ignored files. Ask for all untracked entries under
+  // the incoming names without applying ignore rules, including directory contents.
+  const incoming = [...changed].filter(([, delta]) => delta.before === "000000").map(([name]) => name);
+  if (incoming.length) {
+    const local = port.git(["--literal-pathspecs", "ls-files", "-z", "--others", "--", ...incoming]);
+    if (local.status !== 0) return "cannot check for local files at incoming paths. Inspect the worktree";
+    if (local.stdout) return "move untracked files away from the incoming paths before retrying: " + names(incoming);
   }
 }
 
@@ -183,20 +196,37 @@ export function resolutionRefusal(git: Git, merge: PreparedMerge, tree: string):
   if (!edited) return "cannot inspect the staged resolution. Check UTF-8 names and submodules";
   const outside = [...edited.keys()].filter(name => !merge.conflicts.includes(name));
   if (outside.length) return "only conflicted files may change. Revert " + names(outside) + " and file those edits separately";
+  if (!merge.conflicts.length) return;
+  // A rename to two destinations lists the vanished source too. Only a
+  // successful tree listing establishes absence. Blob read failures still block.
+  const stored = git(["--literal-pathspecs", "ls-tree", "--full-tree", "-z", merge.tree, "--", ...merge.conflicts]);
+  if (stored.status !== 0) return "cannot list stored conflicts. Inspect the prepared merge";
   const remaining: string[] = [];
-  for (const file of merge.conflicts) {
-    if (edited.get(file) === "000000") continue;
-    const original = git(["cat-file", "blob", merge.tree + ":" + file]);
+  for (const entry of stored.stdout.split("\0")) {
+    if (!entry) continue;
+    const parts = /^[0-7]{6} (blob|tree) ([0-9a-f]{40})\t(.+)$/s.exec(entry);
+    if (!parts || !merge.conflicts.includes(parts[3]!)) return "cannot identify the stored merge paths. Inspect the prepared merge";
+    const file = parts[3]!;
+    if (parts[1] !== "blob" || edited.get(file)?.after === "000000") continue;
+    const original = git(["cat-file", "blob", parts[2]!]);
     const resolved = git(["cat-file", "blob", tree + ":" + file]);
     if (original.status !== 0 || resolved.status !== 0) return "cannot check markers in " + names([file]);
-    const lines = new Set(resolved.stdout.split(/\r?\n/));
+    const lines = new Map<string, number>();
+    for (const line of resolved.stdout.split(/\r?\n/)) lines.set(line, (lines.get(line) ?? 0) + 1);
     const generated = original.stdout.split(/\r?\n/);
     // Git labels the opening marker with the first argument to merge-tree. A quote
     // or a Markdown underline of some other width is ordinary file content.
     const widths = new Set<number>();
+    // Count the separator lines contributed by the file itself. Each generated
+    // opening accounts for one separator, even with a custom marker width.
+    const underlines = new Map<number, number>();
     for (const line of generated) {
       const open = /^(<+) (.+)$/.exec(line);
-      if (open?.[2] === merge.first || open?.[2]?.startsWith(merge.first + ":")) widths.add(open[1]!.length);
+      if (open?.[2] === merge.first || open?.[2]?.startsWith(merge.first + ":")) {
+        const width = open[1]!.length;
+        widths.add(width);
+        underlines.set(width, (underlines.get(width) ?? 0) - 1);
+      } else if (/^=+$/.test(line)) underlines.set(line.length, (underlines.get(line.length) ?? 0) + 1);
     }
     if (generated.some(line => {
       const marker = /^(<+|>+|[|]+|=+)(?: (.*))?\r?$/.exec(line);
@@ -204,7 +234,7 @@ export function resolutionRefusal(git: Git, merge: PreparedMerge, tree: string):
       switch (line[0]) {
         case "<": return marker[2] === merge.first || marker[2]?.startsWith(merge.first + ":");
         case ">": return marker[2] === merge.second || marker[2]?.startsWith(merge.second + ":");
-        case "=": return marker[2] === undefined;
+        case "=": return marker[2] === undefined && lines.get(line)! > (underlines.get(line.length) ?? 0);
         default: return true;
       }
     })) remaining.push(file);
