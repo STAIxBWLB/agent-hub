@@ -38,6 +38,10 @@ function planned(manifest: Record<string, PublishManifestEntry>, upstreams = ups
   const { actions } = planCompatPublish({ manifest, upstreams, candidates: ids.map(id => ({ id, version })), artifacts, existingPullRequests: [], dryRun: false });
   const prs = actions.flatMap(a => a.kind === "create-group-pr" ? [a.ids] : a.kind === "create-pr" ? [[a.id]] : []);
   expect(prs.flat().sort()).toEqual(ids);
+  for (const group of prs) expect(new Set(group.map(id => identity(SOURCES[id]))).size).toBe(1);
+  if (ids.includes("kimi-acp")) expect(actions).toContainEqual(expect.objectContaining({
+    kind: "create-group-pr", ids: ["kimi-acp", "kimi-review"], draft: true,
+  }));
   return prs;
 }
 

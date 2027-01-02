@@ -74,6 +74,12 @@ export function readCompatVerified(source: string, id: string): string[] {
   return [...selected(source, id).versions];
 }
 
+/** A reference-only row stores the install target in the same array as verified versions. */
+export function hasVerifiedCompatVersion(source: string, id: string, version: string): boolean {
+  const row = selected(source, id);
+  return !row.referenceOnly && row.versions.includes(version);
+}
+
 export function readCompatReceipt(source: string, id: string): string {
   const { receiptStart, receiptEnd } = selected(source, id);
   return JSON.parse(source.slice(receiptStart, receiptEnd));
@@ -97,7 +103,7 @@ export function patchCompatSource(source: string, id: string, version: string, r
   if (!validVersion(version) || !validReceipt(receiptPath)) return fail();
   const row = selected(source, id);
   let array = row.array;
-  // #1808: an entry whose `verified` is only an install reference never takes a version: the publisher opens no pull request for an observe entry, and a patch would turn a reference into a claim.
+  // #1808: appending a version to a reference-only row would turn the install reference into a claim.
   if (!row.versions.includes(version) && row.referenceOnly) return fail();
   if (!row.versions.includes(version)) {
     const end = array.search(/\s*\]$/);

@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { prepareCompatArtifacts, type CompatBuildContext, type PreparedBundleDescriptor } from "../scripts/compat-prepare.ts";
-import { readCompatVerified } from "../scripts/compat-publish-files.ts";
+import { hasVerifiedCompatVersion, readCompatVerified } from "../scripts/compat-publish-files.ts";
 import { planCompatPublish, type PublishedLeg } from "../scripts/compat-publish.ts";
 
 const roots: string[] = [];
@@ -276,6 +276,7 @@ for (const referenceOnly of [false, true]) test("#2473 observe retry distinguish
   manifest.entries.pi.autoAdmit = !referenceOnly;
   writeFileSync(file, JSON.stringify(manifest));
   writeFileSync(join(f.root, SOURCE), f.source.replace('gate: "contract"', referenceOnly ? 'referenceOnly: true, gate: "observe"' : 'gate: "observe"'));
+  expect(hasVerifiedCompatVersion(readFileSync(join(f.root, SOURCE), "utf8"), "pi", "1.1.0")).toBe(!referenceOnly);
   const result = await prepareCompatArtifacts(f.retry, { head: () => head, build: f.build });
   expect(result.watch.verified).toEqual(referenceOnly ? [] : ["pi"]);
   expect(result.watch.candidates).toEqual(referenceOnly ? [{ id: "pi", version: "1.1.0" }] : []);

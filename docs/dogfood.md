@@ -18,6 +18,7 @@ For a planner notice, compare `planningRevision` on a public grooming item with 
 
 | Feature | State here | Measured by |
 | --- | --- | --- |
+| Kimi ACP verification (#2473) | [Five hosted handshakes](verification/2027-01-02-kimi-acp-stability-2473.md) passed. Publication tested with fixtures. | For each new Kimi release, compare passing contracts with the proposed rows. Count duplicate PRs and launch refusals caused by `kimi-acp` (both expected zero). |
 | CLI source review (#2473) | Synthetic comparisons and draft publication tested. No live review claimed. | On a compatibility draft run `bun scripts/compat-source-review.ts` and compare the number of recorded passing legs with the required source legs for each id. |
 | Loop delays during background work (#2287) | Synthetic replay only, pending release | Run the [shared-host replay](verification/loop-stalls-2287.md#background-work-on-a-shared-host) and compare local and joined coverage for each delay. Check for dropped events and compare the second project's delay during and before sync. After the release, open the roadmap view and match a delay to a `background:spec-check` span ([replay](verification/loop-stalls-2287.md#roadmap-spec-check-and-lease-renewal)). |
 | Spec acceptance and entry holds (#2305) | Fixture coverage pending release | Compare repeated acceptances per task and body version with the count of `ready held` entries per reason. Check that waiting cards have no automatic offers. |

@@ -80,14 +80,14 @@ export const COMPAT = {
     trustNote: "Only the skills/list answers of 0.166.0, 0.174.0 and 0.177.3 were probed live (no account). Another version lists nothing unless you trust it. An untested listing of this version may miss or misclassify entries. A capability you shared earlier can be invoked again without a new share if its digest still matches, because the digest covers neither the CLI version nor the skill content.",
     receipt: "docs/verification/2026-12-12-compat-codex-capabilities-0.177.3.md" },
   // #1808 T3: surfaces the hub only WATCHES. An `observe` entry never refuses and no launch, start or restore path reads it; the daily watch, `ahub agents` and `ahub doctor` report it.
-  // Receipt: docs/verification/2026-10-30-445-capability-probes.md (C0 `initialize` of Codex 0.166.0 and Kimi 2.3.2). The legs run a handshake without a model and were tested only with fake executables.
+  // Receipt: docs/verification/2026-10-30-445-capability-probes.md (C0 `initialize` of Codex 0.166.0 and Kimi 2.3.2). The legs run a handshake without a model. See docs/verification/2027-01-02-kimi-acp-stability-2473.md for hosted Kimi runs.
   "codex-appserver": { label: "Codex app-server handshake", verified: ["0.166.0", "0.174.0", "0.177.3"], gate: "observe", probe: ["codex", "--version"], config: "codex_bin",
     parse: out => plain(out.trim().replace(/^codex-cli /, "")),
     trustNote: "Only the app-server initialize answer of 0.166.0, 0.174.0 and 0.177.3 was probed (no account; 0.174.0 and 0.177.3 on a hosted disposable runner). This entry is watched, never a gate: another version is reported and nothing is refused.",
     receipt: "docs/verification/2026-12-12-codex-appserver-0.177.3.md" },
   "kimi-acp": { label: "Kimi ACP handshake", verified: ["2.3.2"], gate: "observe", probe: ["kimi", "--version"],
     parse: out => plain(out.trim()),
-    trustNote: "Only the ACP initialize and session/new answers of 2.3.2 were probed (fixture model, no account). This entry is watched, never a gate: another version is reported and nothing is refused.",
+    trustNote: "Verification covers ACP initialize and session/new with a fixture model and no account. An unknown version is reported and never blocks launch. Capability listing has its own version check.",
     receipt: "docs/verification/2026-11-30-capability-listing-shape-1808.md" },
   // ponytail: for this entry `verified` holds an unproven install reference (2.1.332), not a verified version. The upgrade path is allowing an empty `verified` for observe entries, which needs the
   // step-list and verified-length tests changed with the person's permission (test/compat.test.ts "every gated kind declares its verified set", the publisher patcher test and the watch test).
