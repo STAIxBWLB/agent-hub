@@ -27,7 +27,7 @@ import { INSTRUCTION_CHILD_TIMEOUT_MS, exactForm, instructedTaskOperation, parse
 import { intentForm, intentRefusal, literalInstructionIds } from "../instructed-intent.ts";
 import { instructedOwnerOperation } from "../operational-authority.ts";
 import { instructedRuntimeReady } from "../instructed-runtime.ts";
-import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
+import { MAX_PROMPT_BYTES, typedRun } from "../instruction-receipt.ts";
 import { reviewCaptureExcluded } from "../memory-policy.ts";
 import { nativeProtectedWriteReason } from "../native-write-policy.ts";
 import { eventTurnId } from "../turn-attribution.ts";
@@ -426,7 +426,7 @@ export function instructionExecuteMessage(scope: DaemonScope, m: ControlMessage)
       const receipt = await (initialMode === "intent" ? scope.instructionReceipts.forPeer(peer).confirmIntent(session, Date.now()) : scope.instructionReceipts.forPeer(peer).confirmReceipt(session, Date.now()));
       current();
       if (!receipt) return { ok: false, error: receiptRefusal };
-      const typedExact = /^run(?:\s|$)/u.test(receipt.args);
+      const typedExact = typedRun(receipt.args);
       if (typedExact && msg.argv !== undefined) return { ok: false, error: "the person typed an exact command; run it without an agent-selected command" };
       const argv: string[] | undefined = typedExact || initialMode === "exact" ? parseExactInstruction(receipt.args) : msg.argv;
       const refusal = arevSelectorRefusal(msg, argv, receipt.args, c.claudeSessionId);
@@ -541,7 +541,7 @@ export function instructionHookMessage(scope: DaemonScope, m: ControlMessage): v
   const { c, msg, reply } = m;
   const peer = c.peer;
   const adapter = peer ? scope.definitionOf(peer) : undefined;
-  const fields = msg.op === "stop" ? ["t", "rid", "op", "session"] : ["t", "rid", "op", "session", "promptId", "transcript", "home", "cwd", "hash"];
+  const fields = msg.op === "stop" ? ["t", "rid", "op", "session"] : ["t", "rid", "op", "session", "promptId", "transcript", "home", "cwd", "hash", "intent"];
   if (Object.keys(msg).some(key => !fields.includes(key))) return void reply({ ok: false });
   if (c.role !== "tools" || !peer || !isFixedBuiltinDefinition(adapter) || adapter?.transport !== "claude-channel" || scope.stopping || scope.recoveryActive()) return void reply({ ok: false });
   if (msg.op === "stop") {
@@ -550,12 +550,12 @@ export function instructionHookMessage(scope: DaemonScope, m: ControlMessage): v
     return void reply({ ok: true });
   }
   if (msg.op !== "pending" || typeof msg.session !== "string" || typeof msg.promptId !== "string" || typeof msg.transcript !== "string"
-    || typeof msg.home !== "string" || typeof msg.cwd !== "string" || typeof msg.hash !== "string") return void reply({ ok: false });
+    || typeof msg.home !== "string" || typeof msg.cwd !== "string" || typeof msg.hash !== "string" || msg.intent !== undefined && msg.intent !== true) return void reply({ ok: false });
   const current = scope.claudeSession(peer);
   const attached = current.sessionId === msg.session && current.transcriptPath === msg.transcript && scope.bus.stateOf(peer) !== "offline";
   try {
     const ok = scope.instructionReceipts.pending({ session: msg.session, promptId: msg.promptId, transcript: msg.transcript, home: msg.home, cwd: msg.cwd, project: scope.opts.cwd,
-      hash: msg.hash, ...(attached ? { peer } : {}) }, Date.now());
+      hash: msg.hash, ...(msg.intent === true ? { intent: true } : {}), ...(attached ? { peer } : {}) }, Date.now());
     return void reply({ ok });
   } catch { return void reply({ ok: false }); }
 }

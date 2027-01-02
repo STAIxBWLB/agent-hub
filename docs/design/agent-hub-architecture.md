@@ -61,6 +61,8 @@ The daemon handles an exact cross-owner cancellation or research label as the co
 
 Exact backlog creation and study approval screen the confirmed instruction and the command operands before any effect. Only text the person typed in the exact command is declassified; screening does not declassify agent-authored text. Study approval is limited to an existing public campaign and its screened, unchanged board content. Unknown or private screening results fail closed.
 
+The configured conductor can run CLI handoff creation and sync under the managed AGENTS.md person-step rule (#2702). The origin checks its own roster, public turn and grant before dispatch and on retries. Its audit names the conductor and records the instruction without inventing a receipt. A recent typed `run` stays on the exact path even after use. A request expressed as a desired result uses the conversational checks. The planner tool and the receiving hub keep their own checks.
+
 For an exact conductor handoff (#2252), the origin daemon invokes the task operation as the originating peer after screening and consuming the one-use session receipt. The handoff bypasses the installed child. The origin rechecks eligibility through dispatch, and the target applies its normal admission to work already sent.
 
 The receiving daemon owns [handoff triage](task-board.md#receiving-a-handoff-2498). It stores the hold with the proposal before notifying the conductor. The origin sees a proposed task and a wait note. Triage adds no follow-back event and grants the sender no local authority.

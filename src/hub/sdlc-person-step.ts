@@ -1,9 +1,9 @@
 // #2248: a person-only `ahub sdlc` step may also be run by the one configured conductor on the person's instruction. This is the one authority
 // check those steps share; the instruction itself is the person's rule (AGENTS.md, workflow.md), never something the hub can read from a message.
-import { USER, type PeerId } from "./envelope.ts";
+import { PERSON_STEP_ROUTE, USER, type PeerId } from "./envelope.ts";
 import { PreEffectToolRefusal } from "./tool-refusal.ts";
 
-export const PERSON_STEP_ROUTE = "The configured conductor may run this on your instruction in its session.";
+export { PERSON_STEP_ROUTE };
 
 export interface PersonStepPorts {
   conductor: (by: PeerId) => boolean;

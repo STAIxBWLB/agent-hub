@@ -126,7 +126,7 @@ A delegated call needs its own renderer or a fixture before the human-view width
 | roadmap | fail (2), console.log (3), renderRoadmap (1) |
 | structure | fail (4), printOutput (1) |
 | study | fail (1), showToolText (6), renderStudyEvidence (2), renderSynthesisReadiness (1), renderExperiments (1), renderStudyShow (1), renderStudyList (1), renderStudyReceipt (1) |
-| task | showToolText (3), fail (19), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
+| task | showToolText (3), fail (21), console.log (7), renderHandoffs (1), renderHandoffReceipt (1) |
 | permission | fail (2), console.log (3) |
 | autonomy | console.log (4), fail (1) |
 | settings | printOutput (1), fail (17), process.stdout.write (1), console.log (2) |
@@ -362,7 +362,7 @@ The separate report-by-task fixture measures 79 cells.
 | src/hub/delivery-hints.ts:renderHeldHint | Hub | - | Inline / indirect | 43 |
 | src/hub/delivery-public.ts:renderHeldInbox | Hub | - | Inline / indirect | 0 |
 | src/hub/dogfood.ts:formatDogfood | Hub | - | Inline / indirect | 43 |
-| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 2002 |
+| src/hub/envelope.ts:renderDigest | Hub | - | Inline / indirect | 2280 |
 | src/hub/guidance-variants.ts:renderGuidanceVariantV1 | Hub | - | Inline / indirect | Guidance payload for agents |
 | src/hub/hub-check.ts:renderHubCheck | Hub | - | Inline / indirect | Unmeasured |
 | src/hub/hub-check.ts:renderHubCheckUnavailable | Hub | - | Inline / indirect | Unmeasured |

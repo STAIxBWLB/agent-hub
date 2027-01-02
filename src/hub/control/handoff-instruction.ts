@@ -5,7 +5,14 @@ import { HandoffRefusal, handoffCatchUpRow, parseHandoff, resolveTarget } from "
 import { canonicalPath, hubHome } from "../project.ts";
 import { OperationalAuthorityError } from "../operational-authority.ts";
 import type { Sock } from "../daemon.ts";
-import type { DaemonScope } from "./scope.ts";
+import type { ControlMessage, DaemonScope } from "./scope.ts";
+import { conductorPeer } from "../conductor.ts";
+import { CONVERSATION_ROUTE, sanitize } from "../envelope.ts";
+import { isClosedTaskState } from "../board.ts";
+import { MAX_PROMPT_BYTES } from "../instruction-receipt.ts";
+import { SCREEN_MAX_BYTES } from "../inference.ts";
+import { personOrConductor, personStepGrant } from "../sdlc-person-step.ts";
+import { clearInstructionInput } from "./instructed-screen.ts";
 
 /** Only the transcript supplies execution data. CLI arguments are an optional additional constraint. */
 export function exactHandoff(argv: readonly string[], requested?: string[]) {
@@ -87,10 +94,73 @@ export function bindHandoff(scope: DaemonScope, handoff: Handoff): () => void {
 }
 
 /** Stay on the originating tools identity. No child process and no console authorization. */
-export async function instructedHandoff(scope: DaemonScope, peer: string, handoff: Handoff, current: () => void): Promise<string> {
+export async function instructedHandoff(scope: DaemonScope, peer: string, handoff: Handoff, current: () => void, checkLookup?: () => void): Promise<string> {
   current();
   scope.taskOpsInFlight++;
   try {
-    return await scope.operationalContext.run({ actor: peer, current }, () => scope.taskOp(peer, handoff.op, handoff.args));
+    return await scope.operationalContext.run({ actor: peer, current, checkLookup }, () => scope.taskOp(peer, handoff.op, handoff.args));
   } finally { scope.taskOpsInFlight--; }
+}
+
+/** Only the CLI uses this admission. No denial of a typed instruction, including a
+ * consumed receipt, can be retried here as a conversational grant. */
+export function conversationalHandoff(scope: DaemonScope, m: ControlMessage, exact: (scope: DaemonScope, m: ControlMessage) => void): void {
+  const { c, sock, msg, reply } = m;
+  const refuse = (cause: string) => reply({ ok: false, error: CONVERSATION_ROUTE + " " + cause });
+  if (c.role !== "tools" || !c.peer || c.toolsOwner || c.externalOwner || c.instructed
+    || Object.keys(msg).some(k => !["t", "rid", "session", "handoff"].includes(k))
+    || msg.session !== undefined && (typeof msg.session !== "string" || !msg.session || /\s/.test(msg.session))
+    || !Array.isArray(msg.handoff) || !msg.handoff.every((a: unknown) => typeof a === "string")
+    || Buffer.byteLength(JSON.stringify(msg.handoff)) > MAX_PROMPT_BYTES) return refuse("Invalid handoff request or delegated caller.");
+  const peer = c.peer;
+  const denied = "Handoff authority is unavailable. Check the selected project, conductor role and public turn.";
+  const ports = {
+    conductor: (by: string) => conductorPeer(scope.config.roles) === by,
+    rostered: (by: string) => scope.bus.isRostered(by),
+    privateTurn: (by: string) => scope.turns.get(by)?.private || scope.contextPii(by)
+      || scope.board.peerTaskSignals(by).some(t => !isClosedTaskState(t.state) && (t.signals.includes("pii") || t.signals.includes("pii_path"))),
+  };
+  try {
+    const step = "hand off work", command = "ahub task handoff --list";
+    if (personOrConductor(peer, ports, step, command) !== "conductor") return refuse(denied);
+    const live = scope.operationalCurrent(sock);
+    live();
+    if (msg.session && scope.instructionReceipts.requiresExactHandoff(msg.session))
+      return exact(scope, { ...m, msg: { ...msg, t: "instruction_execute" } });
+    const argv = ["task", "handoff", ...msg.handoff];
+    const handoff = exactHandoff(argv);
+    if (!handoff) return refuse("Use task handoff --project or --sync. Check ahub task handoff --list before retrying.");
+    const grant = personStepGrant(peer, ports, step, command);
+    const targets = bindHandoff(scope, handoff);
+    const inputs = [argv.join(" "), JSON.stringify(argv)];
+    const privacy = () => new HandoffRefusal("pii_task", "The handoff did not clear the privacy check. Review the source task and arguments, then check the origin with ahub status.");
+    const current = () => {
+      live();
+      if (sock.data !== c || c.peer !== peer || c.toolsOwner || c.externalOwner || c.closed || !grant.current()
+        || scope.stopping || scope.recoveryActive() || scope.bus.isRecoveryHeld
+        || msg.session && scope.instructionReceipts.requiresExactHandoff(msg.session)) throw new HandoffRefusal("no_authority", `${denied} Verify the conductor with ahub roles.`);
+      targets();
+      const task = handoff.taskId !== undefined ? scope.board.get(handoff.taskId) : undefined;
+      if (inputs.some(text => Buffer.byteLength(text) > SCREEN_MAX_BYTES))
+        throw new HandoffRefusal("invalid", `Handoff arguments exceed the ${SCREEN_MAX_BYTES}-byte privacy screen limit. Shorten the arguments and check ahub task handoff --list before retrying.`);
+      if (handoff.taskId !== undefined && (!task || scope.tasks.isPii(task) || task.signals.includes("pii_path") || task.signals.includes("pii"))
+        || inputs.some(text => !scope.tasks.publicMetadataText(text))) throw privacy();
+    };
+    const run = async () => {
+      current();
+      for (const text of inputs) {
+        const clear = await clearInstructionInput(scope, text);
+        current();
+        if (clear === undefined) throw new HandoffRefusal("pii_task", "The privacy screen is unavailable or timed out. Check ahub status and restore screening before retrying.");
+        if (!clear) throw privacy();
+      }
+      const admitted = scope.admitOperational(sock, handoff.command, true);
+      const guard = () => { current(); admitted(); };
+      return instructedHandoff(scope, peer, handoff, guard, guard);
+    };
+    void run().then(output => reply({ ok: true, output }),
+      error => refuse(error instanceof HandoffRefusal ? sanitize(error.message) : "Handoff not confirmed. Check ahub task handoff --list before retrying."));
+  } catch (error) {
+    refuse(error instanceof HandoffRefusal ? sanitize(error.message) : denied);
+  }
 }
