@@ -28,6 +28,7 @@ import type { ReviewFindingSet } from "./review-findings.ts";
 import type { SecurityPassRecord } from "./security-pass.ts";
 import type { DeliverableRecord } from "./deliverables.ts";
 import type { CostPlan, ReviewCost } from "./cost-governance.ts";
+import type { FilingFact } from "./filing-fact.ts";
 import type { SpecTaskReport } from "./specs-task.ts";
 import { campaignHash, parseResearchCampaign, type ResearchCampaignContract, type ResearchCampaignStatus, type ResearchUnit } from "./research-campaign.ts";
 import { parseSurveyFindings, parseSurveyVetDecisions, surveyArray, surveyObject, surveyPath, surveyText, type SurveyFinding, type SurveyVetDecision, SURVEY_FOCUS, type SurveyFocus } from "./advisor-survey.ts";
@@ -370,6 +371,8 @@ export interface HistoryEntry extends ReviewHistory {
   reviewCost?: ReviewCost;
   /** Full commit submitted for review; independent of cost planning. */
   requestHead?: string;
+  /** #2693: on an accepted `done` of a card with a PR, who filed which head; host-written and immutable. */
+  filing?: FilingFact;
   /** #901: on the hub's own `check passed` / `check failed`: the check key (task class or profile class alias) whose command ran. Set by the hub from its own selection, never from output or an owner's words. */
   checkKey?: string;
   /** #901: on such an entry, the number of unresolved citation keys the example citation check printed (`citations: N declared keys, M missing`); absent when the check printed no such line. */

@@ -11,6 +11,7 @@ covers: [task-board]
 tags: [agent-hub, dogfood]
 paths:
   - src/hub/checkpoint-resume.ts
+  - src/hub/filing-fact.ts
   - src/hub/ci-check-runs.ts
   - src/hub/review-decision.ts
   - src/hub/arev-command.ts
@@ -455,6 +456,17 @@ SQLite and `events.jsonl` keep simple ids of at most 160 characters (ASCII lette
 Skill telemetry (#1732 T2b) shares the SQLite ledger. At the start of an attributed turn the hub snapshots up to 128 direct skill directories under a known root. A scan visits at most 256 entries. Linked directories and linked manifests are excluded. An id outside the simple ASCII identifier grammar makes the inventory unobserved. A missing root, an over-limit inventory or a peer with no usable signal produces `unobserved`. A verified empty root gives a known zero. A review observer hold suppresses recording.
 
 The read signals are completed Codex commands with a typed read action, paired Claude and agy tool hooks, and successful local reads where the bundled skill source is in the worker's project. Only an exact `<root>/<id>/SKILL.md` from the snapshot qualifies. The hub hashes at most 4 MiB per manifest. It checks that the digest agrees across hook phases or with the bytes read locally. Command text and agent prose supply no evidence. Private observations store counts only. [Events](../events.md) and [research](../research.md) explain the public projections.
+
+### Filing facts (#2693)
+
+An accepted `done` of a card with a linked PR carries one `filing` fact: repository, PR, full head, filer and kind. The accepted `done` entry is its only writer, and a history entry is never rewritten, so planning again, a new owner, another PR or a later refused or check-failed completion leaves it unchanged. `done (checking)` carries none.
+
+- The head is the full commit the completion names in its refs. The hub never derives it from the commit the card records or from a PR read. A completion that names none, or a shortened one, leaves no fact, and the implementer of that head is unknown until the card is filed again with its full commit. The same commit can be filed again after changes were requested. While the card is in review or approved, a new filing needs a different full commit (see [operations](../operations.md)).
+- The repository and PR are the ones the card carries in that `done` entry, whoever linked them and however often the link changed while the completion was under way. A PR the hub finds for the card counts, and so does a repository it completes from the card's issue link.
+- A PR linked meanwhile gets a fact that answers only when that PR is at the named commit. The PR the card was linked to before gets none from that completion, so the implementer of its head is unknown until the work is filed for it again.
+- The filer is the peer that called `hub_task_done`. When the console user completes a card it is the owner the card has then, or the console user without one.
+- The kind is `evidence` for a test card without planned paths, else `change`.
+- Without a repository or a PR there is no fact either. A private card never writes one. The fact stays out of the public task view.
 
 ### Cohort confirmation (#2506)
 
