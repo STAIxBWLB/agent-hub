@@ -19,7 +19,7 @@ const review = { revision: 0, review: { scope: "full", reviewers: 1 }, ci: "full
 const wait = "waiting for conductor triage";
 const edit = { lastEditedAt: null, updatedAt: "2026-12-16T14:02:11Z" };
 
-function rig(opts: { enforce?: boolean; full?: boolean; missingTests?: boolean; noConductor?: boolean; offline?: boolean; attachLater?: boolean; offRoster?: boolean; otherPlanner?: boolean; cwd?: string } = {}) {
+function rig(opts: { admitted?: boolean; enforce?: boolean; full?: boolean; missingTests?: boolean; noConductor?: boolean; offline?: boolean; attachLater?: boolean; offRoster?: boolean; otherPlanner?: boolean; cwd?: string } = {}) {
   const cwd = opts.cwd ?? mkdtempSync(join(tmpdir(), "triage-2498-"));
   const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0, rostered: peer => !opts.offRoster || peer !== "claude" });
   const roles: Record<string, string[]> = { claude: opts.noConductor ? ["planner"] : opts.otherPlanner ? ["conductor"] : ["conductor", "planner"], kimi: ["planner"], codex: ["implementer", "verifier"] };
@@ -30,6 +30,7 @@ function rig(opts: { enforce?: boolean; full?: boolean; missingTests?: boolean; 
     sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, ready_min: 1, ladder_min: 1, auto_reassign: true },
     ...(opts.full ? { wipLimit: () => 0 } : {}),
     ...(opts.missingTests ? { capabilities: () => ({ codex: { tests: false, spec: true } }) } : {}),
+    ...(opts.admitted ? { operational: (by: string) => by === "claude" } : {}),
     autoPull: () => automatic, autoPullUnreserved: () => true,
     sdlc: { config: () => sdlcConfig({ mode: opts.enforce ? "enforce" : "off", required_checks: ["gate"] }),
       gh: async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: edit.updatedAt, ...edit } } } }) }) },
@@ -281,4 +282,40 @@ test("#2498 queued notices lose their recipient after role change or triage", as
   expect(r.tasks.relevant("claude", notice)).toBe(false);
   await r.tasks.assignTo(task, "codex", "kimi");
   expect(r.tasks.relevant("kimi", notice)).toBe(false);
+});
+
+for (const automatic of [false, true]) test("#2498 backlog return cannot enable " + (automatic ? "automatic" : "planner") + " pull before triage", async () => {
+  const r = rig({ otherPlanner: true, attachLater: automatic });
+  const { task } = await r.send("test");
+  const before = r.row(task);
+  expect(before.planner).toBe("kimi");
+  const input = { id: task, revision: before.planningRevision ?? 0, reason: "park for later", fields: { reserved: "codex" } };
+  const refusal = await r.tasks.returnUntouchedToBacklog("kimi", input).then(() => "", error => error.message);
+  if (automatic) {
+    const local = r.board.propose("user", { title: "local control", class: "implement" });
+    await r.auto();
+    expect(r.row(task).owner).toBeNull();
+    expect(r.row(local.id).owner).toBe("codex");
+  } else {
+    const pull = { id: task, revision: r.row(task).planningRevision ?? 0, reason: "ready now" };
+    await expect(r.tasks.pullPlanned("kimi", pull)).rejects.toThrow("planner pull changed");
+  }
+  expect(refusal).toContain(wait);
+  expect(r.row(task)).toEqual(before);
+  expect(r.messages.some(e => e.refs?.taskOffer === task)).toBe(false);
+});
+
+for (const by of ["user", "claude"]) test("#2498 console backlog return by " + by + " refuses before any write until triage", async () => {
+  const r = rig({ admitted: true });
+  const { task } = await r.send();
+  const before = r.row(task);
+  await expect(r.tasks.moveBacklog(by, task, false)).rejects.toThrow(wait);
+  expect(r.row(task)).toEqual(before);
+  await expect(r.tasks.moveBacklog(by, task, true)).rejects.toThrow("only backlog may be pulled");
+  expect(r.row(task)).toEqual(before);
+  await r.tasks.assignTo(task, "codex", "user");
+  const saved = await r.tasks.returnUntouchedToBacklog("user", { id: task, revision: r.row(task).planningRevision ?? 0, reason: "park after triage" });
+  expect(saved.state).toBe("backlog");
+  expect((await r.tasks.moveBacklog(by, task, true)).owner).toBe("codex");
+  expect(r.reason(task)).toBeUndefined();
 });
