@@ -306,7 +306,7 @@ test("#2702 handoff_step keeps used, closed and mismatched run instructions exac
 test("#2702 oversized and unavailable screens explain distinct causes without echoing operands", async () => {
   const root = home(), origin = await project(root, "origin", "claude", { screen: async () => { throw new Error("private screen detail"); } });
   const dest = await project(root, "dest");
-  const oversized = await cli(origin, [...send(dest), "--detail", "가".repeat(2100)]);
+  const oversized = await cli(origin, [...send(dest).slice(0, -1), "--detail", "가".repeat(2100), "--json"]);
   expect(oversized.code).not.toBe(0);
   expect(oversized.err).toContain(String(SCREEN_MAX_BYTES));
   expect(oversized.err).not.toContain("가가");
