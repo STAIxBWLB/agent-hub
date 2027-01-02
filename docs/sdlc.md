@@ -193,7 +193,10 @@ Omitting the key or setting it to `"required"` keeps the default. With
 `"arev"`, a GitHub approval still counts. If GitHub explicitly returns
 `null` or `REVIEW_REQUIRED`, the hub checks the owner's verified checkout.
 The latest AREV record for that repository, PR number and current head must
-say `approved`, and the gate for that record must pass. The reviewed merge
+say `approved`, and the gate for that record must pass. Its reviewer must also
+be independent of every peer that filed this head as a change (#2693), even if
+the record names another implementer. Without such a filing the gate alone
+decides. The reviewed merge
 base must match the merge base of the head and the target commit GitHub reports.
 A target advance that preserves the merge base keeps the approval. A missing
 target or unreadable evidence blocks the substitution. If the owner's checkout

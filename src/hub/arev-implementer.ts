@@ -49,7 +49,8 @@ export function filedImplementer(filing: FilingLookup, task: Task, head: string)
   const cards = repo && pr ? filing.cards(repo, pr).filter(card => filingKind(card) === "change") : [];
   const filed = (card: Task) => card.state === "in_review" || card.state === "approved";
   // The hub accepts another full head for a filed task, so a new commit is needed only when it already holds this one.
-  const elsewhere = (card: Task) => /^[a-f0-9]{40}$/.test(card.refs.commit ?? "") && ![card.refs.commit, card.sdlc?.localHead, card.sdlc?.reviewedHead].includes(head);
+  // That is `refs.commit` when it is a full commit; a head that is only recorded with hub_sdlc_record does not block the filing.
+  const elsewhere = (card: Task) => /^[a-f0-9]{40}$/.test(card.refs.commit ?? "") && card.refs.commit !== head;
   const card = cards.find(card => card.refs.commit === head) ?? cards.find(card => !filed(card)) ?? cards[0];
   const next = !repo ? `task #${task.id} has no linked repository. Record it with hub_sdlc_record, then file the task with a new full commit in refs.commit, or give the verdict through hub_review.`
     : !card ? "no task of this PR files a change. Link the task that made the change to the PR and file it with hub_task_done and the full commit in refs.commit, or give the verdict through hub_review."

@@ -391,6 +391,37 @@ test("a run requested on the verifier answers running while the change card's ru
   expect(r.reviewer()["running"].size).toBe(0);
 });
 
+test("the run command's answer: a run of the head first, then the record, then a failed attempt (#2693)", async () => {
+  const held = (r: Awaited<ReturnType<typeof rig>>) => r.record("claude"), good = (r: Awaited<ReturnType<typeof rig>>) => r.record("codex", "kimi");
+  for (const [name, record, idle] of [["no record", undefined, "attempted"], ["a held record", held, "held"], ["a record that counts", good, "recorded"]] as const) {
+    const r = await rig({ host: "codex" }), pins = { head: r.head, base: r.base };
+    const answers = async () => Promise.all([CHANGE, VERIFIER].map(async id => (await r.command({ op: "run", id, ...pins })).status));
+    for (const id of [CHANGE, VERIFIER]) await r.tasks.done(r.board.get(id)!.owner!, id, "v1", { commit: r.head });
+    r.state.run = async () => ({ code: 1, stderr: "the reviewer failed" });
+    if (name === "no record") { r.reviewer().request(r.board.get(CHANGE)!); await r.settle(); }
+    record?.(r);
+    expect([name, await answers()]).toEqual([name, [idle, idle]]);
+    if (name === "a record that counts") continue; // it is applied, so no run starts beside it
+    let finish!: () => void, begun!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; }), started = new Promise<void>(resolve => { begun = resolve; });
+    r.state.run = async () => { begun(); await gate; good(r); return { code: 0, stderr: "" }; };
+    const run = name === "a held record" ? r.retry(CHANGE) : void r.reviewer().request(r.board.get(CHANGE)!);
+    await started;
+    expect([name, await answers()]).toEqual([name, ["running", "running"]]);
+    finish(); await run; await r.settle(); await r.pass();
+    expect([name, r.states(CHANGE, VERIFIER)]).toEqual([name, ["approved", "approved"]]);
+  }
+});
+
+for (const read of ["headOf", "baseOf"] as const) test(`a record that lands during a failing PR read is applied in the same pass, ${read} (#2693 behavior 10)`, async () => {
+  const r = await rig();
+  r.reviewer()["d"][read] = async () => { r.record("codex"); return undefined; };
+  await r.file(CHANGE);
+  expect(r.jobs).toEqual([]);
+  expect(r.states(CHANGE)).toEqual(["approved"]);
+  expect(r.about("unreadable").concat(r.about("could not be read"))).toEqual([]);
+});
+
 test("a retry from a fork's checkout names the fork, not its round decision (#2693)", async () => {
   const r = await rig({ host: "codex", stopAfter: 1 });
   await r.file(CHANGE);
@@ -418,6 +449,7 @@ test("the PR head and base are read from AREV's repository, whatever global Git 
 test("a change filed at an older head is asked to file this one, without another push, and that works (#2693 AC4)", async () => {
   const r = await rig(), older = "a".repeat(40);
   await r.tasks.done("codex", CHANGE, "v1", { commit: older });
+  r.step(CHANGE, "lifecycle", { sdlc: { ...r.board.get(CHANGE)!.sdlc, localHead: r.head } }); // the new push is recorded, not filed
   await r.file(VERIFIER);
   expect(r.about(UNKNOWN)[0]).toContain(`task #${CHANGE} is filed at ${older}, not at this head. File task #${CHANGE} again with hub_task_done and the full commit ${r.head}`);
   await r.file(CHANGE); await r.pass();

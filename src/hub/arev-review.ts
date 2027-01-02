@@ -468,8 +468,10 @@ export class ArevReviewer {
       const held = !!activeReviewStop(task) || !!(pr && localLatchedRounds(root, head, pr)?.latched);
       if (op === "run") {
         if (held || task.state !== "in_review") throw changed();
-        const key = this.attempts(task, head), running = this.inflight.has(id + ":" + head) || this.running.has(key);
-        if (read || running || this.failures.has(key)) return { ...subject, status: hold ? "held" : read ? "recorded" : running ? "running" : "attempted" };
+        // A run of this PR head comes first: it may be the retry that replaces the record read here (#2693).
+        const key = this.attempts(task, head), status = this.running.has(key) ? "running" : hold ? "held" : read ? "recorded"
+          : this.inflight.has(id + ":" + head) ? "running" : this.failures.has(key) ? "attempted" : undefined;
+        if (status) return { ...subject, status };
         // Hand off only after the live session and pins survive the slot wait. After launch
         // the regular daemon job owns the result, even if the requesting CLI disconnects.
         const started = await new Promise<boolean>(resolve => {
@@ -646,12 +648,16 @@ export class ArevReviewer {
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
         if (!(task = stillCurrent())) return;
         // #2693: another card's run may have recorded or failed while this one waited. Two cards at one head pay for one run.
-        if (filed && !launch && changed()) return this.execute(id, head);
+        // The PR reads await too, so the ledger is asked again before their failure is reported.
+        const superseded = () => filed && !launch && changed();
+        if (superseded()) return this.execute(id, head);
         const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the head check awaited: the state or head may have moved
+        if (superseded()) return this.execute(id, head);
         if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : pr === undefined ? "unreadable" : "unreadable (check that gh can read the PR)"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
         const base = pr === undefined ? undefined : await (this.d.baseOf ?? prBaseOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the base read awaited too
+        if (superseded()) return this.execute(id, head);
         // The screened range and the pinned base are the same commit: the PR's own base, or the default branch without a PR.
         const range = pr !== undefined && base === undefined ? { unavailable: "the PR's base commit could not be read from GitHub" } : resolveReviewRange(root, head, base);
         if (pr !== undefined && "unavailable" in range) {
@@ -685,7 +691,6 @@ export class ArevReviewer {
         }
         // The stop may have landed while git, GitHub or the path screen was awaited. Recheck at the last point before the paid child starts.
         if (!(task = stillCurrent()) || this.stopped) return;
-        if (filed && !launch && changed()) return this.execute(id, head); // #2693: the reads above awaited too
         if ((this.failures.get(key) ?? 0) !== failed || this.foreign(task, root)) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
