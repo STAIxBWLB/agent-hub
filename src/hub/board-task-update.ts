@@ -17,7 +17,7 @@ import { storedSecurityPass, type SecurityPassRecord } from "./security-pass.ts"
 import { parseDeliverableRecords, type DeliverableRecord } from "./deliverables.ts";
 import { countsAsAccepted, validDeclineRecord } from "./decline.ts";
 import { HOST_AREV_CARRIED, HOST_MERGE_ADOPTION, HOST_SPEC_ACCEPTANCE_CARRY, MOVES, SPEC_ACCEPTANCE_FIELD_BYTES, SPEC_ACCEPTANCE_SOURCE_LIMIT, SPEC_ACCEPTANCE_TOTAL_BYTES, TASK_MOVE_REASONS, criterionIdList, parse, plannerMetadata, plannerValue, reviewerHistory, taskHasStarted, taskHasWorkEvidence } from "./board-types.ts";
-import type { HistoryEntry, ReviewerHistory, SpecAcceptanceCandidate, SpecAcceptanceCommit, Task } from "./board-types.ts";
+import type { HistoryEntry, SpecAcceptanceCandidate, SpecAcceptanceCommit, Task, TaskHistoryExtra } from "./board-types.ts";
 import type { BoardStore } from "./board-types.ts";
 import type { Board } from "./board.ts";
 
@@ -97,7 +97,7 @@ export class BoardTaskUpdate {
 
   /** The only way a task changes. Validates the move, records who did what, returns the new row. */
   /** A `plan` in the patch replaces the old one whole: a new plan is the owner's current intent, not an addition. */
-  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: Pick<HistoryEntry, "handoffTriage" | "hold" | "personStep" | "personStepSubject" | "invocation" | "plannerReason" | "planAuthor" | "selfReview" | "profile" | "sweep" | "wait" | "reason" | "from" | "capacity" | "decline" | "conductorManual" | "withheld" | "noWrites" | "reviewCost" | "requestHead" | "filing" | "reviewContext" | "reviewScope" | "evidenceOnly" | "reviewedHead" | "reviewFindings" | "checkout" | "unmetCriteria" | "deliverables" | "checkKey" | "missingKeys" | "claim" | "planObservation" | "planDeparture" | "planDepartureInvalidated" | "specReport" | "specRefBinding" | "resolvedReviewComments" | "securityPass" | "arevCarried" | keyof ReviewerHistory> = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION, control?: ReviewControl, arevCarriedAuthority?: typeof HOST_AREV_CARRIED): Task {
+  update(id: number, by: PeerId, event: string, patch: Partial<Pick<Task, "state" | "owner" | "planner" | "reviewer" | "reserved" | "refs" | "plan" | "rejections" | "signals" | "sdlc" | "role" | "cancelled" | "codeSymbols">>, note?: string, extra: TaskHistoryExtra = {}, expectedFlowRevision?: number, codeSymbolsAuthority?: typeof HOST_CODE_SYMBOLS, adoptionAuthority?: typeof HOST_MERGE_ADOPTION, control?: ReviewControl, arevCarriedAuthority?: typeof HOST_AREV_CARRIED): Task {
     const instruction = instructedExecution.getStore();
     if (instruction?.active && instruction.taskId === id) instruction.current();
     if (extra.resolvedReviewComments?.length && !this.store.db.inTransaction) return this.store.atomic(() => this.host.update(id, by, event, patch, note, extra, expectedFlowRevision, codeSymbolsAuthority, adoptionAuthority, control));
