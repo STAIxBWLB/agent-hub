@@ -453,6 +453,9 @@ export async function taskOpPart1(scope: DaemonScope, by: PeerId, op: string, a:
     case "hub_spec_ack":
       if (piiTurn || scope.turns.get(by)?.private || scope.contextPii(by)) throw new PreEffectToolRefusal("spec acknowledgement is unavailable in a private or PII turn; use hub_spec_ack from a public turn");
       return line(await scope.tasks.specAck(by, a.id, a.head, a.spec_ack));
+    case "hub_task_merge":
+      return scope.tasks.worktreeMerge(by, a, () => piiTurn || reviewTurn || scope.turns.get(by)?.private || scope.contextPii(by)
+        ? "managed merges are unavailable in private or review turns. Use a public work turn" : undefined);
     case "hub_task_pr":
       if (piiTurn || scope.contextPii(by)) throw new PreEffectToolRefusal("task PR reads are unavailable in a private or PII turn; call hub_task_pr from a public turn");
       return JSON.stringify(await scope.tasks.taskPullRequest(by, a.id));
