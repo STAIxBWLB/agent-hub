@@ -2020,9 +2020,11 @@ base and record (`null` if absent), plus the ledger revision when available.
 `host` previews rotation from installed executables.
 The actual run also checks availability and cooldowns. `packet` reports the local
 range packet id and counts without showing the diff. `gate` exits nonzero for a
-missing or open gate. `held` in `show` covers only a review stop. Read `causes` too:
-a record with no filed implementer, or whose reviewer is not independent of the
-implementer, is listed there and `record` refuses it.
+missing or open gate. `held` in `show` covers only a review stop.
+`record` also refuses a head without one filed implementer and a record whose
+reviewer is not independent of that implementer. Both are in `causes`. It refuses
+a record that names no implementer too. For that one `show` reports only an open
+gate, and the refusal gives the reason.
 
 On an unheld `in_review` task, `ahub arev <id> run --head <sha> --base <sha>`
 requests the normal review using the existing slot and attempt limit. Its status
@@ -2448,7 +2450,7 @@ One configured conductor can carry a piece of work from a milestone to a closed 
    ahub arev 1 show --json
    ```
 
-   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes, unless it is not independent of the implementer. If `show` returns a record, the task is still in review without a hold and `causes` names no missing implementer or dependent reviewer, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event.
+   If you need to request the normal review, use `ahub arev 1 run --head <sha> --base <sha>` with the pins from `show`. The hub applies the record when the reviewer finishes, unless it is not independent of the implementer. If `show` returns a record, the task is still in review without a hold and no [implementer refusal](#a-task-and-its-arev-review) applies, `ahub arev 1 record --head <sha> --base <sha> --record <digest>` applies it through the [normal verdict checks](#a-task-and-its-arev-review). Carried findings can keep the task in review. Reapplying the same carried findings at the same head adds no history event.
 
 6. Settle an accepted finding, then read the gate. The [AREV command contract](specs/2026-12-17-arev-conductor-contract.md) has the `resolve` and `decide` forms.
 
