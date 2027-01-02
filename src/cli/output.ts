@@ -698,11 +698,13 @@ function compactBoard(tasks: any[], data: OutputCell[][], columns: number, stage
 export function renderBoard(tasks: any[], columns?: number, now = Date.now(), full = false, allTasks: any[] | null = tasks): Span[][] {
   if (!tasks.length) return [[span("no tasks")]];
   const s = initialConsoleState(); s.panel = 3; s.tasks = tasks;
+  // A clipped title must not hide the reason there is no owner.
+  const holds = tasks.flatMap(task => task.handoffTriage ? lines(`#${task.id} ${task.handoffTriage}`, columns, "attention") : []);
   const stages = allTasks === null ? undefined : new Map(taskProgress(boardColumnContext(tasks, allTasks)).stages.map(stage => [stage.id, stage]));
   const counts = [...new Set(tasks.map(task => task.state))].map(state => `${tasks.filter(task => task.state === state).length} ${state}`).join(", ");
   if (!full && columns !== undefined) {
     const data = tasks.map(task => { const row = cells(s, task, false, now, stages); row[2] = span(row[2]!.text, peerTone(task.owner ?? "")); row[3] = span(row[3]!.text, peerTone(task.reviewer ?? "")); return row; });
-    return [...compactBoard(tasks, data, columns, allTasks !== null), [], ...lines(`${plural(tasks.length, "task")}: ${counts}`, columns), ...(allTasks !== null ? lines(BOARD_LEGEND, columns, "muted") : [])];
+    return [...compactBoard(tasks, data, columns, allTasks !== null), ...holds, [], ...lines(`${plural(tasks.length, "task")}: ${counts}`, columns), ...(allTasks !== null ? lines(BOARD_LEGEND, columns, "muted") : [])];
   }
   const data = tasks.map(task => {
     // #2395: this row wraps at the width, so its next step may name the command a clipped cell would cut in half.
@@ -713,7 +715,7 @@ export function renderBoard(tasks: any[], columns?: number, now = Date.now(), fu
     if (allTasks === null) row.pop();
     return row;
   });
-  return [...rows(allTasks === null ? TABLES[3]!.slice(0, -1) : [...TABLES[3]!], data, columns), [], ...lines(`${plural(tasks.length, "task")}: ${counts}`, columns)];
+  return [...rows(allTasks === null ? TABLES[3]!.slice(0, -1) : [...TABLES[3]!], data, columns), ...holds, [], ...lines(`${plural(tasks.length, "task")}: ${counts}`, columns)];
 }
 export function renderBudget(data: BudgetOutput, columns?: number, now = Date.now(), _full = false): Span[][] {
   const out: Span[][] = [];

@@ -314,6 +314,8 @@ export interface DeclineRecord {
 export type InvocationHistory = Pick<InvocationRow, "id" | "caller" | "target" | "capability" | "digest" | "class" | "approval" | "argsSha256" | "outcome">;
 
 export interface HistoryEntry extends ReviewHistory {
+  /** Set on incoming proposals and on the decision which released them (#2498). */
+  handoffTriage?: "pending" | "released";
   /** Reviewer-less submission that also completed the task. */
   approvedOnDone?: true;
   /** Host-owned attribution for person-only SDLC steps. */

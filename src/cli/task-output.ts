@@ -29,6 +29,10 @@ function taskBlock(out: Report, task: any, now: number, detail: boolean): void {
   if (task?.reserved) rows.push(["reserved", task.reserved]);
   // #1454: a recorded wait, with whether it has passed: a passed one means the idle ladder restarts.
   if (task?.wait && typeof task.wait.until === "number") rows.push(["waiting", `${task.wait.passed ? "passed " : "until "}${new Date(task.wait.until).toISOString()}${task.wait.by ? `, set by ${task.wait.by}` : ""}${task.wait.reason ? `: ${task.wait.reason}` : ""}`]);
+  if (task?.handoffTriage) {
+    rows.push(["hold", task.handoffTriage]);
+    if (task.entryDiagnostic) rows.push(["build", task.entryDiagnostic]);
+  }
   if (task?.handoffOrigin) rows.push(["from", `project ${task.handoffOrigin.projectId}, handed off by ${task.handoffOrigin.peer}${typeof task.handoffOrigin.task === "number" ? ` (their task #${task.handoffOrigin.task})` : ""}`]);
   rows.push(["after", ids(task?.deps)]);
   if (typeof task?.release === "number") rows.push(["release", `#${task.release}`]);

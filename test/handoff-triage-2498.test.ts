@@ -19,15 +19,17 @@ const review = { revision: 0, review: { scope: "full", reviewers: 1 }, ci: "full
 const wait = "waiting for conductor triage";
 const edit = { lastEditedAt: null, updatedAt: "2026-12-16T14:02:11Z" };
 
-function rig(opts: { enforce?: boolean; noConductor?: boolean; offline?: boolean; otherPlanner?: boolean; cwd?: string } = {}) {
+function rig(opts: { enforce?: boolean; full?: boolean; missingTests?: boolean; noConductor?: boolean; offline?: boolean; attachLater?: boolean; offRoster?: boolean; otherPlanner?: boolean; cwd?: string } = {}) {
   const cwd = opts.cwd ?? mkdtempSync(join(tmpdir(), "triage-2498-"));
-  const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0 });
+  const board = new Board(join(cwd, "hub.db")), bus = new Bus({ batchMs: 0, rostered: peer => !opts.offRoster || peer !== "claude" });
   const roles: Record<string, string[]> = { claude: opts.noConductor ? ["planner"] : opts.otherPlanner ? ["conductor"] : ["conductor", "planner"], kimi: ["planner"], codex: ["implementer", "verifier"] };
   const messages: Envelope[] = [], notices: string[] = [];
   let automatic = false, closed = false;
   const tasks = new Tasks({ cwd, board, bus, roles, project: "here", repository: "owner/repo",
     routing: () => loadRouting(cwd), notify: text => notices.push(text),
     sweep: { ...DEFAULT_TASK_SWEEP, enabled: true, ready_min: 1, ladder_min: 1, auto_reassign: true },
+    ...(opts.full ? { wipLimit: () => 0 } : {}),
+    ...(opts.missingTests ? { capabilities: () => ({ codex: { tests: false, spec: true } }) } : {}),
     autoPull: () => automatic, autoPullUnreserved: () => true,
     sdlc: { config: () => sdlcConfig({ mode: opts.enforce ? "enforce" : "off", required_checks: ["gate"] }),
       gh: async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { issue: { number: 7, state: "OPEN", createdAt: edit.updatedAt, ...edit } } } }) }) },
@@ -37,12 +39,12 @@ function rig(opts: { enforce?: boolean; noConductor?: boolean; offline?: boolean
   const publish = bus.publish.bind(bus);
   bus.publish = (env, ...rest) => { messages.push(env); return publish(env, ...rest); };
   const attach = (id: string) => bus.add({ id, state: "idle", start: async () => {}, stop: async () => {}, deliver: async () => {} });
-  for (const id of Object.keys(roles)) if (id !== "claude" || !opts.offline) attach(id);
+  for (const id of Object.keys(roles)) if (!(id === "codex" && opts.attachLater) && (id !== "claude" || !opts.offline && !opts.offRoster)) attach(id);
   const send = (cls: TaskClass = "implement", key = crypto.randomUUID(), issue?: number) =>
     tasks.handoffIn(origin, { title: "Shared work", class: cls, detail: "Do not quote my detail", handoffKey: key, ...(issue ? { issue } : {}) });
   const row = (id: number) => board.get(id)!;
   const reason = (id: number) => tasks.publicView(row(id)).handoffTriage;
-  const auto = async () => { automatic = true; attach("pi"); await until(() => !tasks.autoPullsPending(), "auto pull drained"); };
+  const auto = async () => { automatic = true; attach(opts.attachLater ? "codex" : "pi"); await until(() => !tasks.autoPullsPending(), "auto pull drained"); };
   return { board, bus, tasks, cwd, roles, send, row, reason, auto, close, messages, notices };
 }
 
@@ -103,6 +105,7 @@ test("#2498 the triage refusal precedes owner and build checks with no write", a
   const r = rig({ enforce: true });
   const { task } = await r.send("implement", crypto.randomUUID(), 7);
   const initial = r.row(task);
+  expect(r.tasks.publicView(initial).entryDiagnostic).toContain("spec issue not recorded");
   await expect(r.tasks.acceptReviewed("codex", task)).rejects.toThrow(wait);
   expect(() => r.tasks.accept("codex", task)).toThrow(wait);
   await expect(r.tasks.assignTo(task, "codex", "codex", true)).rejects.toThrow(wait);
@@ -138,3 +141,144 @@ for (const by of ["claude", "user"]) {
     expect(r.row(task).owner).toBe("codex");
   });
 }
+
+test("#2498 a non-planner conductor receives the request while the planner keeps review authority", async () => {
+  const r = rig({ otherPlanner: true });
+  const { task } = await r.send();
+  expect(r.row(task).planner).toBe("kimi");
+  expect(r.messages.some(e => e.kind === "task" && e.to?.includes("claude") && e.body.includes(wait))).toBe(true);
+  await r.tasks.recordPlanReview("kimi", task, review);
+  expect(r.reason(task)).toContain(wait);
+  expect(r.row(task).owner).toBeNull();
+  await r.tasks.assignTo(task, "codex", "claude");
+  expect(r.row(task).owner).toBe("codex");
+});
+
+test("#2498 notice failure cannot fail a saved handoff and the sweep reminds the current conductor", async () => {
+  const r = rig();
+  const key = crypto.randomUUID(), publish = r.bus.publish;
+  let failed = false;
+  r.bus.publish = env => {
+    if (env.kind === "task" && env.body.includes(wait)) { failed = true; throw new Error("notice failed"); }
+    return publish(env);
+  };
+  const { task } = await r.send("test", key);
+  expect(failed).toBe(true);
+  r.bus.publish = publish;
+  expect(await r.send("test", key)).toMatchObject({ task, replayed: true, note: expect.stringContaining(wait) });
+  expect(r.messages.filter(e => e.kind === "task")).toHaveLength(0);
+  r.roles.claude = ["planner"];
+  r.roles.kimi = ["planner", "conductor"];
+  await r.tasks.sweep(Date.now() + 120000);
+  expect(r.messages.filter(e => e.kind === "task").map(e => e.to)).toEqual([["kimi"]]);
+  await r.tasks.recordPlanReview("claude", task, review);
+  expect(r.reason(task)).toContain("kimi");
+  await r.tasks.recordPlanReview("kimi", task, review);
+  expect(r.reason(task)).toBeUndefined();
+});
+
+test("#2498 removing the conductor releases triage once without clearing a spec hold", async () => {
+  const r = rig({ enforce: true });
+  // The lifecycle links a bare issue number from the title. Detail alone is not a recorded spec.
+  const { task } = await r.tasks.handoffIn(origin, { title: "Shared work #7", class: "implement", issue: 7, handoffKey: crypto.randomUUID() });
+  expect(r.tasks.publicView(r.row(task)).entryDiagnostic).toContain("spec not accepted");
+  r.roles.claude = ["planner"];
+  await r.tasks.releaseReady();
+  expect(r.reason(task)).toBeUndefined();
+  expect(r.row(task).owner).toBeNull();
+  r.roles.claude = ["planner", "conductor"];
+  expect(r.reason(task)).toBeUndefined();
+  r.tasks.acceptSpec("user", task, { repo: "owner/repo", issue: 7, edit });
+  await until(() => !r.tasks.autoPullsPending(), "spec acceptance parked for review");
+  expect(r.row(task).owner).toBeNull();
+  await r.tasks.recordPlanReview("kimi", task, review);
+  expect(r.row(task).owner).toBe("codex");
+});
+
+test("#2498 an off-roster conductor never times out into a new owner", async () => {
+  const r = rig({ offRoster: true });
+  const { task } = await r.send();
+  await r.tasks.releaseReady();
+  for (const n of [1, 2, 3]) await r.tasks.sweep(Date.now() + n * 120000);
+  expect(r.notices.some(t => t.includes(wait))).toBe(true);
+  expect(r.row(task).owner).toBeNull();
+  expect(r.reason(task)).toContain("claude");
+});
+
+for (const by of ["user", "claude"]) test("#2498 owner choice by " + by + " keeps both build gates and reserves the choice", async () => {
+  const r = rig({ enforce: true });
+  const { task } = await r.send("implement", crypto.randomUUID(), 7);
+  await r.tasks.assignTo(task, "codex", by);
+  expect(r.reason(task)).toBeUndefined();
+  expect(r.row(task)).toMatchObject({ owner: null, reserved: "codex" });
+  await r.tasks.releaseReady();
+  expect(r.row(task).owner).toBeNull();
+  r.tasks.acceptSpec("user", task, { repo: "owner/repo", issue: 7, edit });
+  await r.tasks.releaseReady();
+  expect(r.row(task).owner).toBeNull();
+  await r.tasks.recordPlanReview("kimi", task, review);
+  expect(r.row(task).owner).toBe("codex");
+});
+
+for (const code of ["route_unavailable", "queue-count"] as const) test("#2498 " + code + " recovery cannot offer a held handoff", async () => {
+  const r = rig();
+  const { task } = await r.send();
+  const cause = { kind: "no-eligible-peer" as const, code, peer: "codex" };
+  r.board.recordStall({ task, signature: JSON.stringify(cause), cause, at: Date.now(), replanRevision: 0 });
+  if (code === "queue-count") {
+    expect(r.board.queuePressureStallPage().rows.some(row => row.task === task)).toBe(true);
+    r.tasks.scheduleQueuePressureRecheck();
+    await until(() => !r.tasks.queuePressureRechecksPending(), "queue retry drained");
+  } else {
+    expect(r.board.stall(task)?.cause.code).toBe(code);
+    await r.tasks.releaseReady();
+  }
+  expect(r.row(task).owner).toBeNull();
+  expect(r.reason(task)).toContain(wait);
+  expect(r.messages.some(e => e.refs?.taskOffer !== undefined)).toBe(false);
+});
+
+test("#2498 auto pull offers eligible local work even when the first row is held", async () => {
+  const r = rig({ attachLater: true });
+  const { task } = await r.send();
+  const local = r.board.propose("user", { title: "ready local control", class: "implement" });
+  await r.auto();
+  expect(r.row(local.id).owner).toBe("codex");
+  expect(r.row(task).owner).toBeNull();
+  expect(r.row(task).history.some(entry => entry.event === "ready")).toBe(false);
+});
+
+test("#2498 live role removal survives reconfiguration before the next ready pass", async () => {
+  const r = rig();
+  const { task } = await r.send();
+  r.roles.claude = ["planner"];
+  r.tasks.releaseHandoffTriage();
+  r.roles.kimi = ["conductor", "planner"];
+  expect(r.reason(task)).toBeUndefined();
+  await r.tasks.releaseReady();
+  expect(r.row(task).owner).toBe("codex");
+});
+
+test("#2498 failed capability and capacity checks leave triage pending even with a spec hold", async () => {
+  for (const opts of [{ full: true }, { missingTests: true }]) {
+    const r = rig({ ...opts, enforce: true });
+    const { task } = await r.send("implement", crypto.randomUUID(), 7);
+    const before = r.row(task);
+    for (const by of ["user", "claude"]) {
+      await expect(r.tasks.assignTo(task, "codex", by)).rejects.toThrow(opts.full ? "WIP capacity" : "missing tests");
+      expect(r.row(task)).toEqual(before);
+    }
+  }
+});
+
+test("#2498 queued notices lose their recipient after role change or triage", async () => {
+  const r = rig();
+  const { task } = await r.send();
+  const notice = r.messages.find(e => e.refs?.taskRecipient === "conductor")!;
+  expect(r.tasks.relevant("claude", notice)).toBe(true);
+  r.roles.claude = ["planner"];
+  r.roles.kimi = ["planner", "conductor"];
+  expect(r.tasks.relevant("claude", notice)).toBe(false);
+  await r.tasks.assignTo(task, "codex", "kimi");
+  expect(r.tasks.relevant("kimi", notice)).toBe(false);
+});

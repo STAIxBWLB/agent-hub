@@ -29,6 +29,7 @@ paths:
   - src/hub/tasks-cancel.ts
   - src/hub/tasks-experiment.ts
   - src/hub/tasks-handoff.ts
+  - src/hub/handoff-triage.ts
   - src/hub/tasks-release.ts
   - src/hub/tasks-specs.ts
   - src/hub/specs.ts
@@ -333,6 +334,14 @@ A person can create and sync handoffs in a terminal. A configured planner indepe
 | `ahub task handoff --sync` | Configured conductor with a separate exact instruction | `task handoff sync`, originating peer and receipt |
 
 For each write the person types `/agent-hub:ahub run` followed by the command above without the leading `ahub` in the conductor's managed Claude session. The daemon screens and consumes that exact instruction once. It binds the origin, session, operation, resolved destination and all operands. Only leading and trailing presentation flags are excluded from operand matching. A sync covers the eligible outgoing rows present at admission. A missing or private source blocks instructed sync without exposing the row. The 20-second response limit ends further instructed dispatch. The person can start a separate sync in the origin terminal. Each dispatch and retry checks authority and privacy again. Once sent, the target owns the result. A lost answer can still be reconciled by key. A task, peer message, file or review cannot authorize these effects. Other task decisions keep their existing authority; the backlog forms the conductor gained are the next section.
+
+## Receiving a handoff (#2498)
+
+When a conductor is configured, every new incoming class starts as an unowned proposal. The target stores `handoffTriage: "pending"` on the proposal in the transaction that records its origin and key. A conductor that also holds the planner role is the initial planner. Otherwise the usual planner selection applies. Local proposals, older rows and handoffs received without a conductor keep their existing routing.
+
+The target sends the conductor one public task notice. Key replay returns the saved task without repeating the notice. Notice failure leaves the proposal intact. The current conductor remains responsible even when offline or off the roster. The idle sweep reminds that conductor and escalates to the person. No elapsed time, restart, automatic pull or routing retry awards ownership.
+
+An authorized owner choice or plan review by the current conductor or the person records `handoffTriage: "released"`. A different planner's review can satisfy the review requirement but cannot release triage. A build waiting on its spec or independent review retains a named owner as a reservation. Existing capability, privacy and capacity checks still apply. Cancellation ends the task under the existing cancellation rules. Removing the conductor releases pending proposals to ordinary routing, and adding a conductor later does not reopen triage.
 
 ## Board release decisions (#2257)
 
