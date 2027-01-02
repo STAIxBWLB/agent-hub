@@ -1,12 +1,12 @@
 // #2693: whose change a PR head is, and whether an AREV record counts for that change. The filing facts answer the first question and
 // nothing a card says later does. The second repeats AREV's own independence rule for a peer the record may not name.
-import { packetSettings, type ReviewRecordV1 } from "@staix/agent-review/core";
+import { packetSettings, reviewProjectId, type ReviewRecordV1 } from "@staix/agent-review/core";
 import { modelVendorOf } from "../adapters/registry.ts";
 import type { Task } from "./board-types.ts";
 import { childOutput } from "./child-output.ts";
 import type { PeerId } from "./envelope.ts";
 import { filingKind } from "./filing-fact.ts";
-import { githubOriginRepository } from "./task-repository.ts";
+import { sdlcGh, type SdlcGh } from "./sdlc.ts";
 
 /** The board reads behind a PR review. `filers`: the peers whose accepted filings named this full head as a change. `cards`: the PR's tasks. */
 export interface FilingLookup {
@@ -57,13 +57,40 @@ export function filedImplementer(filing: FilingLookup, task: Task, head: string)
 }
 
 export function incompleteFiling(task: Task): string {
-  return `AREV cannot review task #${task.id} for PR #${task.sdlc?.pr}: its filing names no full commit, so the implementer of the PR head is unknown. File it again with hub_task_done and the PR's full 40-character head commit in refs.commit.`;
+  return `AREV cannot review task #${task.id} for PR #${task.sdlc?.pr}: its filing names no full commit, so the implementer of the PR head is unknown. File it again with hub_task_done and the PR's full 40-character head commit in refs.commit. If the hub already holds that commit as the review head and refuses it, push a new commit and file that one, or give the verdict through hub_review.`;
+}
+
+/**
+ * The GitHub repository whose ledger and PRs AREV uses in this checkout, in AREV's own words. Never read origin another way here: with two
+ * origin URLs Git's answers differ, and the hub would compare one repository while AREV reviews the other.
+ */
+export function reviewRepository(root: string): string | undefined {
+  try { return /^github\.com\/([^/]+\/[^/]+)$/i.exec(reviewProjectId(root))?.[1]?.toLowerCase(); } catch { return undefined; }
+}
+
+/**
+ * #2134: AREV compares its base pin with the PR's `baseRefOid`, which stays behind the default branch's tip until the PR is updated. Only GitHub
+ * knows that commit, so it is read through the hub's one gh call site, from the repository `origin` names, as AREV does.
+ */
+// used-by: test/arev-review-2004.test.ts
+export async function prBaseOf(root: string, pr: number, signal?: AbortSignal, gh: SdlcGh = sdlcGh): Promise<string | undefined> {
+  const repository = reviewRepository(root);
+  if (!repository || signal?.aborted) return undefined;
+  let stop: (() => void) | undefined;
+  // A daemon stop does not wait for gh; the call ends by itself at its own 10 s bound.
+  const stopped = new Promise<undefined>(done => { stop = () => done(undefined); signal?.addEventListener("abort", stop, { once: true }); });
+  try {
+    const read = await Promise.race([gh(["pr", "view", String(pr), "--repo", repository, "--json", "baseRefOid"], 10_000, undefined, 1024), stopped]);
+    const base: unknown = read?.code === 0 ? (JSON.parse(read.stdout) as { baseRefOid?: unknown } | null)?.baseRefOid : undefined;
+    return typeof base === "string" && /^[a-f0-9]{40}$/.test(base) ? base : undefined;
+  } catch { return undefined; }
+  finally { if (stop) signal?.removeEventListener("abort", stop); }
 }
 
 /** The filing names a repository, and AREV reads and reviews the one origin names. Another one has another ledger and another PR. */
 export function foreignOrigin(task: Task, root: string): string | undefined {
   const { repo, pr } = task.sdlc ?? {};
-  return repo && githubOriginRepository(root) === repo.toLowerCase() ? undefined
+  return repo && reviewRepository(root) === repo.toLowerCase() ? undefined
     : `the origin of the task's checkout is not ${repo ?? "a linked repository"}, which the task names, so AREV would review another PR #${pr}. Correct origin or the task's repository link`;
 }
 
@@ -80,9 +107,16 @@ export function heldNotice(task: Task, head: string, record: { id: string; recor
 export function hostLine(stdout: string | undefined, pr: number, implementer: string): string {
   const change = " arev host cooldown <host> --until <duration> skips a host, and --clear brings it back.";
   try {
-    const answer = JSON.parse(stdout ?? "") as { host?: unknown; considered?: unknown; preview?: { run?: unknown } }, parts: string[] = [];
+    const answer = JSON.parse(stdout ?? "") as { host?: unknown; considered?: unknown; preview?: { run?: unknown; hosts?: Record<string, { executable?: unknown }> }; cooldowns?: unknown }, parts: string[] = [];
     const known = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(value);
-    for (const row of Array.isArray(answer.considered) ? answer.considered as Record<string, unknown>[] : []) {
+    const rows = (value: unknown) => Array.isArray(value) ? value as Record<string, unknown>[] : [];
+    // The rotation stops at the first host it can use. The preview and the cooldown list cover the ones it did not reach.
+    const unreached = [...rows(answer.cooldowns).map(row => ({ ...row, skipped: "cooldown" })),
+      ...Object.entries(answer.preview?.hosts ?? {}).filter(([, host]) => host?.executable !== "found").map(([host]) => ({ host, skipped: "unavailable" }))] as Record<string, unknown>[];
+    const seen = new Set<unknown>([answer.host]);
+    for (const row of [...rows(answer.considered), ...unreached]) {
+      if (seen.has(row?.host)) continue;
+      seen.add(row?.host);
       if (!known(row?.host) || row.host === implementer || modelVendorOf(row.host) !== undefined && modelVendorOf(row.host) === modelVendorOf(implementer)) continue;
       if (row.skipped === "unavailable") parts.push(`${row.host} is not installed outside this worktree`);
       if (row.skipped === "cooldown") parts.push(`${row.host} is in a quota cooldown${typeof row.until === "string" && /^[0-9T:.-]{10,30}Z$/.test(row.until) ? ` until ${row.until}` : ""}`);
@@ -91,7 +125,7 @@ export function hostLine(stdout: string | undefined, pr: number, implementer: st
   } catch { return `The host check gave no answer; arev host --pr ${pr} --implementer ${implementer} --worktree shows which hosts are refused.${change}`; }
 }
 
-/** `arev host` starts no reviewer and writes nothing. It exits nonzero with the same JSON when no host can run. */
+/** `arev host` starts no reviewer and writes nothing. The bound is fixed, not a setting: the read is local, and past it the notice names the command instead. It exits nonzero with the same JSON when no host can run. */
 export async function readHosts(executable: string | undefined, argv0: string, cwd: string, pr: number, implementer: string, signal: AbortSignal): Promise<string | undefined> {
   return executable && childOutput([executable, "host", "--pr", String(pr), "--implementer", implementer, "--worktree", "--json"], { argv0, cwd, anyExit: true }, 10_000, signal);
 }

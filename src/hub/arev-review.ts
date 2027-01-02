@@ -21,11 +21,11 @@ import { stopOwnedProcess } from "./child-process.ts";
 import { changedPathGroups, resolveReviewRange } from "./review-brief.ts";
 import { activeReviewStop, roundsAction } from "./review-stop.ts";
 import { sdlcGh, type SdlcGh } from "./sdlc.ts";
-import { githubOriginRepository } from "./task-repository.ts";
 import { arevGateCause, carriedBlockingIds } from "./arev-carried.ts";
-import { filedImplementer, foreignOrigin, heldNotice, hostLine, incompleteFiling, independentOf, readHosts, recordHold, type FilingLookup } from "./arev-implementer.ts";
+import { filedImplementer, foreignOrigin, heldNotice, hostLine, incompleteFiling, independentOf, prBaseOf, readHosts, recordHold, reviewRepository, type FilingLookup } from "./arev-implementer.ts";
 import { hubRoundsFor, type HubRounds } from "./review-ledger.ts";
 import type { Board, HistoryEntry, Task } from "./board.ts";
+export { prBaseOf };
 
 /** The reviewer a task shows once AREV owns its review; the host and model the record names go in the verdict note. */
 export const AREV_REVIEWER = "arev";
@@ -155,25 +155,6 @@ async function defaultHeadOf(root: string, pr: number | undefined, signal?: Abor
   return ((await gitOut(["rev-parse", "HEAD"], root, 5000, signal)) ?? "").trim() || undefined;
 }
 
-/**
- * #2134: AREV compares its base pin with the PR's `baseRefOid`, which stays behind the default branch's tip until the PR is updated. Only GitHub
- * knows that commit, so it is read through the hub's one gh call site, from the repository `origin` names, as AREV does.
- */
-// used-by: test/arev-review-2004.test.ts
-export async function prBaseOf(root: string, pr: number, signal?: AbortSignal, gh: SdlcGh = sdlcGh): Promise<string | undefined> {
-  const repository = githubOriginRepository(root);
-  if (!repository || signal?.aborted) return undefined;
-  let stop: (() => void) | undefined;
-  // A daemon stop does not wait for gh; the call ends by itself at its own 10 s bound.
-  const stopped = new Promise<undefined>(done => { stop = () => done(undefined); signal?.addEventListener("abort", stop, { once: true }); });
-  try {
-    const read = await Promise.race([gh(["pr", "view", String(pr), "--repo", repository, "--json", "baseRefOid"], 10_000, undefined, 1024), stopped]);
-    const base: unknown = read?.code === 0 ? (JSON.parse(read.stdout) as { baseRefOid?: unknown } | null)?.baseRefOid : undefined;
-    return typeof base === "string" && FULL.test(base) ? base : undefined;
-  } catch { return undefined; }
-  finally { if (stop) signal?.removeEventListener("abort", stop); }
-}
-
 const FULL = /^[a-f0-9]{40}$/;
 const HEAVY_WAIT_MS = 30 * 60_000;
 const REASON_CHARS = 200;
@@ -241,7 +222,7 @@ function gatedRecord(cwd: string, head: string, pr?: number, owner?: string) {
 export function arevApproval(cwd: string, repo: string, head: string, pr: number, baseHead: string | undefined, filers: readonly string[] = []): boolean {
   try {
     // An absent target would let resolveReviewRange fall back to the default branch.
-    if (!baseHead || githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
+    if (!baseHead || reviewRepository(cwd) !== repo.toLowerCase()) return false;
     assertArevContract(CORE_CONTRACT);
     const read = gatedRecord(cwd, head, pr);
     if (!read?.gate.ok || read.event.record.verdict !== "approved") return false;
@@ -257,7 +238,7 @@ export function carriedReviewCurrent(cwd: string, task: Task, carried: NonNullab
   const { repo, pr } = task.sdlc ?? {};
   if (!repo || !pr || task.refs.commit !== carried.head || !carried.ids.length) return false;
   try {
-    if (githubOriginRepository(cwd) !== repo.toLowerCase()) return false;
+    if (reviewRepository(cwd) !== repo.toLowerCase()) return false;
     assertArevContract(CORE_CONTRACT);
     const read = gatedRecord(cwd, carried.head, pr);
     if (!read || read.gate.ok || read.event.id !== carried.record || read.event.record.verdict !== "approved") return false;
@@ -300,7 +281,7 @@ function verdictOf(task: Task, head: string, root: string, read: NonNullable<Ret
   const agreed = recorded === "approved", important = read.important;
   const fallback = !read.ok ? "compliance:gate-open" : recorded === "unsupported" ? "record:verdict-unsupported" : "record:changes_requested";
   const carried = agreed && !read.ok && read.carried.length > 0 && !!task.sdlc?.repo
-    && githubOriginRepository(root) === task.sdlc.repo.toLowerCase();
+    && reviewRepository(root) === task.sdlc.repo.toLowerCase();
   const blockingIds = read.ok && agreed ? [] : important.length ? important : [fallback];
   const causes = read.open.length > 1 ? read.open.filter(line => !line.startsWith("blocking findings are open: ")) : read.open;
   const gateOpen = read.ok ? [] : [...new Set(causes.slice(0, 8).map(arevGateCause))];
@@ -380,6 +361,8 @@ export class ArevReviewer {
   private readonly limits = new Map<string, number>();
   /** The place of the held record each requested retry was for (#2693): a newer record ends the request. */
   private readonly retries = new Map<string, number>();
+  /** The last failure of each head whose attempts are spent: any card still in review can report the stop, not only the one whose run failed (#2693). */
+  private readonly stops = new Map<string, string>();
   private readonly abort = new AbortController();
   private stopped = false;
   constructor(private readonly d: ArevReviewDeps) {}
@@ -432,7 +415,7 @@ export class ArevReviewer {
         || (row.sdlc?.repo ?? row.refs.repo) !== repo || this.d.root(row) !== root || this.d.isPrivate(row)
         || this.author(row, head).peer !== implementer
         || row.signals.includes("pii") || row.signals.includes("pii_path") || pr !== undefined && !repo
-        || repo && githubOriginRepository(root) !== repo.toLowerCase()) throw changed();
+        || repo && reviewRepository(root) !== repo.toLowerCase()) throw changed();
     };
     check();
     if ("revision" in input) {
@@ -594,6 +577,12 @@ export class ArevReviewer {
       heldNotice(task, head, read, hold, implementer, hostLine(await hosts(root, pr, implementer).catch(() => undefined), pr, implementer), next) + keptNote);
   }
 
+  private tellStop(task: Task, head: string): void {
+    const key = this.attempts(task, head), count = this.failures.get(key) ?? 0, last = this.stops.get(key), id = task.id;
+    if (last === undefined || this.stopped || this.told.has(`${key}:exhausted:${count}`)) return;
+    void this.tellPr(task, `${key}:exhausted:${count}`, () => `Task #${id} stays in_review: AREV stopped after ${count === ATTEMPTS ? "two" : count} failed attempts for ${head}. ${last} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`);
+  }
+
   private current(id: number, head: string): Task | undefined {
     const task = this.d.get(id);
     return task && task.state === "in_review" && task.refs.commit === head && !this.d.isPrivate(task) ? task : undefined;
@@ -630,7 +619,10 @@ export class ArevReviewer {
     const holds = (now: typeof read) => filed && now ? recordHold(root, now.record, implementer!) : undefined;
     const key = this.attempts(task, head), before = read?.seq, held = holds(read);
     const failed = this.failures.get(key) ?? 0, limit = this.limits.get(key) ?? ATTEMPTS;
-    if (read && held && (this.retries.get(key) !== before || failed >= limit)) return await this.tellHeld(task, head, root, read, held, implementer!);
+    if (read && held && (this.retries.get(key) !== before || failed >= limit)) {
+      await this.tellHeld(task, head, root, read, held, implementer!);
+      return this.retries.get(key) === before ? this.tellStop(task, head) : undefined;
+    }
     if (!read || held) {
       const rounds = pr === undefined ? undefined : localLatchedRounds(root, head, pr);
       if (rounds?.latched) {
@@ -642,7 +634,7 @@ export class ArevReviewer {
         this.tell(task, head, "core-contract", (error as Error).message);
         return;
       }
-      if (failed >= limit) return;
+      if (failed >= limit) return this.tellStop(task, head);
       const exe = this.d.executable();
       if (!exe) { this.tell(task, head, "no-arev", `Task #${id} stays in_review: the arev executable is not installed or not on the hub's PATH, so AREV cannot review ${head}. The hub retries on its next pass; the person may record a verdict with hub_review, or a configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
       if (!implementer) { this.tell(task, head, "no-owner", `Task #${id} stays in_review: it has no owner, and arev run needs the implementer id. Next step: set an owner, or have the person record a verdict with hub_review. A configured conductor may first assign a reviewer with hub_task_assign (role reviewer), after which that reviewer can call hub_review.`); return; }
@@ -653,6 +645,8 @@ export class ArevReviewer {
         try { release = await (this.d.slot ?? acquireHeavySlot)(root, this.abort.signal); }
         catch (error) { this.tell(task, head, "slot", `Task #${id} stays in_review: AREV cannot start (${oneLine(error)}). The hub retries on its next pass.`); return; }
         if (!(task = stillCurrent())) return;
+        // #2693: another card's run may have recorded or failed while this one waited. Two cards at one head pay for one run.
+        if (filed && !launch && changed()) return this.execute(id, head);
         const seen = await (this.d.headOf ?? defaultHeadOf)(root, pr, this.abort.signal);
         if (this.stopped || !(task = stillCurrent())) return; // the head check awaited: the state or head may have moved
         if (seen !== head) { this.tell(task, head, "head", `Task #${id} stays in_review: arev run reviews ${pr === undefined ? "the checkout's HEAD" : `the head of PR #${pr}`}, which is ${seen ? seen.slice(0, 12) : "unreadable"}, not the filed head ${head.slice(0, 12)}, so no paid run starts. Next step: ${pr === undefined ? "check out the filed head and re-file hub_task_done" : `push the filed head to PR #${pr} (or re-file hub_task_done at the PR's current head)`}, or give the verdict through hub_review.`); return; }
@@ -691,8 +685,7 @@ export class ArevReviewer {
         }
         // The stop may have landed while git, GitHub or the path screen was awaited. Recheck at the last point before the paid child starts.
         if (!(task = stillCurrent()) || this.stopped) return;
-        // #2693: another card's run may have recorded or failed while this one waited. Two cards at one head pay for one run.
-        if (filed && !launch && changed()) return this.execute(id, head);
+        if (filed && !launch && changed()) return this.execute(id, head); // #2693: the reads above awaited too
         if ((this.failures.get(key) ?? 0) !== failed || this.foreign(task, root)) return;
         const boardHeld = !!activeReviewStop(task);
         if (boardHeld || pr !== undefined && localLatchedRounds(root, head, pr)?.latched) {
@@ -743,19 +736,20 @@ export class ArevReviewer {
       if (this.stopped) return;
       // The host-selection refusal happens before AREV starts a reviewer.
       const unavailable = result.code !== 0 && /No selected reviewer executable is available/i.test(result.stderr);
-      const row = stillCurrent();
-      // A paid run of a PR head counts for the head, also when the card that started it has left the review (#2693).
-      if (!read && !unavailable && (filed || row)) this.failures.set(key, failed + 1);
-      if (!(task = row)) return;
       if (!read) {
         const reason = gateError ? `the gate could not read the result (${gateError})`
           : result.code === 0 ? "it wrote no record" : oneLine(result.stderr) || "no reason given";
         // #2109: this reaches a daemon of this release or later that a newer launcher has left behind. One from before this release runs its own old code: there the `daemonRestart` row of a newer `ahub status` names the restart.
         const launcher = /unknown suite launcher/i.test(result.stderr)
           ? " The hub daemon is probably an older release than the installed ahub and cannot start the suite launcher: a person runs ahub restart in the project directory (ahub status prints the exact command). A retry before that fails the same way." : "";
-        if (!unavailable && failed + 1 >= limit) {
-          this.tell(task, head, kept ? `exhausted:${kept}` : "exhausted", `Task #${id} stays in_review: AREV stopped after ${failed + 1 === ATTEMPTS ? "two" : failed + 1} failed attempts for ${head}. Last failure: ${reason}.${launcher}${keptNote} The person (ahub task assign ${id} arev --role reviewer) or the conductor (hub_task_assign with peer arev and role reviewer) can start one more run. To record an override, the person can call hub_review; a configured conductor must first assign a reviewer with hub_task_assign (role reviewer), and that reviewer then calls hub_review.`, true);
-        } else {
+        const row = stillCurrent();
+        // A paid run of a PR head counts for the head, also when the card that started it has left the review (#2693).
+        if (!unavailable && (filed || row)) this.failures.set(key, failed + 1);
+        const spent = !unavailable && failed + 1 >= limit;
+        if (spent) this.stops.set(key, `Last failure: ${reason}.${launcher}${keptNote}`);
+        if (!(task = row)) return;
+        if (spent) this.tellStop(task, head);
+        else {
           this.tell(task, head, kept ? `run:${kept}` : "run", `Task #${id} stays in_review: arev run for ${head} did not finish (${reason}).${launcher}${keptNote} The hub retries on its next pass; no peer review is started.`);
         }
         return;
@@ -773,7 +767,7 @@ export class ArevReviewer {
     if (launch || filed || verdict.verdict === "carried" || latest.history.some(h => h.arevCarried?.head === head)) {
       const original = read;
       verdict.currentRecord = () => {
-        if (this.stopped || !stillCurrent() || (pr !== undefined && (!repository || githubOriginRepository(root) !== repository.toLowerCase()))) return false;
+        if (this.stopped || !stillCurrent() || (pr !== undefined && (!repository || reviewRepository(root) !== repository.toLowerCase()))) return false;
         try {
           const confirmed = readArevRecord(root, head, pr, owner ?? undefined);
           return !!confirmed && confirmed.id === original.id && confirmed.ok === original.ok

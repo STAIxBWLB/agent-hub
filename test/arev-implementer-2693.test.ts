@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { appendPacketEvent, buildPacket, conductorSnapshot, gateReport, packetSettings, readLedger, recordReview } from "@staix/agent-review/core";
+import { appendPacketEvent, buildPacket, conductorSnapshot, gateReport, packetSettings, readLedger, recordReview, reviewProjectId } from "@staix/agent-review/core";
 import { ArevReviewer, arevApproval, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import type { TaskPlan, TaskRefs } from "../src/hub/board-types.ts";
 import { Board, type Task } from "../src/hub/board.ts";
@@ -337,6 +337,51 @@ test("a checkout of another repository gets no run, no retry and no verdict (#26
   expect(r.states(CHANGE)).toEqual(["approved"]);
 });
 
+for (const [order, urls] of [["the fork first", ["fork", "repo"]], ["the fork last", ["repo", "fork"]]] as const)
+  test(`with two origin URLs the repository AREV uses decides, ${order} (#2693)`, async () => {
+    const r = await rig({ host: "codex" });
+    r.git("remote", "set-url", "origin", `https://github.com/example/${urls[0]}.git`);
+    r.git("remote", "set-url", "--add", "origin", `https://github.com/example/${urls[1]}.git`);
+    const ours = reviewProjectId(r.dir) === "github.com/example/repo";
+    expect(ours).toBe(urls[0] === "repo");
+    r.record("claude", "codex"); // dependent on codex, in the ledger AREV uses
+    await r.file(CHANGE);
+    expect(r.about(ours ? HELD : "is not example/repo")).toHaveLength(1);
+    if (ours) { r.state.host = "kimi"; await r.retry(CHANGE); expect(r.states(CHANGE)).toEqual(["approved"]); }
+    else await expect(r.retry(CHANGE)).rejects.toThrow("is not example/repo");
+    expect(r.jobs).toHaveLength(ours ? 1 : 0);
+    expect(arevApproval(r.dir, REPO, r.head, 7, r.base)).toBe(ours);
+  });
+
+for (const held of [false, true]) test(`a card left at the head reports the stop when the card that ran was cancelled, ${held ? "after a retry" : "without a record"} (#2693)`, async () => {
+  const r = await rig({ host: "codex" });
+  r.state.run = async () => ({ code: 1, stderr: "the first failure" });
+  if (held) r.record("claude");
+  await r.file(CHANGE);
+  await r.tasks.done("claude", VERIFIER, "v1", { commit: r.head });
+  r.state.run = async () => { r.step(VERIFIER, "withdrawn", { state: "cancelled" }); return { code: 1, stderr: "the last failure" }; };
+  if (held) await r.retry(VERIFIER); else { r.reviewer().request(r.board.get(VERIFIER)!); await r.settle(); }
+  expect(r.about("the last failure")).toHaveLength(0);
+  const runs = r.jobs.length;
+  await r.pass(); await r.pass();
+  expect(r.jobs).toHaveLength(runs);
+  expect(r.about("the last failure")).toHaveLength(1);
+  expect(r.about("the last failure")[0]).toContain(`ahub task assign ${CHANGE} arev --role reviewer`);
+});
+
+test("a card that waited for the slot applies a sibling's record before any PR read (#2693 behavior 10)", async () => {
+  let open!: () => void, asked!: () => void;
+  const gate = new Promise<void>(resolve => { open = resolve; }), waiting = new Promise<void>(resolve => { asked = resolve; });
+  const r = await rig({ slot: async () => { asked(); await gate; return () => {}; } });
+  r.reviewer()["d"].headOf = () => undefined; // the PR cannot be read
+  await r.tasks.done("codex", CHANGE, "v1", { commit: r.head });
+  r.reviewer().request(r.board.get(CHANGE)!); await waiting;
+  r.record("codex");
+  open(); await r.settle();
+  expect(r.jobs).toEqual([]);
+  expect(r.states(CHANGE)).toEqual(["approved"]);
+});
+
 test("a filing that names only a branch is explained once, and the step it names works (#2693 AC4)", async () => {
   const r = await rig();
   await r.file(CHANGE, { branch: "work" }); await r.pass(); await r.pass();
@@ -520,6 +565,8 @@ test("the host line keeps only known words, and the real reader runs arev host (
   const line = hostLine(JSON.stringify({ host: "claude; rm", considered: [{ host: "kimi", skipped: "unavailable" }, { host: "gpt", skipped: "cooldown" }, { host: "<x>", skipped: "cooldown" }, null] }), 7, "codex");
   expect(line).toContain("Refused independent hosts: kimi is not installed outside this worktree.");
   expect(line).toContain("The next run would find no host.");
+  expect(hostLine(JSON.stringify({ host: "codex", considered: [], preview: { hosts: { codex: { executable: "found" }, claude: { executable: "worktree only" }, kimi: { executable: "found" } } },
+    cooldowns: [{ host: "kimi", until: "2027-01-07T07:30:00.000Z" }] }), 7, "codex-2")).toContain("Refused independent hosts: kimi is in a quota cooldown until 2027-01-07T07:30:00.000Z, claude is not installed outside this worktree.");
   const dir = reviewScratch(cleanups)("ahub-impl-host-"), exe = join(dir, "arev");
   writeFileSync(exe, "#!/bin/sh\necho \"$@\"\n"); chmodSync(exe, 0o755);
   expect((await readHosts(exe, "arev", dir, 7, "codex", new AbortController().signal))?.trim()).toBe("host --pr 7 --implementer codex --worktree --json");
