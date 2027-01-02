@@ -6568,8 +6568,9 @@ export class Tasks {
     };
     if (!port?.merge || !peer || !current()) throw new PreEffectToolRefusal("hub_task_merge requires the owner or conductor and a current public managed task with a PR. Read hub_task_show");
     const result = await port.merge({ peer, task: task.id, action, confirm, current });
-    if (!current()) throw new Error("task changed during hub_task_merge. Inspect the managed worktree before retrying");
-    if (!result.ok) throw new Error(result.reason);
+    const Refusal = !result.ok && result.preEffect ? PreEffectToolRefusal : Error;
+    if (!current()) throw new Refusal("task changed during hub_task_merge. Inspect the managed worktree before retrying");
+    if (!result.ok) throw new Refusal(result.reason);
     return JSON.stringify(result);
   }
 

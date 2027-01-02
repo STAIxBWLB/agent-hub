@@ -196,6 +196,9 @@ before preparing. A notice never starts work. The hub checks the task, branch,
 clean worktree and trusted origin, then fetches the default branch. The
 worktree record keeps the published task head, fetched commit, merge tree
 and exact conflicted paths across restarts. Git computes this tree once.
+An explicit refusal before the hub saves the checkout intent settles the Pi
+receipt. If a write may have begun, the receipt stays pending. A change of
+authority or privacy withholds the original detail.
 
 Only the owner files the resolution with `hub_task_done`. The private index
 must match that tree outside the conflicts and contain no remaining conflict

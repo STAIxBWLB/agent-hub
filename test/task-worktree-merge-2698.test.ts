@@ -278,7 +278,7 @@ test("#2698 AC9 conflicting notices distinguish a pending push, a managed merge 
   }
 }, 20000);
 
-function mergeScope(f: Rig, first: string) {
+function mergeScope(f: Rig, first: string, contextPii = () => false) {
   const board = new Board(join(f.state, "hub.db")), bus = new Bus({ batchMs: 0 });
   const tasks = new Tasks({ board, bus, cwd: f.cwd, roles: { pi: ["implementer"], director: ["conductor"] }, project: "fixture",
     routing: () => loadRouting(f.cwd), notify: () => {}, taskWorktree: f.worktrees });
@@ -286,7 +286,7 @@ function mergeScope(f: Rig, first: string) {
   const task = board.propose("user", { title: "prepare", class: "implement" });
   board.update(task.id, "user", "accepted", { owner: "pi", state: "in_progress", refs: { commit: first, branch: BRANCH },
     sdlc: { stage: "build", repo: "o/r", issue: 1, pr: 1, head: first, localHead: first } });
-  const scope = { tasks, board, definitionOf: () => undefined, turns: new Map(), contextPii: () => false } as unknown as Parameters<typeof taskOpPart1>[0];
+  const scope = { tasks, board, definitionOf: () => undefined, turns: new Map(), contextPii } as unknown as Parameters<typeof taskOpPart1>[0];
   return { scope, task };
 }
 
@@ -596,8 +596,8 @@ test("#2698 replacement: undo never removes a link created by the owner on a con
   expect(count(f)).toBe(0);
 }, 20000);
 
-function piMerge(f: Rig, first: string) {
-  const { scope, task } = mergeScope(f, first), file = join(f.state, "pi.db");
+function piMerge(f: Rig, first: string, contextPii?: () => boolean) {
+  const { scope, task } = mergeScope(f, first, contextPii), file = join(f.state, "pi.db");
   let ledger = new PiToolReceipts(file);
   return {
     call(id: string, action = "prepare", confirm?: string) {
@@ -710,4 +710,24 @@ test("#2698 receipt: identify the default branch as the cause of an oversized in
   expect(message).not.toContain("Split");
   expect(existsSync(join(f.path, "incoming-0"))).toBe(false);
   expect(f.recorded()).toBe(first);
+}, 20000);
+
+test("#2698 receipt: a newly private turn withholds the reason of a proven pre-checkout refusal", async () => {
+  let preparing = false, hidden = false;
+  const f = rig((urls, origin) => {
+    if (preparing) { hidden = true; return false; }
+    return urls.every(url => url === origin);
+  });
+  const first = await f.start(), pi = piMerge(f, first, () => hidden);
+  try {
+    f.advanceMain();
+    preparing = true;
+    const result = await pi.call("changed");
+    expect(hidden).toBe(true);
+    expect(result).toContain("task changed during hub_task_merge");
+    expect(result).not.toContain("origin");
+    expect(pi.pending).toBe(0);
+    expect(read(f)).not.toContain("<<<<<<<");
+    expect(f.recorded()).toBe(first);
+  } finally { await pi.close(); }
 }, 20000);

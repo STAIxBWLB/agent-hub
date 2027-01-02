@@ -24,7 +24,8 @@ export interface WorktreeMergeInput {
 
 export type WorktreeMergeResult =
   | { ok: true; conflicts: string[]; discard?: string[]; confirm?: string }
-  | { ok: false; reason: string };
+  // Only a proven refusal before the first durable write may settle a Pi receipt.
+  | { ok: false; reason: string; preEffect?: true };
 
 type Run = { status: number | null; stdout: string };
 type Git = (args: string[]) => Run;
@@ -51,7 +52,7 @@ export function validMerge(m: PreparedMerge, head: string | undefined, limit: nu
     && Array.isArray(m.conflicts) && m.conflicts.length <= limit && m.conflicts.every(s => typeof s === "string" && pathName(s));
 }
 
-const fail = (reason: string): WorktreeMergeResult => ({ ok: false, reason });
+const fail = (reason: string): WorktreeMergeResult => ({ ok: false, reason, preEffect: true });
 const names = (files: string[]) => files.slice(0, 12).map(s => JSON.stringify(s).slice(0, 200)).join(", ");
 const value = (run: Run) => run.status === 0 ? run.stdout.trim() : "";
 function treeOf(git: Git, ref: string): string {
@@ -78,7 +79,9 @@ function changes(git: Git, before: string, after: string): ChangeSet | undefined
  * Git does the actual transitions (including replacing a file with a directory) from a private index. */
 function checkoutRefusal(port: Port, changed: ChangeSet, conflicts: string[], preparedLinks: ReadonlySet<string>): string | undefined {
   const paths = new Set([...changed.keys(), ...conflicts]);
-  if (paths.size > port.limit) return "the merge exceeds the " + port.limit + " path limit. Split the change";
+  if (paths.size > port.limit) return port.merge
+    ? "undo exceeds the " + port.limit + " path limit. Ask the person to inspect the prepared worktree"
+    : "changes from the default branch exceed the " + port.limit + " path limit. Ask the conductor to arrange a new task based on the current default branch";
   const incoming: string[] = [];
   for (const name of paths) {
     let at = port.path, prefix = "", replacingParent = false;
@@ -91,8 +94,12 @@ function checkoutRefusal(port: Port, changed: ChangeSet, conflicts: string[], pr
         // Only undo may replace a link written by the saved merge. Git removes
         // that entry before populating a directory. Never inspect below it.
         const delta = changed.get(prefix);
-        if (st.isSymbolicLink() && !(preparedLinks.has(prefix) && delta?.before === "120000" && delta.after !== "120000")
-          || st.isFile() && st.nlink > 1) return "merge path is linked. Inspect " + names([prefix]);
+        if (st.isSymbolicLink() && !(preparedLinks.has(prefix) && delta?.before === "120000" && delta.after !== "120000")) {
+          if (!port.merge && delta?.before === "120000")
+            return "the default branch changes a tracked link " + names([prefix]) + ". Ask the person to move the work to a fresh branch based on the current default branch";
+          return "merge path is linked. Ask the person to inspect " + names([prefix]);
+        }
+        if (st.isFile() && st.nlink > 1) return "merge path is hard linked. Ask the person to inspect " + names([prefix]);
         if (prefix !== name) {
           if (delta?.after !== "000000" || !(st.isFile() || st.isSymbolicLink()))
             return "move the local file blocking the incoming path before retrying: " + names([prefix]);
@@ -117,7 +124,7 @@ function checkoutRefusal(port: Port, changed: ChangeSet, conflicts: string[], pr
   if (incoming.length) {
     const local = port.git(["--literal-pathspecs", "ls-files", "-z", "--others", "--", ...incoming]);
     if (local.status !== 0) return "cannot check for local files at incoming paths. Inspect the worktree";
-    if (local.stdout) return "move untracked files away from the incoming paths before retrying: " + names(incoming);
+    if (local.stdout) return "move these untracked files away before retrying: " + names(local.stdout.split("\0").filter(Boolean));
   }
 }
 
@@ -205,7 +212,7 @@ export async function manageMerge(input: WorktreeMergeInput, port: Port): Promis
   if (finalCheck) return fail(finalCheck);
   port.save({ ...prepared, updating: true });
   if (git(["read-tree", "--no-sparse-checkout", "-m", "-u", snapshot, target]).status !== 0)
-    return fail("merge checkout did not complete. Inspect the worktree and preview undo with hub_task_merge");
+    return { ok: false, reason: "merge checkout did not complete. Inspect the worktree and preview undo with hub_task_merge" };
   port.save(undo ? undefined : prepared);
   return { ok: true, conflicts: undo ? [] : prepared.conflicts };
 }

@@ -423,7 +423,7 @@ export class TaskWorktrees implements TaskWorktreePort {
   private async mergeWorktree(input: WorktreeMergeInput): Promise<WorktreeMergeResult> {
     const { peer, task } = input, key = this.key(peer, task);
     const entry = this.readRecords()[key];
-    const fail = (reason: string): WorktreeMergeResult => ({ ok: false, reason });
+    const fail = (reason: string): WorktreeMergeResult => ({ ok: false, reason, preEffect: true });
     if (!entry?.head || entry.peer !== peer || entry.task !== task || !input.current())
       return fail("the managed task has no current recorded head. Read hub_task_show and finish any pending push");
     const { path, branch, head } = entry;
@@ -440,8 +440,8 @@ export class TaskWorktrees implements TaskWorktreePort {
         });
     };
     if (!current()) return fail("the managed branch or task changed. Read hub_task_show before retrying");
-    const problem = this.configProblem(path);
-    if (problem) return fail(problem);
+    // The configuration diagnostic may contain a local helper value. Never copy it to a Pi receipt.
+    if (this.configProblem(path)) return fail("cannot verify the repository configuration for a managed merge. Ask the person to check the local Git configuration");
     // The worktree index is not a source of content. Even an index-only edit must veto preparation.
     if (input.action === "prepare" && !entry.merge && this.git(["diff-index", "--quiet", "--cached", "--no-ext-diff", "--no-textconv", head, "--"], path).status !== 0)
       return fail("the worktree has staged changes or an unreadable index. Save the work and retry");
@@ -476,7 +476,7 @@ export class TaskWorktrees implements TaskWorktreePort {
       // Undo restores content via a private index. Refresh only the worktree's
       // stat cache so an immediate decline sees clean files without git status.
       if (input.action === "undo" && input.confirm && result.ok && this.git(["update-index", "-q", "--refresh"], path).status !== 0)
-        return fail("undo restored the files but could not refresh the worktree index. Inspect the worktree before declining");
+        return { ok: false, reason: "undo restored the files but could not refresh the worktree index. Inspect the worktree before declining" };
       return result;
     } finally { rmSync(index, { force: true }); }
   }
