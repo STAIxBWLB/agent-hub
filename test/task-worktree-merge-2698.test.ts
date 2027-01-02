@@ -464,3 +464,93 @@ test("#2698 review: ordinary filing and preparation accept multiple URLs only fo
   expect((await f.file()).ok).toBe(true);
   parents(f, first, second);
 }, 20000);
+
+for (const directory of [false, true]) test("#2698 replacement: undo restores a " + (directory ? "directory" : "file") + " replaced by a link", async () => {
+  const f = rig(), name = directory ? "guides" : "secret.txt", leaf = directory ? "guides/keep" : name;
+  const outside = join(f.dir, "target"), target = directory ? join(outside, "keep") : outside;
+  if (directory) {
+    mkdirSync(outside);
+    mkdirSync(join(f.cwd, name));
+    writeFileSync(join(f.cwd, leaf), "old\n");
+    f.git(f.cwd, "add", name);
+    f.git(f.cwd, "commit", "-qm", "original directory");
+    f.git(f.cwd, "push", "-q", "origin", "main");
+  }
+  writeFileSync(target, "outside\n");
+  const first = await f.start();
+  expect(read(f, leaf)).toBe("old\n");
+  rmSync(join(f.cwd, name), { recursive: true });
+  symlinkSync(outside, join(f.cwd, name));
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  const link = join(f.path, name);
+  expect(readlinkSync(link)).toBe(outside);
+  f.restart();
+  const preview = await f.undo();
+  if (!preview.ok || !preview.confirm) throw new Error(JSON.stringify(preview));
+  expect(preview.discard).toContain(name);
+  expect(preview.discard).toContain(leaf);
+  expect(readlinkSync(link)).toBe(outside);
+  const other = join(f.dir, "other");
+  rmSync(link);
+  symlinkSync(other, link);
+  refused(await f.undo(preview.confirm));
+  expect(readlinkSync(link)).toBe(other);
+  expect(existsSync(other)).toBe(false);
+  rmSync(link);
+  symlinkSync(outside, link);
+  expect(await f.undo(preview.confirm)).toMatchObject({ ok: true });
+  expect(read(f, leaf)).toBe("old\n");
+  expect(readFileSync(target, "utf8")).toBe("outside\n");
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+  expect(f.git(f.path, "status", "--porcelain")).toBe("");
+}, 20000);
+
+test("#2698 replacement: an ignored file at an incoming parent survives preparation", async () => {
+  const f = rig(), first = await f.start({ ".gitignore": ".worktrees/\n.agenthub/\nbuild\n" });
+  writeFileSync(join(f.path, "build"), "local\n");
+  const original = read(f);
+  mkdirSync(join(f.cwd, "build"));
+  f.advanceMain({ "build/page": "from upstream\n" });
+  const refusedPrepare = await f.prepare();
+  expect(read(f, "build")).toBe("local\n");
+  expect(refused(refusedPrepare)).toContain("build");
+  expect(read(f)).toBe(original);
+  expect(refused(await f.undo())).toContain("no prepared merge");
+  expect(f.recorded()).toBe(first);
+  expect(count(f)).toBe(0);
+}, 20000);
+
+test("#2698 replacement: give the path and the protecting rule before checkout", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain({ ".env.example": "fixture\n" });
+  const message = refused(await f.prepare());
+  expect(message).toContain(".env.example");
+  expect(message).toContain("denylist");
+  expect(existsSync(join(f.path, ".env.example"))).toBe(false);
+  expect(f.recorded()).toBe(first);
+}, 20000);
+
+test("#2698 replacement: undo and filing identify the original tree for the person to restore an automatic edit", async () => {
+  const f = rig(), first = await f.start();
+  f.advanceMain();
+  expect((await f.prepare()).ok).toBe(true);
+  const auto = read(f, "a.txt");
+  writeFileSync(join(f.path, "a.txt"), "edit to keep\n");
+  const undo = refused(await f.undo()), filing = refused(await f.file());
+  const tree = /git restore --source=([a-f0-9]{40})/.exec(undo)?.[1];
+  expect(tree).toBeDefined();
+  for (const text of [undo, filing]) {
+    expect(text).toContain("a.txt");
+    expect(text).toContain("person");
+    expect(text).toContain("git restore --source=" + tree);
+  }
+  expect(read(f, "a.txt")).toBe("edit to keep\n");
+  f.git(f.path, "restore", "--source=" + tree, "--worktree", "--", "a.txt");
+  expect(read(f, "a.txt")).toBe(auto);
+  const preview = await f.undo();
+  if (!preview.ok || !preview.confirm) throw new Error(JSON.stringify(preview));
+  expect((await f.undo(preview.confirm)).ok).toBe(true);
+  expect(f.recorded()).toBe(first);
+}, 20000);
