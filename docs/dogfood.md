@@ -8,6 +8,8 @@ agent-hub is developed with agent-hub. This page lists every feature, whether it
 
 ## Coordination
 
+- **Managed conflict resolution (#2698)** is available on demand for sandboxed owners. No live use has been measured here. For each managed PR with a conflict notice, count preparations that reach a two-parent filing, those undone and those still open. Check the parents against the recorded task head and fetched default branch. Count retries of the same head once.
+
 On this board, compare approved rows with matching merge receipts to the lifecycle display in `ahub sdlc status --all --json` (#2310). Count merged rows still showing a waiting actor or display blocker. The expected count is zero.
 
 For a planner notice, compare `planningRevision` on a public grooming item with the same task in `hub_task_show` and detailed `hub_task_list` (#2300). Count mismatches on unchanged tasks, including omitted zeroes. The expected count is zero.

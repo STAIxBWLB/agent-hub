@@ -91,6 +91,9 @@ paths:
   - src/hub/checks.ts
   - src/hub/task-repository.ts
   - src/hub/task-pr.ts
+  - src/hub/task-worktree.ts
+  - src/hub/task-worktree-merge.ts
+  - test/task-worktree-merge-2698.test.ts
   - src/hub/no-writes.ts
   - src/hub/review-findings.ts
   - src/hub/review-anchor.ts
@@ -185,6 +188,26 @@ exact commit before the runner starts on that commit; an unchanged hub-committed
 head is reused. Owner, session, capability, privacy and recovery authority are
 rechecked across the awaited work, and a lost authority never starts a check.
 Peers without a hub-managed worktree retain their existing check path.
+
+For a public managed task with a PR, the owner or configured conductor may
+explicitly prepare a merge with `hub_task_merge` (#2698). A conflict notice
+names the recorded head. If the PR is behind, the owner retries the push
+before preparing. A notice never starts work. The hub checks the task, branch,
+clean worktree and trusted origin, then fetches the default branch. The
+worktree record keeps the published task head, fetched commit, merge tree
+and exact conflicted paths across restarts. Git computes this tree once.
+An explicit refusal before the hub saves the checkout intent settles the Pi
+receipt. If a write may have begun, the receipt stays pending. A change of
+authority or privacy withholds the original detail.
+
+Only the owner files the resolution with `hub_task_done`. The private index
+must match that tree outside the conflicts and contain no remaining conflict
+markers. A clean merge follows the same path. The hub uses the stored parents
+in order, even when the resulting tree equals the first parent's tree. A failed
+push reuses that commit. An isolated check cannot consume a prepared merge.
+Undo lists what would be lost and requires confirmation for that exact snapshot.
+It leaves the branch at its original head. External branch moves still go
+through the existing same-patch and ancestry checks.
 
 On a public managed-worktree completion pushed to the trusted GitHub origin
 (#1549 T2), the hub finds one open same-repository PR at the exact pushed head,
