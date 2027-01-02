@@ -54,7 +54,7 @@ import { deriveRiskTier, isVerifierFiling, riskLine, riskMinimum, riskPlanFloor,
 import { AUDIT_PROFILES, applyUnitReports, auditBrief, auditFindingView, auditIsPartial, auditSummary, needsVerification, parseUnitReports, seedLedger, settlementRefusal, SETTLEMENTS, unitId, verificationRefusal, type AuditProfile, type AuditSummary, type CarryLookup, type PublicAuditFinding } from "./security-audit.ts";
 import type { AuditSource } from "./audit-source.ts";
 import { surveyPath, surveyInputProblem, type SurveyFinding, type SurveyFocus, type SurveyPass } from "./advisor-survey.ts";
-import { filingFact } from "./filing-fact.ts";
+import { filingFact, heldHead, reviewedTaskHead } from "./filing-fact.ts";
 import { consideredFindingMatch, parseConsideredEntry, type ConsideredEntry } from "./considered-findings.ts";
 import { matchConfigPath } from "./eval-gate.ts";
 import { departureAuthority, PlanDepartures } from "./plan-departure.ts";
@@ -1971,15 +1971,9 @@ export class Tasks {
 
   private reviewHead(task: Task): string | undefined { return task.refs.commit ?? task.sdlc?.head ?? task.sdlc?.localHead; }
 
-  private recordedReviewHead(task: Task): string | undefined {
-    const isFullHead = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
-    const historyHead = task.history.findLast(entry => (entry.event === "approved" || entry.event === "changes_requested") && isFullHead(entry.reviewedHead))?.reviewedHead;
-    return [task.sdlc?.reviewedHead, historyHead].find(isFullHead);
-  }
-
   /** An owner ref, when present, outranks host-derived receipt.head values for review identity. */
   private ownerReviewHead(task: Task): string | undefined {
-    return /^[a-f0-9]{40}$/.test(task.refs.commit ?? "") ? task.refs.commit : this.recordedReviewHead(task);
+    return /^[a-f0-9]{40}$/.test(task.refs.commit ?? "") ? task.refs.commit : reviewedTaskHead(task);
   }
 
   private hasReviewHistory(task: Task): boolean {
@@ -6937,8 +6931,7 @@ export class Tasks {
     if (initial.state === "in_review" || initial.state === "approved") {
       const commit = cleanRefs(refs).commit;
       const recorded = this.ownerReviewHead(initial) ?? this.findingHead(initial);
-      const currentReviewHead = this.ownerReviewHead(initial) ?? this.reviewHead(initial);
-      if (!commit || !/^[a-f0-9]{40}$/.test(commit) || commit === currentReviewHead) {
+      if (!commit || !/^[a-f0-9]{40}$/.test(commit) || commit === heldHead(initial)) {
         throw new PreEffectToolRefusal(`task #${initial.id} is already ${initial.state}${recorded ? ` with recorded review head ${recorded}` : ""}; re-file requires a different full head SHA. Owner must re-file hub_task_done with refs.commit set to the new full SHA`);
       }
       refresh = { revision: initial.history.length, commit, state: initial.state };

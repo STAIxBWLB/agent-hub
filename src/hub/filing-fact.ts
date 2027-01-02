@@ -18,3 +18,18 @@ export function filingFact(task: Task, by: PeerId, head: string | undefined): Fi
 export function filingKind(task: Task): FilingFact["kind"] {
   return task.class === "test" && !task.plan?.paths?.length ? "evidence" : "change";
 }
+
+const fullHead = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+
+/** The head of the last recorded review of this card. */
+export function reviewedTaskHead(task: Task): string | undefined {
+  return [task.sdlc?.reviewedHead, task.history.findLast(entry => (entry.event === "approved" || entry.event === "changes_requested") && fullHead(entry.reviewedHead))?.reviewedHead].find(fullHead);
+}
+
+/**
+ * #2703: the head a filed card already holds. `hub_task_done`, the board and the AREV notice all ask here whether a filing names a new one: the full commit its filing named, or the one a
+ * review is recorded for. A head that only the receipt names was never filed, so a card in review takes it. An approved card does not.
+ */
+export function heldHead(task: Task): string | undefined {
+  return [task.refs.commit, reviewedTaskHead(task), ...(task.state === "approved" ? [task.sdlc?.head, task.sdlc?.localHead] : [])].find(fullHead);
+}

@@ -161,7 +161,8 @@ including [a new project with SDLC advise or enforce](docs/quickstart.md#a-new-p
   running hub. Its worker previews show delivery readiness and advice for the
   next launch without changing sessions or deciding task eligibility.
   `ahub doctor` checks roles and local planner settings even when the hub is stopped.
-  AREV reviews submitted tasks. The person may record an override directly with
+  AREV reviews submitted tasks. For a PR, every filing names its full 40-character head
+  commit in `refs.commit`, the first one included. The person may record an override directly with
   `hub_review`. A configured conductor can assign a task reviewer with
   `hub_task_assign` (`role: reviewer`). If you are the assigned reviewer of
   another peer's public task, you can also [instruct the managed Claude

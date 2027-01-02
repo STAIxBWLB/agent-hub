@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendPacketEvent, buildPacket, conductorSnapshot, gateReport, packetSettings, readLedger, recordReview, reviewProjectId } from "@staix/agent-review/core";
 import { prCommit } from "../src/hub/arev-implementer.ts";
+import { heldHead } from "../src/hub/filing-fact.ts";
 import { ArevReviewer, arevApproval, type ArevReviewDeps } from "../src/hub/arev-review.ts";
 import type { TaskPlan, TaskRefs } from "../src/hub/board-types.ts";
 import { Board, type Task } from "../src/hub/board.ts";
@@ -25,7 +26,7 @@ afterEach(() => {
 });
 
 type Run = NonNullable<ArevReviewDeps["run"]>;
-interface Options { host?: string; policy?: string; stopAfter?: number; slot?: ArevReviewDeps["slot"] }
+interface Options { host?: string; policy?: string; stopAfter?: number; slot?: ArevReviewDeps["slot"]; check?: boolean }
 const REPO = "example/repo", CHANGE = 1, VERIFIER = 2;
 
 /** Task 1 (owner codex) makes the change and task 2 (owner claude) verifies it, both linked to PR 7 and neither filed. `host` reviews. */
@@ -68,6 +69,7 @@ async function rig(options: Options = {}) {
   };
   let reviewer!: ArevReviewer;
   const tasks = new Tasks({ board, bus, routing: () => routing, cwd: dir, project: "agent-hub", notify: line => notices.push(line), arevReview: true,
+    ...(options.check ? { check: () => "check", runCheck: async () => ({ code: 0, timedOut: false, tail: "" }) } : {}),
     arevRetry: (task: Task, root?: string) => reviewer.retry(task, root) } as ConstructorParameters<typeof Tasks>[0]);
   const verdicts: [number, string][] = [];
   const restart = () => {
@@ -94,6 +96,7 @@ async function rig(options: Options = {}) {
   /** An accepted hub_task_done, then the pass the daemon starts for it. */
   const file = async (id: number, refs: TaskRefs = { commit: head, branch: "work" }, by = board.get(id)!.owner!) => {
     await tasks.done(by, id, "v1", refs);
+    for (let i = 0; i < 200 && tasks.checksPending(); i++) await Bun.sleep(10);
     reviewer.request(board.get(id)!); await settle();
   };
   const retry = async (id: number) => { await tasks.assignTo(id, "arev", USER, true, "reviewer"); await settle(); };
@@ -115,12 +118,12 @@ for (const [name, order] of [["the change first", [CHANGE, VERIFIER]], ["the ver
   });
 
   test(`a hub restart before the run still names the change's filer, ${name} (#2693 AC1)`, async () => {
-    const r = await rig();
+    const r = await rig({ slot: queue() });
     for (const id of order) await r.tasks.done(r.board.get(id)!.owner!, id, "v1", { commit: r.head });
     r.restart();
     for (const id of [...order].reverse()) r.reviewer().request(r.board.get(id)!);
     await r.settle(); await r.pass();
-    expect(new Set(r.jobs)).toEqual(new Set(["codex"]));
+    expect(r.jobs).toEqual(["codex"]);
     expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
   });
 
@@ -492,6 +495,146 @@ test("a filing that names only a branch is explained once, and the step it names
   expect(r.about("its filing names no full commit")).toHaveLength(1);
   await r.file(CHANGE);
   expect(r.jobs).toEqual(["codex"]);
+});
+
+test("a change filed with a branch only is asked for the current head, not for a push, and that works (#2703 AC2)", async () => {
+  const r = await rig();
+  await r.file(CHANGE, { branch: "work" }); await r.file(VERIFIER); await r.pass();
+  expect(r.jobs).toEqual([]);
+  const told = r.about(UNKNOWN);
+  expect(told).toHaveLength(1);
+  expect(told[0]).toContain(`File task #${CHANGE} again with hub_task_done and the full commit ${r.head} in refs.commit`);
+  expect(r.notices.filter(line => line.includes(UNKNOWN) && /push a new commit/i.test(line))).toEqual([]);
+  await r.file(CHANGE); await r.pass();
+  expect(r.jobs).toEqual(["codex"]);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
+});
+
+for (const check of [false, true]) test(`a head that only hub_sdlc_record names does not block the filing the notice asks for, completion check ${check} (#2703 AC2)`, async () => {
+  const r = await rig({ check });
+  await r.tasks.recordSdlc("codex", CHANGE, { localHead: r.head, localResult: "passed" });
+  await r.file(CHANGE, { branch: "work" }); await r.file(VERIFIER); await r.pass();
+  expect(r.about(UNKNOWN)[0]).toContain(`File task #${CHANGE} again with hub_task_done and the full commit ${r.head} in refs.commit`);
+  await r.file(CHANGE); await r.pass();
+  expect(r.jobs).toEqual(["codex"]);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
+});
+
+test("a change filed with a branch only whose head was already reviewed is asked for a new commit (#2703 AC3)", async () => {
+  const r = await rig();
+  r.step(CHANGE, "done", { state: "in_review", refs: { branch: "work" }, sdlc: { repo: REPO, pr: 7, reviewedHead: r.head } });
+  await r.file(VERIFIER); await r.pass();
+  expect(r.about(UNKNOWN)[0]).toContain(`Push a new commit and file task #${CHANGE}`);
+  await expect(r.tasks.done("codex", CHANGE, "v1", { commit: r.head })).rejects.toThrow("re-file requires a different full head SHA");
+});
+
+test("a change held at this head without a filing fact is still asked for a new commit (#2703 AC3)", async () => {
+  const r = await rig();
+  r.step(CHANGE, "done", { state: "in_review", refs: { commit: r.head, branch: "work" } });
+  await r.pass();
+  expect(r.jobs).toEqual([]);
+  expect(r.about(UNKNOWN)).toHaveLength(1);
+  expect(r.about(UNKNOWN)[0]).toContain(`Push a new commit and file task #${CHANGE}`);
+});
+
+for (const [name, implementer, reviewer, status] of [["a record that counts", "codex", "kimi", "recorded"], ["a dependent record", "codex", "codex", "held"]] as const)
+  for (const at of ["slot", "headOf", "baseOf"] as const) test(`a requested run answers from ${name} that lands before a failed PR read, ${at} (#2703 AC4)`, async () => {
+    let land = () => {};
+    const r = await rig({ slot: async () => { if (at === "slot") land(); return () => {}; } });
+    land = () => { r.record(implementer, reviewer); };
+    await r.tasks.done("codex", CHANGE, "v1", { commit: r.head });
+    r.reviewer()["d"][at === "slot" ? "headOf" : at] = async () => { if (at !== "slot") land(); return undefined; };
+    expect(await r.command({ op: "run", id: CHANGE, head: r.head, base: r.base })).toMatchObject({ status });
+    expect(r.jobs).toEqual([]);
+    expect(r.about("unreadable").concat(r.about("could not be read"))).toEqual([]);
+  });
+
+test("a requested run still reports a failed PR read when no record landed (#2703 AC4)", async () => {
+  const r = await rig();
+  await r.tasks.done("codex", CHANGE, "v1", { commit: r.head });
+  r.reviewer()["d"].headOf = async () => undefined;
+  await expect(r.command({ op: "run", id: CHANGE, head: r.head, base: r.base })).rejects.toThrow("AREV did not start");
+  expect(r.about("unreadable")).toHaveLength(1);
+});
+
+test("a run that fails after its dependent record was told reports the kept output once (#2703 AC5)", async () => {
+  const r = await rig({ host: "codex" });
+  r.reviewer()["d"].failedRoot = () => reviewScratch(cleanups)("ahub-impl-failed-");
+  let finish!: () => void, recorded!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; }), landed = new Promise<void>(resolve => { recorded = resolve; });
+  r.state.run = async job => {
+    const out = job.argv[job.argv.indexOf("--out") + 1]!;
+    mkdirSync(out, { recursive: true }); writeFileSync(join(out, "transcript.txt"), "x");
+    r.record("codex"); recorded(); await gate;
+    return { code: 1, stderr: "cleanup failed" };
+  };
+  for (const id of [CHANGE, VERIFIER]) await r.tasks.done(r.board.get(id)!.owner!, id, "v1", { commit: r.head });
+  r.reviewer().request(r.board.get(CHANGE)!); await landed;
+  r.reviewer().request(r.board.get(VERIFIER)!);
+  for (let i = 0; i < 200 && !r.about(HELD).length; i++) await Bun.sleep(10);
+  expect(r.about(HELD)).toHaveLength(1);
+  expect(r.about("Inspect the failed run at ")).toEqual([]);
+  finish(); await r.settle(); await r.pass();
+  expect(r.about(HELD)).toHaveLength(1);
+  expect(r.about("Inspect the failed run at ")).toHaveLength(1);
+  expect(r.jobs).toHaveLength(1);
+});
+
+for (const told of [true, false]) test(`a requested run whose last PR read fails still reports the kept output once, hold told ${told} (#2703 AC5)`, async () => {
+  const r = await rig({ host: "codex" });
+  r.reviewer()["d"].failedRoot = () => reviewScratch(cleanups)("ahub-impl-failed-");
+  const live = r.reviewer()["d"].gh!;
+  for (const id of [CHANGE, VERIFIER]) await r.tasks.done(r.board.get(id)!.owner!, id, "v1", { commit: r.head });
+  r.state.run = async job => {
+    const out = job.argv[job.argv.indexOf("--out") + 1]!;
+    mkdirSync(out, { recursive: true }); writeFileSync(join(out, "transcript.txt"), "x");
+    r.record("codex");
+    if (told) { r.reviewer().request(r.board.get(VERIFIER)!); for (let i = 0; i < 200 && !r.about(HELD).length; i++) await Bun.sleep(10); }
+    r.reviewer()["d"].gh = async () => ({ code: 1, stdout: "" });
+    return { code: 1, stderr: "cleanup failed" };
+  };
+  expect(await r.command({ op: "run", id: CHANGE, head: r.head, base: r.base })).toMatchObject({ status: "started" });
+  await r.settle();
+  r.reviewer()["d"].gh = live;
+  await r.pass(); await r.pass();
+  expect(r.about("Inspect the failed run at ")).toHaveLength(1);
+  expect(r.about(HELD)).toHaveLength(1);
+  expect(r.jobs).toHaveLength(1);
+});
+
+test("a second change filer does not hide where a failed run's output is (#2703 AC5)", async () => {
+  const r = await rig({ host: "codex" });
+  r.reviewer()["d"].failedRoot = () => reviewScratch(cleanups)("ahub-impl-failed-");
+  const second = r.card("implement", "local");
+  for (const id of [CHANGE, VERIFIER]) await r.tasks.done(r.board.get(id)!.owner!, id, "v1", { commit: r.head });
+  r.state.run = async job => {
+    const out = job.argv[job.argv.indexOf("--out") + 1]!;
+    mkdirSync(out, { recursive: true }); writeFileSync(join(out, "transcript.txt"), "x");
+    r.record("codex");
+    await r.tasks.done("local", second, "v1", { commit: r.head });
+    return { code: 1, stderr: "cleanup failed" };
+  };
+  r.reviewer().request(r.board.get(CHANGE)!); await r.settle(); await r.pass();
+  expect(r.about("Inspect the failed run at ")).toHaveLength(1);
+});
+
+test("an approved card still holds the head its receipt names, also with a short commit (#2703)", () => {
+  const head = "a".repeat(40), card = (state: string, commit?: string) => ({ state, refs: { commit }, history: [], sdlc: { localHead: head } }) as unknown as Task;
+  expect([heldHead(card("approved")), heldHead(card("approved", "abc1234")), heldHead(card("in_review")), heldHead(card("in_review", "abc1234"))]).toEqual([head, head, undefined, undefined]);
+});
+
+test("a retry with another dependent result holds both cards again, and the next independent one serves both (#2703 AC7)", async () => {
+  const r = await rig({ host: "codex" });
+  await r.file(CHANGE); await r.file(VERIFIER);
+  await r.retry(VERIFIER); await r.pass(); await r.pass();
+  expect(r.jobs).toHaveLength(2);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["in_review", "in_review"]);
+  expect(r.about(HELD)).toHaveLength(2);
+  r.state.host = "kimi";
+  await r.retry(CHANGE); await r.pass();
+  expect(r.jobs).toHaveLength(3);
+  expect(r.states(CHANGE, VERIFIER)).toEqual(["approved", "approved"]);
+  expect(r.about(HELD)).toHaveLength(2);
 });
 
 test("the hold notice keeps a retained run and a latched round decision (#2693 AC6)", async () => {

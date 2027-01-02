@@ -520,8 +520,9 @@ A PR's tasks stay in review without another run in two cases (#2693). The notice
 
 - The implementer of the head is unknown. AREV reviews for the peer that filed the PR head
   as the change, so name the full 40-character commit in `refs.commit` of every
-  `hub_task_done`. File the task the notice names. If that task is already in review at
-  this head, push a new commit and file its full SHA. Work that was in review before the upgrade to this
+  `hub_task_done`. File the task the notice names. A filing that gave only a branch is filed
+  again with this head. Only if that task was already filed
+  or reviewed at this full head, push a new commit and file its full SHA. Work that was in review before the upgrade to this
   rule needs the same.
 - The newest record is not independent of that peer, or names no implementer. The notice
   lists the independent hosts that are refused now and why. Use
