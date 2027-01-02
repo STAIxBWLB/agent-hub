@@ -1184,7 +1184,7 @@ it has no reach a same-user process lacks (see "What is not defended").
 - **Who may hand off.** The person may create and sync. A configured planner
   can create through `hub_task_handoff`. An agent shell can read `--list`.
   For CLI create and sync the origin's configured conductor may act on the
-  person's direct instruction under the [managed AGENTS.md rule](../AGENTS.md#agent-hub)
+  person's direct instruction under the [managed AGENTS.md rule](../templates/AGENTS.block.md#agent-hub)
   (#2702). This rule is cooperative. The daemon cannot establish which conversation
   a shell belongs to or who typed the instruction. The hub running the step checks
   its own roster, role and public turn. A role in another project grants nothing.

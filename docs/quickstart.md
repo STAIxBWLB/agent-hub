@@ -141,14 +141,14 @@ Three features need a step from you:
 - To keep spent Pi continuation slots across restarts, set `pi.continuation_recovery` to `true` and restart the hub ([Pi](operations.md#pi-with-dgx-and-mlx), #2507). It is off by default.
 - To see a task's execution lineage or the criteria that still lack an execution pass, use **Read lineage** or **Read evidence** in the Guidance panel ([execution lineage](operations.md#execution-lineage-1220-t2), #1632, #2509). Both need a console that supports these reads, such as agent-console 0.4.4.
 
-Rolling back to 0.75.0 keeps the board readable: no table and no protocol change. Before rolling back:
+Rolling back to 0.75.0 keeps the board readable: no table and no protocol change. Before rolling back, make these checks with the 0.76.0 CLI, because the 0.75.0 text output shows neither the Pi holds nor the tasks that wait for the conductor:
 
 - Remove `pi.continuation_recovery` from `.agenthub/config.json` and `.agenthub/config.local.json`. 0.75.0 starts with the key but refuses configuration reloads and settings writes that validate those files.
 - Inspect the Pi holds that `ahub status` lists. 0.75.0 does not read them.
 - Finish or undo every merge prepared with `hub_task_merge`. 0.75.0 does not have the tool and would commit the prepared files with one parent, without the merge.
 - Decide every handed-off task that waits for the conductor. 0.75.0 offers it like any other proposal.
 
-After a rollback, run `ahub init` with the 0.75.0 CLI. 0.75.0 admits an instructed step only from the project's own conductor session. It also takes the owner of the task that starts an AREV review as the implementer and keeps no record of who filed which head, so a head filed while it runs must be filed again after the next upgrade.
+After a rollback, run `ahub init` with the 0.75.0 CLI. Its block asks you to instruct SDLC steps in the project's own conductor session, a rule the daemon cannot check. Its CLI handoff needs an instruction you type in the conductor's managed session. It also takes the owner of the task that starts an AREV review as the implementer and keeps no record of who filed which head, so a head filed while it runs must be filed again after the next upgrade.
 
 ## Upgrading to 0.75.0
 
